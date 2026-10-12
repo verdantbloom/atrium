@@ -85,6 +85,9 @@ val Shell =
                     location = props.location
                     user = props.user
                 }
+                for (f in Registry.features) {
+                    f.shellBanner?.invoke { key = react.Key(f.id) }
+                }
                 div {
                     className = cx("shell-content", "shell-content--fill".takeIf { props.route.fill })
                     ErrorBoundary {

@@ -1,5 +1,6 @@
 package atrium.app
 
+import atrium.app.pages.PendingScreen
 import atrium.core.seams.ChatStore
 import atrium.core.seams.ComposerComponent
 import atrium.core.seams.ComposerExtension
@@ -9,6 +10,8 @@ import atrium.core.seams.DefaultMessageRenderer
 import atrium.core.seams.DefaultSidebarSlots
 import atrium.core.seams.MessageRenderer
 import atrium.core.seams.SidebarSlots
+import react.FC
+import react.Props
 
 /**
  * The seam implementations in use: the first feature that provides one wins, else the core default.
@@ -30,6 +33,11 @@ object Seams {
 
     val sidebar: SidebarSlots by lazy {
         Registry.features.firstNotNullOfOrNull { it.sidebarSlots } ?: DefaultSidebarSlots
+    }
+
+    /** The screen of an account that awaits approval. */
+    val pendingScreen: FC<Props> by lazy {
+        Registry.features.firstNotNullOfOrNull { it.pendingScreen } ?: PendingScreen
     }
 
     /** Every feature's composer extensions, by slot order. */

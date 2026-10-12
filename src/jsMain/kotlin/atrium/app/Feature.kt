@@ -58,6 +58,12 @@ interface Feature {
     /** `sidebar` provides the sidebar content. */
     val sidebarSlots: SidebarSlots? get() = null
 
+    /** `auth-screens` provides the screen of a signed-in account that awaits approval (`pending`). */
+    val pendingScreen: FC<Props>? get() = null
+
+    /** Shown above the page inside the shell, under the top bar (announcement banners). */
+    val shellBanner: FC<Props>? get() = null
+
     /** After sign-in (socket connected, config and models loaded): start background work, subscribe to events. */
     fun onSessionStart(user: SessionUser) {}
 

@@ -1,16 +1,79 @@
 /* Feature "auth-screens": styles for atrium.features.authscreens. Owned by the auth-screens task.
    Prefix every class with "auth-screens-" and use the tokens from css/tokens.css. */
 
+/* The sign-in and waiting screens: a card in the middle of the water backdrop, the licences link under it. */
+.auth-screens { align-content: center; gap: var(--sp-4); }
 .auth-screens-card {
-  width: min(400px, 100%); display: flex; flex-direction: column; gap: 14px; padding: 28px 26px 22px;
+  width: min(400px, 100%); min-width: 0; display: flex; flex-direction: column; gap: 14px; padding: 28px 26px 22px;
   background: var(--panel); backdrop-filter: blur(14px); border: 1px solid var(--line-2); border-radius: 14px;
   box-shadow: var(--shadow-pop);
 }
 .auth-screens-brand { display: flex; align-items: center; gap: 9px; font-size: 17px; font-weight: 500; color: var(--ink); }
 .auth-screens-brand .ui-icon { width: 24px; height: 24px; stroke-width: 1.5; }
-.auth-screens-title { font-size: var(--fs-xl); font-weight: 500; margin-top: 6px; }
-.auth-screens-sub { color: var(--muted); font-size: var(--fs-md); margin: -6px 0 0; }
+.auth-screens-title { font-size: var(--fs-xl); font-weight: 500; margin-top: 6px; overflow-wrap: anywhere; }
+.auth-screens-sub { color: var(--muted); font-size: var(--fs-md); margin: -6px 0 0; overflow-wrap: anywhere; }
 .auth-screens-form { display: flex; flex-direction: column; gap: 12px; margin-top: 2px; }
 .auth-screens-form .ui-btn { margin-top: 4px; }
-.auth-screens-oauth { display: flex; flex-direction: column; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
-.auth-screens-switch { display: flex; justify-content: center; }
+.auth-screens-methods { margin-top: -2px; }
+.auth-screens-methods + div { padding-top: 2px; }
+
+/* password field with its show/hide button inside the input's right edge */
+.auth-screens-pw { position: relative; display: flex; min-width: 0; }
+.auth-screens-pw .ui-input { flex: 1; min-width: 0; padding-right: 40px; }
+.auth-screens-pw-toggle { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); }
+
+/* providers, under an "or" rule when there is a form above them */
+.auth-screens-or { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: var(--fs-sm); }
+.auth-screens-or::before, .auth-screens-or::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.auth-screens-oauth { display: flex; flex-direction: column; gap: 8px; }
+.auth-screens-oauth .ui-btn { white-space: normal; height: auto; min-height: 40px; padding-top: 8px; padding-bottom: 8px; text-align: center; overflow-wrap: anywhere; }
+.auth-screens-oauth .ui-btn .ui-icon { flex: none; }
+
+.auth-screens-switch { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 2px 6px; font-size: var(--fs-md); padding-top: 2px; }
+.auth-screens-working { display: flex; align-items: center; gap: 10px; color: var(--ink-2); font-size: var(--fs-md); min-height: 40px; }
+.auth-screens-foot { display: flex; justify-content: center; font-size: var(--fs-sm); }
+.auth-screens-foot a { color: var(--muted); text-decoration: none; padding: 4px 6px; border-radius: var(--radius-sm); }
+.auth-screens-foot a:hover { color: var(--ink-2); }
+
+/* waiting for approval */
+.auth-screens-pending-icon {
+  width: 44px; height: 44px; display: grid; place-items: center; margin-top: 4px;
+  border-radius: 12px; background: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-line);
+}
+.auth-screens-facts { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; font-size: var(--fs-md); background: var(--field); border: 1px solid var(--line); border-radius: var(--radius); }
+.auth-screens-facts p { margin: 0; min-width: 0; }
+.auth-screens-facts a { color: var(--accent); }
+.auth-screens-wrap { overflow-wrap: anywhere; font-weight: 500; }
+.auth-screens-status { margin: 0; font-size: var(--fs-sm); color: var(--muted); }
+.auth-screens-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.auth-screens-actions .ui-btn { flex: 1 1 140px; }
+
+/* markdown from the server (pending message, banners) */
+.auth-screens-md p { margin: 0; }
+.auth-screens-md p + p { margin-top: 6px; }
+.auth-screens-md a { color: var(--accent); }
+.auth-screens-md code { font-size: .95em; }
+
+/* banners above the page in the shell */
+.auth-screens-banners { display: flex; flex-direction: column; gap: 6px; padding: 0 14px 8px; flex: none; min-width: 0; }
+.auth-screens-banner {
+  display: flex; align-items: flex-start; gap: 10px; min-width: 0; padding: 9px 10px 9px 12px;
+  font-size: var(--fs-md); color: var(--ink); border-radius: var(--radius);
+  background: var(--accent-soft); border: 1px solid var(--accent-line);
+}
+.auth-screens-banner > .ui-icon { flex: none; margin-top: 2px; color: var(--accent); }
+.auth-screens-banner--warning { background: var(--warn-soft); border-color: rgba(224, 176, 74, .45); }
+.auth-screens-banner--warning > .ui-icon { color: var(--warn); }
+.auth-screens-banner--error { background: var(--danger-soft); border-color: rgba(239, 107, 107, .45); }
+.auth-screens-banner--error > .ui-icon { color: var(--danger); }
+.auth-screens-banner--success { background: var(--ok-soft); border-color: rgba(76, 195, 138, .45); }
+.auth-screens-banner--success > .ui-icon { color: var(--ok); }
+.auth-screens-banner-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
+.auth-screens-banner-text strong { font-weight: 600; }
+.auth-screens-banner .ui-icon-btn { flex: none; margin: -2px -2px 0 0; }
+
+@media (max-width: 760px) {
+  .auth-screens { padding: 16px; }
+  .auth-screens-card { padding: 22px 18px 18px; }
+  .auth-screens-banners { padding: 0 10px 8px; }
+}
