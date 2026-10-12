@@ -1,0 +1,16 @@
+/* Feature "auth-screens": styles for atrium.features.authscreens. Owned by the auth-screens task.
+   Prefix every class with "auth-screens-" and use the tokens from css/tokens.css. */
+
+.auth-screens-card {
+  width: min(400px, 100%); display: flex; flex-direction: column; gap: 14px; padding: 28px 26px 22px;
+  background: var(--panel); backdrop-filter: blur(14px); border: 1px solid var(--line-2); border-radius: 14px;
+  box-shadow: var(--shadow-pop);
+}
+.auth-screens-brand { display: flex; align-items: center; gap: 9px; font-size: 17px; font-weight: 500; color: var(--ink); }
+.auth-screens-brand .ui-icon { width: 24px; height: 24px; stroke-width: 1.5; }
+.auth-screens-title { font-size: var(--fs-xl); font-weight: 500; margin-top: 6px; }
+.auth-screens-sub { color: var(--muted); font-size: var(--fs-md); margin: -6px 0 0; }
+.auth-screens-form { display: flex; flex-direction: column; gap: 12px; margin-top: 2px; }
+.auth-screens-form .ui-btn { margin-top: 4px; }
+.auth-screens-oauth { display: flex; flex-direction: column; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
+.auth-screens-switch { display: flex; justify-content: center; }

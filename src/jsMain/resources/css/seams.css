@@ -1,0 +1,38 @@
+/* Default seam implementations (atrium.core.seams) and the default chat view (atrium.app.chat). Prefix "seam-".
+   Feature tasks that replace a seam style their own version in features/<name>.css. */
+
+/* default composer (layout of the mockup's composer) */
+.seam-composer-wrap { width: 100%; }
+.seam-composer-above { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.seam-composer {
+  display: flex; align-items: flex-end; gap: 6px; padding: 8px 8px 8px 10px; border-radius: var(--radius-lg);
+  border: 1px solid var(--line-2); background: var(--field); backdrop-filter: blur(10px); transition: border-color var(--dur);
+}
+.seam-composer:focus-within { border-color: #3a4855; }
+.seam-composer textarea {
+  flex: 1; min-width: 0; resize: none; border: 0; outline: 0; background: none; padding: 8px 4px; max-height: 200px;
+  line-height: 1.45; font-size: var(--fs-base); overflow-y: auto;
+}
+.seam-composer textarea::placeholder { color: var(--muted); }
+.seam-composer .ui-icon-btn { width: 34px; height: 34px; border-radius: 9px; }
+.seam-send { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; flex: none; background: var(--line-2); color: var(--muted); transition: background var(--dur), color var(--dur); }
+.seam-send--ready { background: var(--ink); color: #0b0f14; }
+.seam-send--stop { background: var(--ink); color: #0b0f14; }
+.seam-send:disabled { cursor: default; }
+
+/* default thread */
+.seam-msg-user { border: 1px solid var(--line-2); background: rgba(18, 25, 34, .72); border-radius: var(--radius); padding: 10px 14px; margin: 22px 0 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.seam-msg-ai { color: var(--ink); padding: 0 2px; }
+.seam-msg-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.seam-msg-status { color: var(--muted); font-size: var(--fs-sm); margin-bottom: 6px; }
+.seam-msg-error { margin-top: 8px; color: var(--danger); background: var(--danger-soft); border: 1px solid rgba(239, 107, 107, .35); border-radius: var(--radius-sm); padding: 8px 10px; font-size: var(--fs-md); }
+.seam-msg-meta { display: flex; gap: 10px; font-size: 11px; color: var(--faint); margin: 6px 0 0; }
+.seam-caret { display: inline-block; width: 7px; height: 15px; background: var(--accent); vertical-align: -2px; margin-left: 1px; animation: seam-blink 1s steps(2) infinite; }
+@keyframes seam-blink { 50% { opacity: 0; } }
+
+/* default top-bar model picker */
+.seam-model-btn { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; border-radius: 8px; font-weight: 500; color: var(--ink); min-width: 0; }
+.seam-model-btn:hover { background: var(--hover); }
+.seam-model-btn > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.seam-model-btn small { font-size: 11px; color: var(--muted); font-weight: 400; }
+.seam-model-btn .ui-icon { color: var(--muted); }

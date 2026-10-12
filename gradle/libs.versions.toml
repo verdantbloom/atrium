@@ -1,0 +1,40 @@
+# Every dependency Atrium needs is declared here and in build.gradle.kts (npm). Feature tasks never edit this file.
+[versions]
+kotlin = "2.4.21"
+kotlin-wrappers = "2026.10.0"
+coroutines = "1.11.0"
+serialization = "1.11.0"
+ktlint-plugin = "14.2.0"
+ktlint-cli = "1.8.0"
+
+# npm packages (used in build.gradle.kts through npm(...))
+npm-socket-io-client = "4.8.4"
+npm-markdown-it = "15.0.2"
+npm-dompurify = "3.4.17"
+npm-highlight-js = "11.12.0"
+npm-katex = "0.19.0"
+npm-yjs = "13.6.33"
+npm-y-protocols = "1.0.7"
+npm-y-codemirror-next = "0.3.6"
+npm-codemirror = "6.0.2"
+npm-codemirror-state = "6.7.6"
+npm-codemirror-view = "6.43.14"
+npm-codemirror-commands = "6.11.1"
+npm-codemirror-language = "6.13.1"
+npm-codemirror-lang-markdown = "6.5.2"
+npm-fontsource-jetbrains-mono = "5.3.0"
+
+[libraries]
+kotlin-wrappers-bom = { module = "org.jetbrains.kotlin-wrappers:kotlin-wrappers-bom", version.ref = "kotlin-wrappers" }
+kotlin-react = { module = "org.jetbrains.kotlin-wrappers:kotlin-react" }
+kotlin-react-dom = { module = "org.jetbrains.kotlin-wrappers:kotlin-react-dom" }
+kotlin-browser = { module = "org.jetbrains.kotlin-wrappers:kotlin-browser" }
+kotlin-web = { module = "org.jetbrains.kotlin-wrappers:kotlin-web" }
+kotlin-js = { module = "org.jetbrains.kotlin-wrappers:kotlin-js" }
+coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
+serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
+
+[plugins]
+kotlin-multiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }
+kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
+ktlint = { id = "org.jlleitschuh.gradle.ktlint", version.ref = "ktlint-plugin" }

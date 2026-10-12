@@ -1,0 +1,5 @@
+build/
+.gradle/
+.kotlin/
+e2e/node_modules/
+e2e/out/

@@ -1,0 +1,50 @@
+package atrium.app
+
+import atrium.core.js.browser
+import atrium.core.state.Store
+import web.storage.localStorage
+
+/** Shell UI state: sidebar collapsed (remembered), phone drawer, palette and dialogs. */
+data class ShellUi(
+    val collapsed: Boolean = false,
+    val drawerOpen: Boolean = false,
+    val paletteOpen: Boolean = false,
+    val shortcutsOpen: Boolean = false,
+    /** Selected sidebar tab: `chats` or `workspace`. */
+    val sideTab: String = "chats",
+)
+
+object ShellState : Store<ShellUi>(ShellUi(collapsed = localStorage.getItem("atrium.sidebar.collapsed") == "true")) {
+    fun toggleSidebar() {
+        if (isPhone()) {
+            update { it.copy(drawerOpen = !it.drawerOpen) }
+        } else {
+            val next = !value.collapsed
+            localStorage.setItem("atrium.sidebar.collapsed", next.toString())
+            update { it.copy(collapsed = next) }
+        }
+    }
+
+    fun closeDrawer() = update { it.copy(drawerOpen = false) }
+
+    fun openPalette() = update { it.copy(paletteOpen = true, drawerOpen = false) }
+
+    fun closePalette() = update { it.copy(paletteOpen = false) }
+
+    fun showShortcuts(open: Boolean = true) = update { it.copy(shortcutsOpen = open, paletteOpen = false) }
+
+    fun selectTab(tab: String) = update { it.copy(sideTab = tab) }
+
+    /** Expand the sidebar (or open the drawer on phones) on the given tab, e.g. before focusing its search. */
+    fun reveal(tab: String = "chats") {
+        if (isPhone()) {
+            update { it.copy(drawerOpen = true, sideTab = tab) }
+        } else {
+            localStorage.setItem("atrium.sidebar.collapsed", "false")
+            update { it.copy(collapsed = false, sideTab = tab) }
+        }
+    }
+}
+
+/** Phone layout (≤ 760 px, the mockup's breakpoint). */
+fun isPhone(): Boolean = browser.matchMedia("(max-width: 760px)").matches == true

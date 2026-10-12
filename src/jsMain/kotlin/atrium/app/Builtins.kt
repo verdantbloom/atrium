@@ -1,0 +1,43 @@
+package atrium.app
+
+import atrium.app.pages.AdminFrame
+import atrium.app.pages.DevKitPage
+import atrium.app.pages.LicencesPage
+import atrium.app.pages.SettingsFrame
+import atrium.app.pages.WorkspacePage
+import atrium.core.auth.Session
+import atrium.core.nav.Nav
+import atrium.core.state.AppScope
+import atrium.core.ui.IconName
+import kotlinx.coroutines.launch
+
+/** The shell's own routes, commands and shortcuts (features add theirs through [Feature]). */
+object Builtins {
+    val routes: List<RouteDef> =
+        listOf(
+            RouteDef("/settings", "Settings", SettingsFrame),
+            RouteDef("/settings/:tab", "Settings", SettingsFrame, inPalette = false),
+            RouteDef("/admin", "Admin", AdminFrame, access = Access.Admin),
+            RouteDef("/admin/:tab", "Admin", AdminFrame, access = Access.Admin, inPalette = false),
+            RouteDef("/workspace", "Workspace", WorkspacePage),
+            RouteDef("/dev/kit", "Component kit", DevKitPage),
+            RouteDef("/licences", "Licences", LicencesPage, access = Access.Public),
+        )
+
+    val commands: List<Command> =
+        listOf(
+            Command("shell.toggle-sidebar", "Toggle sidebar", { ShellState.toggleSidebar() }, IconName.Panel, shortcut = "Mod+Shift+S"),
+            Command("shell.shortcuts", "Keyboard shortcuts", { ShellState.showShortcuts() }, IconName.Keyboard, listOf("keys", "help")),
+            Command("shell.settings", "Open settings", { Nav.go("/settings") }, IconName.Sliders, listOf("preferences")),
+            Command("shell.admin", "Open admin", { Nav.go("/admin") }, IconName.Shield, visible = { it.isAdmin }),
+            Command("shell.licences", "Licences", { Nav.go("/licences") }, IconName.Info, listOf("about", "third-party")),
+            Command("shell.sign-out", "Sign out", { AppScope.launch { Session.signOut() } }, IconName.SignOut, listOf("log out")),
+        )
+
+    val shortcuts: List<Shortcut> =
+        listOf(
+            Shortcut("shell.palette", "Mod+/", "Command palette") { ShellState.openPalette() },
+            Shortcut("shell.toggle-sidebar", "Mod+Shift+S", "Toggle sidebar") { ShellState.toggleSidebar() },
+            Shortcut("shell.escape", "Escape", "Close the menu or drawer") { ShellState.closeDrawer() },
+        )
+}

@@ -1,0 +1,25 @@
+/* Shell pages: workspace index, dev kit, licences, bare pages. */
+.shell-bare { position: relative; z-index: 1; height: 100%; overflow-y: auto; }
+
+.workspace-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; margin: 0 0 8px; }
+.workspace-grid .ui-list-row { padding: 14px; }
+
+.devkit-section { margin: 0 0 22px; }
+.devkit-section .ui-section-label { margin-left: 0; }
+.devkit-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.devkit-col { display: flex; flex-direction: column; gap: 12px; width: min(420px, 100%); }
+.devkit-swatch { display: flex; align-items: center; gap: 8px; font-size: var(--fs-sm); color: var(--muted); width: 150px; }
+.devkit-swatch-chip { width: 22px; height: 22px; border-radius: 6px; border: 1px solid var(--line-2); flex: none; }
+.devkit-icon { display: inline-grid; place-items: center; width: 34px; height: 34px; border-radius: var(--radius-sm); border: 1px solid var(--line); color: var(--ink-2); }
+.devkit-lib { display: flex; align-items: center; gap: 10px; font-size: var(--fs-md); }
+.devkit-md { color: var(--ink-2); }
+.devkit-editor { border: 1px solid var(--line-2); border-radius: var(--radius-sm); overflow: hidden; }
+.devkit-editor .cm-editor { background: var(--panel-solid); color: var(--ink); font-family: var(--font); font-size: var(--fs-md); }
+.devkit-editor .cm-gutters { background: var(--panel-solid); border-right: 1px solid var(--line); color: var(--faint); }
+.devkit-editor .cm-activeLine, .devkit-editor .cm-activeLineGutter { background: rgba(70, 199, 220, .05); }
+.devkit-editor .cm-cursor { border-left-color: var(--accent); }
+
+.licences-list { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.licences-list li { display: flex; flex-direction: column; gap: 2px; padding: 10px 8px; border-bottom: 1px solid var(--line); }
+.licences-name { color: var(--ink); }
+.licences-meta { color: var(--muted); font-size: var(--fs-sm); }
