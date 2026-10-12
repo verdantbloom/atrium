@@ -8,6 +8,7 @@ import atrium.core.seams.DefaultChatStore
 import atrium.core.seams.DefaultComposer
 import atrium.core.seams.DefaultMessageRenderer
 import atrium.core.seams.DefaultSidebarSlots
+import atrium.core.seams.MessageImagesRenderer
 import atrium.core.seams.MessageRenderer
 import atrium.core.seams.SidebarSlots
 import react.FC
@@ -20,6 +21,11 @@ import react.Props
 object Seams {
     val messageRenderer: MessageRenderer by lazy {
         Registry.features.firstNotNullOfOrNull { it.messageRenderer } ?: DefaultMessageRenderer
+    }
+
+    /** How a message's images are drawn; null = the message renderer's plain images. */
+    val messageImages: MessageImagesRenderer? by lazy {
+        Registry.features.firstNotNullOfOrNull { it.messageImages }
     }
 
     val composer: ComposerComponent by lazy {

@@ -5,6 +5,7 @@ import atrium.core.nav.Location
 import atrium.core.seams.ChatStore
 import atrium.core.seams.ComposerComponent
 import atrium.core.seams.ComposerExtension
+import atrium.core.seams.MessageImagesRenderer
 import atrium.core.seams.MessageRenderer
 import atrium.core.seams.SidebarSlots
 import atrium.core.ui.IconName
@@ -48,6 +49,9 @@ interface Feature {
 
     /** `message-render` provides the message body renderer. */
     val messageRenderer: MessageRenderer? get() = null
+
+    /** `images` provides how a message's images are drawn (viewer, download, copy). */
+    val messageImages: MessageImagesRenderer? get() = null
 
     /** `composer` provides the composer component. */
     val composer: ComposerComponent? get() = null

@@ -273,7 +273,18 @@ private val Attachments =
         if (files.isEmpty()) return@FC
         val images = files.filter { isImage(it) }
         val others = files.filterNot { isImage(it) }
-        if (images.isNotEmpty()) {
+        val viewer = atrium.app.Seams.messageImages
+        if (images.isNotEmpty() && viewer != null) {
+            viewer {
+                this.images =
+                    images.mapIndexedNotNull { i, f ->
+                        val url = fileUrl(f) ?: return@mapIndexedNotNull null
+                        val name = f["name"].str ?: t("message-render.image", "Image {n}", "n" to i + 1)
+                        atrium.core.seams.MessageImage(url, name, f["id"].str)
+                    }
+                message = props.message
+            }
+        } else if (images.isNotEmpty()) {
             div {
                 className = cx("message-render-images")
                 for ((i, f) in images.withIndex()) {

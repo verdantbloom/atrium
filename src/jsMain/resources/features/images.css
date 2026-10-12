@@ -1,2 +1,110 @@
-/* Feature "images": styles for atrium.features.images. Owned by the images task.
-   Prefix every class with "images-" and use the tokens from css/tokens.css. */
+/* Feature "images": the /images page, the composer's image toggle and note, image tiles in replies, the viewer.
+   Every class is prefixed "images-"; colours and spacing come from css/tokens.css. */
+
+/* ---- shared bits ---- */
+.images-hint { color: var(--muted); font-size: var(--fs-sm); }
+.images-link { color: var(--accent); font-size: var(--fs-sm); text-decoration: none; }
+.images-link:hover { text-decoration: underline; }
+.images-link-btn { margin-top: var(--sp-3); text-decoration: none; }
+.images-danger:hover:not(:disabled) { color: var(--danger); background: var(--danger-soft); }
+
+/* ---- page ---- */
+.images-page { display: flex; flex-direction: column; gap: var(--sp-4); }
+.images-head { justify-content: space-between; align-items: flex-end; margin-bottom: 0; }
+.images-head-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.images-head-text .ui-page-sub { margin: 0; }
+.images-engine {
+  display: flex; align-items: center; gap: var(--sp-3); min-width: 0; max-width: 100%; padding: 6px 12px;
+  border: 1px solid var(--line); border-radius: var(--radius-pill); background: var(--panel-solid);
+}
+.images-engine-text { color: var(--ink-2); font-size: var(--fs-sm); min-width: 0; overflow-wrap: anywhere; }
+
+.images-tabs { margin-bottom: calc(-1 * var(--sp-2)); }
+.images-panel { min-width: 0; }
+.images-form { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
+.images-form .ui-field { margin: 0; min-width: 0; }
+.images-form-row { display: grid; grid-template-columns: minmax(0, 170px) minmax(0, 150px) minmax(0, 1fr); gap: var(--sp-3); align-items: start; }
+.images-form-wide { min-width: 0; }
+.images-form-actions { display: flex; align-items: center; justify-content: flex-end; gap: var(--sp-3); }
+.images-hint--keys { margin-right: auto; }
+
+.images-source {
+  display: flex; align-items: center; gap: var(--sp-3); min-width: 0; padding: var(--sp-3);
+  border: 1px dashed var(--line-2); border-radius: var(--radius); background: rgba(14, 20, 27, .5);
+}
+.images-source-img {
+  width: 72px; height: 72px; flex: none; object-fit: cover; border-radius: var(--radius-sm);
+  border: 1px solid var(--line); background: var(--raise);
+}
+.images-source-text { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; flex: 1; min-width: 0; }
+.images-source-name { color: var(--ink); font-size: var(--fs-md); max-width: 100%; overflow-wrap: anywhere; }
+.images-source-empty { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-3); min-width: 0; }
+
+.images-section { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
+.images-section-label { margin: var(--sp-2) 0 0; }
+.images-section > .ui-btn { align-self: center; }
+
+/* ---- tiles and galleries ---- */
+.images-gallery {
+  list-style: none; margin: 0; padding: 0; min-width: 0;
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: var(--sp-3);
+}
+.images-gallery-item { min-width: 0; }
+.images-gallery--message { grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 280px)); }
+
+.images-tile {
+  position: relative; display: flex; flex-direction: column; min-width: 0; overflow: hidden;
+  border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel-solid);
+  transition: border-color var(--dur) var(--ease);
+}
+.images-tile:hover, .images-tile:focus-within { border-color: var(--line-3); }
+.images-tile--pending { padding: 0; }
+.images-tile--pending .ui-skeleton { border-radius: 0; }
+.images-tile-open {
+  display: block; width: 100%; padding: 0; border: 0; background: var(--raise); cursor: zoom-in;
+  aspect-ratio: 1 / 1; overflow: hidden;
+}
+.images-tile-open:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.images-tile-img { display: block; width: 100%; height: 100%; object-fit: cover; image-rendering: auto; transition: transform .3s var(--ease); }
+.images-tile-open:hover .images-tile-img { transform: scale(1.02); }
+.images-tile-prompt {
+  margin: 0; padding: 8px 10px 0; color: var(--ink-2); font-size: var(--fs-sm); line-height: 1.4;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere;
+}
+.images-tile-actions { display: flex; justify-content: flex-end; gap: 2px; padding: 4px 6px; }
+
+/* ---- viewer ---- */
+.images-viewer { display: flex; flex-direction: column; gap: var(--sp-3); margin: 0; min-width: 0; }
+.images-viewer-stage { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
+.images-viewer-img {
+  display: block; flex: 1; min-width: 0; max-height: calc(100vh - 240px); object-fit: contain;
+  border-radius: var(--radius-sm); background: var(--bg); border: 1px solid var(--line);
+}
+.images-viewer-nav { flex: none; }
+.images-viewer-actions {
+  display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--sp-2); min-width: 0;
+  padding-top: var(--sp-3); border-top: 1px solid var(--line);
+}
+.images-viewer-actions > .ui-btn:first-child { margin-right: auto; }
+.images-viewer-caption { color: var(--ink-2); font-size: var(--fs-md); line-height: var(--lh); overflow-wrap: anywhere; }
+
+/* ---- composer ---- */
+.images-composer-btn[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }
+.images-composer-note {
+  display: flex; align-items: center; gap: var(--sp-2); width: 100%; min-width: 0; padding: 6px 6px 6px 10px;
+  border: 1px solid var(--accent-line); border-radius: var(--radius); background: var(--accent-soft);
+}
+.images-composer-note-text { flex: 1; min-width: 0; color: var(--ink-2); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+
+@media (max-width: 760px) {
+  .images-form-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .images-form-wide { grid-column: 1 / -1; }
+  .images-hint--keys { display: none; }
+  .images-gallery { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-2); }
+  .images-gallery--message { grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr)); }
+  .images-viewer-stage { position: relative; }
+  .images-viewer-nav { position: absolute; top: 50%; transform: translateY(-50%); z-index: 1; background: var(--overlay); }
+  .images-viewer-nav:first-child { left: 6px; }
+  .images-viewer-nav:last-child { right: 6px; }
+  .images-viewer-img { max-height: calc(100vh - 280px); }
+}

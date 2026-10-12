@@ -74,7 +74,7 @@ try {
 
   const stubPages = [
     ['/notes', /Notes: coming soon/],
-    ['/images', /Images: coming soon/],
+    ['/images', /Describe a picture/],
     ['/workspace', /Workspace/],
     ['/workspace/models', /Models: coming soon/],
     ['/workspace/knowledge', /Knowledge: coming soon/],
