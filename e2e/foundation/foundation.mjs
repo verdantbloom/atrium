@@ -55,7 +55,7 @@ try {
       await page.waitForSelector('[data-testid="sidebar"]', { visible: true });
     });
     await waitPath(s, /^\/workspace\/models$/);
-    await expectText(/Models: coming soon/);
+    await expectText(/Assistants built on a base model/);
   });
 
   await s.step('the shell renders (empty chat)', async () => {
@@ -73,15 +73,15 @@ try {
   });
 
   const stubPages = [
-    ['/notes', /Notes: coming soon/],
+    ['/notes', /Write things down, share them/],
     ['/images', /Describe a picture/],
     ['/workspace', /Workspace/],
-    ['/workspace/models', /Models: coming soon/],
-    ['/workspace/knowledge', /Knowledge: coming soon/],
-    ['/workspace/prompts', /Prompts: coming soon/],
-    ['/workspace/tools', /Tools: coming soon/],
+    ['/workspace/models', /Assistants built on a base model/],
+    ['/workspace/knowledge', /Collections of documents a model can read from/],
+    ['/workspace/prompts', /Text you use often/],
+    ['/workspace/tools', /Tool servers let models take actions/],
     ['/settings/account', /Change the password you sign in with/],
-    ['/settings/personalization', /Memories: coming soon/],
+    ['/settings/personalization', /Use memories in chats/],
     ['/admin/users', /Users: coming soon/],
     ['/admin/groups', /Groups: coming soon/],
     ['/admin/connections', /Connections: coming soon/],

@@ -5,6 +5,7 @@ import atrium.core.nav.Location
 import atrium.core.seams.ChatStore
 import atrium.core.seams.ComposerComponent
 import atrium.core.seams.ComposerExtension
+import atrium.core.seams.MessageAction
 import atrium.core.seams.MessageImagesRenderer
 import atrium.core.seams.MessageRenderer
 import atrium.core.seams.SidebarSlots
@@ -38,6 +39,9 @@ interface Feature {
 
     /** UI added to the message composer. */
     val composerExtensions: List<ComposerExtension> get() = emptyList()
+
+    /** Buttons added to the actions of finished replies (read aloud). */
+    val messageActions: List<MessageAction> get() = emptyList()
 
     /** Buttons in the top bar (right side), shown on matching locations. */
     val topBarItems: List<TopBarItem> get() = emptyList()

@@ -8,6 +8,7 @@ import atrium.core.seams.DefaultChatStore
 import atrium.core.seams.DefaultComposer
 import atrium.core.seams.DefaultMessageRenderer
 import atrium.core.seams.DefaultSidebarSlots
+import atrium.core.seams.MessageAction
 import atrium.core.seams.MessageImagesRenderer
 import atrium.core.seams.MessageRenderer
 import atrium.core.seams.SidebarSlots
@@ -54,5 +55,10 @@ object Seams {
     /** Every feature's composer extensions, by slot order. */
     val composerExtensions: List<ComposerExtension> by lazy {
         Registry.features.flatMap { it.composerExtensions }.sortedBy { it.order }
+    }
+
+    /** Every feature's reply actions, by order. */
+    val messageActions: List<MessageAction> by lazy {
+        Registry.features.flatMap { it.messageActions }.sortedBy { it.order }
     }
 }

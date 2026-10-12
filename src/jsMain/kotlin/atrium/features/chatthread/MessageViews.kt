@@ -178,6 +178,13 @@ private val AssistantMessage =
                     SiblingNav { copyFrom(props) }
                     if (!props.streaming) {
                         CopyButton { message = m }
+                        for (action in Seams.messageActions) {
+                            action.component {
+                                key = react.Key(action.id)
+                                message = m
+                                chatId = props.chatId
+                            }
+                        }
                         ModelActions { message = m }
                         if (props.canRegenerate) {
                             IconButton {
