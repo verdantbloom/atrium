@@ -87,7 +87,7 @@ try {
     ['/admin/connections', /Connections: coming soon/],
     ['/admin/models', /Admin models: coming soon/],
     ['/admin/settings', /Admin settings: coming soon/],
-    ['/s/example-share', /Shared chats: coming soon/],
+    // /s/<id> is the public shared page (no shell): covered by e2e/share.
     ['/licences', /JetBrains Mono/],
   ];
   await s.step('every stub feature route opens from a direct load (SPA fallback)', async () => {
