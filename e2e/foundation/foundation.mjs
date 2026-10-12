@@ -73,11 +73,11 @@ try {
   });
 
   const stubPages = [
-    ['/notes', /Notes: coming soon/],
+    ['/notes', /Write things down, share them/],
     ['/images', /Images: coming soon/],
     ['/workspace', /Workspace/],
     ['/workspace/models', /Assistants built on a base model/],
-    ['/workspace/knowledge', /Knowledge: coming soon/],
+    ['/workspace/knowledge', /Collections of documents a model can read from/],
     ['/workspace/prompts', /Prompts: coming soon/],
     ['/workspace/tools', /Tools: coming soon/],
     ['/settings/account', /Change the password you sign in with/],
