@@ -1,0 +1,593 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Atrium — chat shell mockup</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#080b10;
+  --panel:rgba(10,14,19,.88);
+  --panel-solid:#0b1016;
+  --raise:#121922;
+  --hover:#151d27;
+  --line:#1c2530;
+  --line-2:#26313d;
+  --ink:#d7dee6;
+  --ink-2:#aeb8c3;
+  --muted:#76828f;
+  --faint:#4a5561;
+  --accent:#46c7dc;
+  --accent-ink:#06171b;
+  --accent-soft:rgba(70,199,220,.12);
+  --radius:10px;
+  --side-w:276px;
+  --sans:"IBM Plex Sans",ui-sans-serif,system-ui,sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,monospace;
+  --serif:"Instrument Serif",Georgia,serif;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{
+  background:var(--bg);color:var(--ink);font:14px/1.5 var(--sans);
+  -webkit-font-smoothing:antialiased;overflow:hidden;
+}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;padding:0}
+input,textarea{font:inherit;color:inherit}
+svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+:focus-visible{outline:1.5px solid var(--accent);outline-offset:2px;border-radius:6px}
+
+/* ---------- backdrop (procedural water, no stock photo) ---------- */
+.backdrop{position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden}
+.backdrop::before{
+  content:"";position:absolute;inset:-10%;
+  background:
+    radial-gradient(60% 40% at 55% 22%, rgba(70,199,220,.10), transparent 70%),
+    radial-gradient(50% 35% at 70% 70%, rgba(40,90,120,.18), transparent 70%),
+    linear-gradient(180deg,#0a1118 0%,#070a0e 100%);
+}
+.backdrop svg{position:absolute;inset:0;width:100%;height:100%;opacity:.5;mix-blend-mode:screen;
+  -webkit-mask-image:radial-gradient(90% 70% at 60% 30%,#000 30%,transparent 85%);mask-image:radial-gradient(90% 70% at 60% 30%,#000 30%,transparent 85%)}
+.app[data-mode="chat"] ~ .backdrop svg{opacity:.14}
+
+/* ---------- shell ---------- */
+.app{position:relative;z-index:1;height:calc(100% - 26px);display:grid;grid-template-columns:var(--side-w) 1fr;transition:grid-template-columns .2s ease}
+.app[data-collapsed="true"]{--side-w:56px}
+
+/* ---------- sidebar ---------- */
+.side{background:var(--panel);backdrop-filter:blur(14px);border-right:1px solid var(--line);display:flex;flex-direction:column;min-width:0;overflow:hidden}
+.side-head{display:flex;align-items:center;gap:10px;height:48px;padding:0 12px 0 14px;flex:none}
+.brand{display:flex;align-items:center;gap:9px;font:22px/1 var(--serif);letter-spacing:.01em;white-space:nowrap}
+.brand-mark{width:22px;height:22px;flex:none}
+.side-head .spacer{flex:1}
+.icon-btn{width:30px;height:30px;display:grid;place-items:center;border-radius:7px;color:var(--muted)}
+.icon-btn:hover{background:var(--hover);color:var(--ink)}
+
+.tabs{display:flex;gap:2px;padding:0 10px;border-bottom:1px solid var(--line);flex:none}
+.tab{font:500 10.5px/1 var(--sans);letter-spacing:.09em;text-transform:uppercase;color:var(--muted);padding:10px 8px 9px;border-bottom:1.5px solid transparent;margin-bottom:-1px}
+.tab:hover{color:var(--ink-2)}
+.tab[aria-selected="true"]{color:var(--ink);border-color:var(--accent)}
+
+.panel{flex:1;overflow-y:auto;padding:8px 8px 16px;scrollbar-width:thin;scrollbar-color:var(--line-2) transparent}
+.panel[hidden]{display:none}
+
+.nav{list-style:none;margin:0;padding:0}
+.nav a,.row{display:flex;align-items:center;gap:10px;padding:6px 8px;border-radius:7px;color:var(--ink-2);text-decoration:none;white-space:nowrap;cursor:pointer;min-height:32px}
+.nav a:hover,.row:hover{background:var(--hover);color:var(--ink)}
+.nav a .i{color:var(--muted)}
+.nav a:hover .i{color:var(--ink-2)}
+.kbd{margin-left:auto;font:10px/1 var(--mono);color:var(--faint);display:flex;gap:3px}
+.kbd span{border:1px solid var(--line-2);border-radius:4px;padding:3px 4px}
+
+.search{display:flex;align-items:center;gap:8px;margin:10px 0 6px;padding:0 8px;height:32px;border-radius:7px;color:var(--faint)}
+.search:focus-within{background:var(--raise);color:var(--muted)}
+.search input{flex:1;min-width:0;background:none;border:0;outline:0;font-size:13px}
+.search input::placeholder{color:var(--faint)}
+
+.label{display:flex;align-items:center;gap:6px;margin:14px 8px 6px;font:600 10.5px/1 var(--sans);letter-spacing:.1em;text-transform:uppercase;color:var(--accent)}
+.label .count{color:var(--faint);font-weight:500;letter-spacing:.04em}
+.label .spacer{flex:1}
+.label .icon-btn{width:22px;height:22px}
+.bucket{margin:10px 8px 4px 22px;font:500 9.5px/1 var(--sans);letter-spacing:.12em;text-transform:uppercase;color:var(--faint)}
+.hint{margin:0 8px;font-size:12px;color:var(--faint);display:flex;gap:6px;align-items:center}
+
+.proj-h{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:7px;cursor:pointer;color:var(--ink-2);min-height:30px}
+.proj-h:hover{background:var(--hover);color:var(--ink)}
+.proj-h .chev{width:12px;height:12px;color:var(--faint);transition:transform .15s}
+.proj[data-open="false"] .chev{transform:rotate(-90deg)}
+.proj[data-open="false"] .proj-body{display:none}
+.proj-h .name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.meta{font:10.5px/1 var(--mono);color:var(--faint);white-space:nowrap}
+
+.chat{display:flex;align-items:center;gap:9px;padding:5px 8px 5px 22px;border-radius:7px;cursor:pointer;color:var(--ink-2);min-height:28px;font-size:13px}
+.chat:hover{background:var(--hover);color:var(--ink)}
+.chat .dot{width:5px;height:5px;border-radius:50%;background:var(--faint);flex:none}
+.chat.fresh .dot{background:var(--accent)}
+.chat .t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chat[aria-current="true"]{background:var(--accent-soft);color:var(--ink)}
+.chat[aria-current="true"] .meta{color:var(--muted)}
+.pinned .chat{padding-left:8px}
+
+.side-foot{flex:none;border-top:1px solid var(--line);padding:8px;display:flex;align-items:center;gap:8px}
+.avatar{width:28px;height:28px;border-radius:50%;background:linear-gradient(135deg,#2a3a48,#18222c);display:grid;place-items:center;font:600 11px/1 var(--sans);color:var(--ink-2);flex:none}
+.who{flex:1;min-width:0;line-height:1.25}
+.who b{display:block;font-weight:500;font-size:13px}
+.who small{color:var(--faint);font-size:11px}
+
+/* collapsed rail */
+.app[data-collapsed="true"] .brand-word,
+.app[data-collapsed="true"] .tabs,
+.app[data-collapsed="true"] .search,
+.app[data-collapsed="true"] .label,
+.app[data-collapsed="true"] .hint,
+.app[data-collapsed="true"] .lists,
+.app[data-collapsed="true"] .nav .txt,
+.app[data-collapsed="true"] .kbd,
+.app[data-collapsed="true"] .who,
+.app[data-collapsed="true"] .foot-extra{display:none}
+.app[data-collapsed="true"] .side-head{flex-direction:column;height:auto;padding:10px 0;gap:8px}
+.app[data-collapsed="true"] .side-head .spacer{display:none}
+.app[data-collapsed="true"] .nav a{justify-content:center;padding:8px 0}
+.app[data-collapsed="true"] .side-foot{justify-content:center}
+.app[data-collapsed="true"] [data-panel="chats"]{display:block!important}
+.app[data-collapsed="true"] [data-panel]:not([data-panel="chats"]){display:none!important}
+
+/* ---------- main ---------- */
+main{position:relative;display:flex;flex-direction:column;min-width:0;min-height:0}
+.topbar{height:48px;display:flex;align-items:center;gap:6px;padding:0 14px;flex:none}
+.topbar .spacer{flex:1}
+.model-btn{display:flex;align-items:center;gap:6px;height:32px;padding:0 10px;border-radius:8px;font-weight:500;color:var(--ink)}
+.model-btn:hover{background:var(--hover)}
+.model-btn small{font:11px var(--mono);color:var(--muted);font-weight:400}
+.menu-btn{display:none}
+.pill-btn{display:flex;align-items:center;gap:6px;height:30px;padding:0 10px;border-radius:7px;color:var(--muted);font-size:12.5px}
+.pill-btn:hover{background:var(--hover);color:var(--ink)}
+.pill-btn[aria-pressed="true"]{color:var(--accent)}
+
+.menu{position:absolute;top:44px;left:14px;z-index:20;width:300px;background:var(--panel-solid);border:1px solid var(--line-2);border-radius:12px;padding:6px;box-shadow:0 20px 50px rgba(0,0,0,.5)}
+.menu[hidden]{display:none}
+.menu .grp{font:600 10px/1 var(--sans);letter-spacing:.1em;text-transform:uppercase;color:var(--faint);padding:10px 10px 6px}
+.menu button{width:100%;display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:7px;text-align:left}
+.menu button:hover{background:var(--hover)}
+.menu button .meta{margin-left:auto}
+.menu button[aria-checked="true"]::after{content:"";width:6px;height:6px;border-radius:50%;background:var(--accent);margin-left:8px}
+
+.stage{flex:1;min-height:0;display:flex;flex-direction:column}
+
+/* empty state */
+.empty{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:0 24px 12vh}
+.empty .mark{width:44px;height:44px;color:var(--ink);opacity:.9;margin-bottom:14px}
+.empty h1{font:400 clamp(40px,5vw,56px)/1 var(--serif);margin:0 0 30px;letter-spacing:-.01em;text-wrap:balance;text-align:center}
+.empty .slot{width:min(760px,100%)}
+.chips{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:14px}
+.chip{display:flex;align-items:center;gap:7px;height:34px;padding:0 13px;border-radius:999px;border:1px solid var(--line-2);background:rgba(14,20,27,.7);color:var(--ink-2);font-size:13px}
+.chip:hover{border-color:#36434f;color:var(--ink)}
+.chip[aria-pressed="true"]{border-color:rgba(70,199,220,.55);color:var(--accent);background:var(--accent-soft)}
+.app[data-mode="chat"] .empty{display:none}
+
+/* composer */
+.composer{display:flex;align-items:flex-end;gap:6px;padding:8px 8px 8px 10px;border-radius:16px;border:1px solid var(--line-2);background:rgba(14,20,27,.82);backdrop-filter:blur(10px);transition:border-color .15s}
+.composer:focus-within{border-color:#3a4855}
+.composer textarea{flex:1;min-width:0;resize:none;border:0;outline:0;background:none;padding:8px 4px;max-height:200px;line-height:1.45;font-size:15px}
+.composer textarea::placeholder{color:var(--muted)}
+.composer .icon-btn{width:34px;height:34px;border-radius:9px}
+.toggles{display:flex;gap:4px;align-items:center;align-self:center}
+.tag{display:flex;align-items:center;gap:5px;font-size:11.5px;color:var(--accent);background:var(--accent-soft);border-radius:6px;padding:3px 7px;white-space:nowrap}
+.tag .i{width:12px;height:12px}
+.send{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:var(--line-2);color:var(--muted);transition:background .15s,color .15s}
+.send.ready{background:var(--ink);color:#0b0f14}
+
+/* thread */
+.thread{display:none;flex:1;min-height:0;overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--line-2) transparent}
+.app[data-mode="chat"] .thread{display:block}
+.thread-inner{max-width:780px;margin:0 auto;padding:18px 24px 30px}
+.msg-user{border:1px solid var(--line-2);background:rgba(18,25,34,.72);border-radius:10px;padding:10px 14px;margin:22px 0 14px}
+.msg-ai{color:var(--ink);padding:0 2px}
+.msg-ai p{margin:0 0 10px}
+.msg-ai ul{margin:0 0 10px;padding-left:20px}
+.msg-ai li{margin:3px 0}
+.msg-ai code{font:12.5px var(--mono);background:var(--raise);border:1px solid var(--line);padding:1px 5px;border-radius:5px}
+.msg-meta{display:flex;gap:10px;font:11px var(--mono);color:var(--faint);margin:6px 0 0}
+.caret{display:inline-block;width:7px;height:15px;background:var(--accent);vertical-align:-2px;animation:blink 1s steps(2) infinite}
+@keyframes blink{50%{opacity:0}}
+.dock{display:none;padding:0 24px 16px}
+.dock .slot{max-width:732px;margin:0 auto}
+.app[data-mode="chat"] .dock{display:block}
+
+/* status bar */
+.status{position:fixed;left:0;right:0;bottom:0;height:26px;z-index:2;display:flex;align-items:center;gap:16px;padding:0 12px;background:#06090d;border-top:1px solid var(--line);font:11px var(--mono);color:var(--faint)}
+.status .ok{color:var(--muted);display:flex;align-items:center;gap:6px}
+.status .ok::before{content:"";width:6px;height:6px;border-radius:50%;background:#4cc38a}
+.status .spacer{flex:1}
+
+/* mobile */
+@media (max-width:760px){
+  .app{grid-template-columns:1fr}
+  .side{position:fixed;inset:0 auto 26px 0;width:288px;z-index:30;transform:translateX(-100%);transition:transform .2s ease;background:var(--panel-solid)}
+  .app[data-drawer="open"] .side{transform:none;box-shadow:0 0 0 100vmax rgba(0,0,0,.5)}
+  .menu-btn{display:grid}
+  .collapse-btn{display:none}
+  .app[data-collapsed="true"]{--side-w:0}
+  .chip{height:40px}
+  .toggles{display:none}
+  .status{white-space:nowrap}
+  .status #statusProj,.status span:last-child{display:none}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute">
+  <defs>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><path d="M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM21 21l-4.3-4.3"/></symbol>
+    <symbol id="i-image" viewBox="0 0 24 24"><path d="M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM9 11a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM21 15l-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/></symbol>
+    <symbol id="i-note" viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM14 3v6h6M8 13h8M8 17h5"/></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5zM4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/></symbol>
+    <symbol id="i-bot" viewBox="0 0 24 24"><path d="M12 8V4H8M4 8h16v12H4zM2 14h2M20 14h2M9 13v2M15 13v2"/></symbol>
+    <symbol id="i-term" viewBox="0 0 24 24"><path d="M4 17l6-6-6-6M12 19h8"/></symbol>
+    <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 2v6M15 2v6M6 8h12v4a6 6 0 0 1-12 0zM12 18v4"/></symbol>
+    <symbol id="i-prompt" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2zM8 8h8M8 12h5"/></symbol>
+    <symbol id="i-funnel" viewBox="0 0 24 24"><path d="M3 4h18l-7 8v6l-4 2v-8z"/></symbol>
+    <symbol id="i-hash" viewBox="0 0 24 24"><path d="M4 9h16M4 15h16M10 3 8 21M16 3l-2 18"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 11l9-7 9 7M5 10v10h14V10"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1M15 4v4M9 10v4M17 16v4"/></symbol>
+    <symbol id="i-clip" viewBox="0 0 24 24"><path d="M21.4 11.1l-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5"/></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM19 11a7 7 0 0 1-14 0M12 18v3"/></symbol>
+    <symbol id="i-globe" viewBox="0 0 24 24"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+    <symbol id="i-panel" viewBox="0 0 24 24"><path d="M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM9 3v18"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 17v5M9 3h6l-1 6 3 3v2H7v-2l3-3z"/></symbol>
+    <symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM22 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></symbol>
+    <symbol id="i-server" viewBox="0 0 24 24"><path d="M3 4h18v6H3zM3 14h18v6H3zM7 7h.01M7 17h.01"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+    <symbol id="i-share" viewBox="0 0 24 24"><path d="M4 12v8h16v-8M12 3v13M7 8l5-5 5 5"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2"/></symbol>
+    <symbol id="i-cal" viewBox="0 0 24 24"><path d="M3 6h18v15H3zM3 10h18M8 3v4M16 3v4"/></symbol>
+    <symbol id="i-code" viewBox="0 0 24 24"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/></symbol>
+    <symbol id="i-sort" viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M10 18h4"/></symbol>
+    <symbol id="i-mark" viewBox="0 0 32 32"><path d="M4 26C4 14 9 6 16 6s12 8 12 20M10 26c0-8 2.7-13 6-13s6 5 6 13M16 6v4" stroke-width="1.5"/></symbol>
+  </defs>
+</svg>
+
+<div class="app" id="app" data-mode="empty" data-collapsed="false" data-drawer="closed">
+
+  <!-- ================= SIDEBAR ================= -->
+  <aside class="side" aria-label="Sidebar">
+    <div class="side-head">
+      <div class="brand"><svg class="i brand-mark"><use href="#i-mark"/></svg><span class="brand-word">Atrium</span></div>
+      <span class="spacer"></span>
+      <button class="icon-btn collapse-btn" id="collapse" title="Collapse sidebar"><svg class="i"><use href="#i-panel"/></svg></button>
+    </div>
+
+    <div class="tabs" role="tablist">
+      <button class="tab" role="tab" aria-selected="true" data-tab="chats">Chats</button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="workspace">Workspace</button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="channels">Channels</button>
+    </div>
+
+    <!-- CHATS -->
+    <div class="panel" data-panel="chats">
+      <ul class="nav">
+        <li><a id="newChat"><svg class="i"><use href="#i-plus"/></svg><span class="txt">New chat</span><span class="kbd"><span>Ctrl</span><span>⇧</span><span>O</span></span></a></li>
+        <li><a><svg class="i"><use href="#i-note"/></svg><span class="txt">Notes</span></a></li>
+        <li><a><svg class="i"><use href="#i-image"/></svg><span class="txt">Images</span></a></li>
+        <li><a><svg class="i"><use href="#i-term"/></svg><span class="txt">Terminal</span></a></li>
+        <li><a><svg class="i"><use href="#i-cal"/></svg><span class="txt">Scheduled</span></a></li>
+      </ul>
+
+      <label class="search"><svg class="i"><use href="#i-search"/></svg><input id="q" placeholder="Search chats…" autocomplete="off"><span class="kbd"><span>Ctrl</span><span>K</span></span></label>
+
+      <div class="lists" id="lists"></div>
+    </div>
+
+    <!-- WORKSPACE -->
+    <div class="panel" data-panel="workspace" hidden>
+      <div class="label">Build</div>
+      <ul class="nav">
+        <li><a><svg class="i"><use href="#i-bot"/></svg><span class="txt">Models &amp; agents</span><span class="meta">12</span></a></li>
+        <li><a><svg class="i"><use href="#i-book"/></svg><span class="txt">Knowledge</span><span class="meta">5</span></a></li>
+        <li><a><svg class="i"><use href="#i-prompt"/></svg><span class="txt">Prompts</span><span class="meta">23</span></a></li>
+        <li><a><svg class="i"><use href="#i-plug"/></svg><span class="txt">Tools</span><span class="meta">8</span></a></li>
+        <li><a><svg class="i"><use href="#i-funnel"/></svg><span class="txt">Functions</span><span class="meta">4</span></a></li>
+        <li><a><svg class="i"><use href="#i-server"/></svg><span class="txt">MCP servers</span><span class="meta">2</span></a></li>
+      </ul>
+      <div class="label">Admin</div>
+      <ul class="nav">
+        <li><a><svg class="i"><use href="#i-users"/></svg><span class="txt">Users &amp; groups</span></a></li>
+        <li><a><svg class="i"><use href="#i-link"/></svg><span class="txt">Connections</span></a></li>
+        <li><a><svg class="i"><use href="#i-sliders"/></svg><span class="txt">Settings</span></a></li>
+      </ul>
+    </div>
+
+    <!-- CHANNELS -->
+    <div class="panel" data-panel="channels" hidden>
+      <div class="label">Channels</div>
+      <ul class="nav">
+        <li><a><svg class="i"><use href="#i-hash"/></svg><span class="txt">general</span><span class="meta">3 new</span></a></li>
+        <li><a><svg class="i"><use href="#i-hash"/></svg><span class="txt">homelab</span></a></li>
+        <li><a><svg class="i"><use href="#i-hash"/></svg><span class="txt">prompt-library</span></a></li>
+      </ul>
+      <div class="label">Direct</div>
+      <ul class="nav">
+        <li><a><span class="avatar" style="width:20px;height:20px;font-size:9px">MK</span><span class="txt">mika</span></a></li>
+        <li><a><span class="avatar" style="width:20px;height:20px;font-size:9px">JR</span><span class="txt">jordan</span></a></li>
+      </ul>
+    </div>
+
+    <div class="side-foot">
+      <div class="avatar">EX</div>
+      <div class="who"><b>excal</b><small>admin</small></div>
+      <button class="icon-btn foot-extra" title="Settings"><svg class="i"><use href="#i-sliders"/></svg></button>
+    </div>
+  </aside>
+
+  <!-- ================= MAIN ================= -->
+  <main>
+    <div class="topbar">
+      <button class="icon-btn menu-btn" id="drawer" title="Menu"><svg class="i"><use href="#i-menu"/></svg></button>
+      <button class="model-btn" id="modelBtn" aria-haspopup="menu"><span id="modelName">qwen3:32b</span><small id="modelSrc">ollama</small><svg class="i" style="width:14px;height:14px;color:var(--muted)"><use href="#i-down"/></svg></button>
+      <span class="spacer"></span>
+      <button class="pill-btn" id="tempBtn" aria-pressed="false" title="Temporary chat (not saved)"><svg class="i"><use href="#i-clock"/></svg><span>Temporary</span></button>
+      <button class="pill-btn" title="Share"><svg class="i"><use href="#i-share"/></svg></button>
+    </div>
+
+    <div class="menu" id="modelMenu" role="menu" hidden>
+      <div class="grp">Local · Ollama</div>
+      <button role="menuitemradio" aria-checked="true" data-m="qwen3:32b" data-s="ollama">qwen3:32b<span class="meta">20 GB</span></button>
+      <button role="menuitemradio" aria-checked="false" data-m="llama3.3:70b" data-s="ollama">llama3.3:70b<span class="meta">43 GB</span></button>
+      <button role="menuitemradio" aria-checked="false" data-m="gemma3:12b" data-s="ollama">gemma3:12b<span class="meta">8 GB</span></button>
+      <div class="grp">OpenAI-compatible</div>
+      <button role="menuitemradio" aria-checked="false" data-m="deepseek-v3" data-s="openrouter">deepseek-v3<span class="meta">openrouter</span></button>
+      <button role="menuitemradio" aria-checked="false" data-m="mistral-large" data-s="mistral">mistral-large<span class="meta">mistral</span></button>
+      <div class="grp">Agents</div>
+      <button role="menuitemradio" aria-checked="false" data-m="Homelab Ops" data-s="agent">Homelab Ops<span class="meta">qwen3 + 3 tools</span></button>
+    </div>
+
+    <div class="stage">
+      <section class="empty" id="empty">
+        <svg class="i mark"><use href="#i-mark"/></svg>
+        <h1>Ask anything</h1>
+        <div class="slot" id="emptySlot"></div>
+        <div class="chips" id="chips">
+          <button class="chip" aria-pressed="false" data-tool="web"><svg class="i"><use href="#i-globe"/></svg>Search the web</button>
+          <button class="chip" aria-pressed="false" data-tool="image"><svg class="i"><use href="#i-image"/></svg>Generate image</button>
+          <button class="chip" aria-pressed="false" data-tool="kb"><svg class="i"><use href="#i-book"/></svg>Use knowledge</button>
+          <button class="chip" aria-pressed="false" data-tool="code"><svg class="i"><use href="#i-code"/></svg>Run code</button>
+        </div>
+      </section>
+
+      <section class="thread" id="thread"><div class="thread-inner" id="threadInner"></div></section>
+      <div class="dock"><div class="slot" id="dockSlot"></div></div>
+    </div>
+
+    <!-- the one composer; moved between empty slot and dock -->
+    <form class="composer" id="composer">
+      <button type="button" class="icon-btn" title="Attach files"><svg class="i"><use href="#i-clip"/></svg></button>
+      <textarea id="input" rows="1" placeholder="Ask anything…"></textarea>
+      <div class="toggles" id="tags"></div>
+      <button type="button" class="icon-btn" title="Voice"><svg class="i"><use href="#i-mic"/></svg></button>
+      <button type="submit" class="send" id="send" title="Send"><svg class="i"><use href="#i-up"/></svg></button>
+    </form>
+  </main>
+</div>
+
+<div class="backdrop" aria-hidden="true">
+  <svg preserveAspectRatio="none">
+    <filter id="water" x="0" y="0" width="100%" height="100%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.0025 0.028" numOctaves="3" seed="7" result="n"/>
+      <feColorMatrix in="n" type="matrix" values="0 0 0 0 0.45  0 0 0 0 0.72  0 0 0 0 0.80  0 0 0 4.2 -2.55"/>
+    </filter>
+    <rect width="100%" height="100%" filter="url(#water)"/>
+  </svg>
+</div>
+
+<footer class="status">
+  <span class="ok">Backend ready</span>
+  <span id="statusProj">openwebui-rust</span>
+  <span class="spacer"></span>
+  <span>mockup · not connected</span>
+</footer>
+
+<script>
+const $ = s => document.querySelector(s);
+const app = $('#app');
+
+/* ---------- data ---------- */
+const projects = [
+  { id:'home',  name:'Home',            icon:'home',   open:true },
+  { id:'rust',  name:'openwebui-rust',  icon:'folder', open:true },
+  { id:'lab',   name:'homelab',         icon:'folder', open:true },
+  { id:'write', name:'writing',         icon:'folder', open:false },
+];
+const BUCKETS = ['Today','Earlier this week','Last week','Older'];
+const chats = [
+  { id:'c1', p:'home',  t:'Explain RAG chunk overlap',          m:'qwen3:32b',   age:'2h',  b:'Today', fresh:true },
+  { id:'c2', p:'home',  t:'Best local model for 24 GB VRAM',    m:'llama3.3',    age:'3d',  b:'Earlier this week' },
+  { id:'c3', p:'home',  t:'Summarise this PDF on lease terms',  m:'gemma3:12b',  age:'8d',  b:'Last week' },
+  { id:'c4', p:'rust',  t:'Port open-webui to Rust or Kotlin',  m:'deepseek-v3', age:'now', b:'Today', fresh:true },
+  { id:'c5', p:'rust',  t:'axum SSE proxy with backpressure',   m:'qwen3:32b',   age:'5h',  b:'Today', fresh:true },
+  { id:'c6', p:'rust',  t:'socketioxide vs raw websockets',     m:'qwen3:32b',   age:'4d',  b:'Earlier this week' },
+  { id:'c7', p:'rust',  t:'Map Alembic schema to sqlx',         m:'deepseek-v3', age:'9d',  b:'Last week' },
+  { id:'c8', p:'lab',   t:'Proxmox GPU passthrough checklist',  m:'Homelab Ops', age:'1d',  b:'Earlier this week' },
+  { id:'c9', p:'lab',   t:'Caddy config for wildcard certs',    m:'qwen3:32b',   age:'6d',  b:'Last week' },
+  { id:'c10',p:'lab',   t:'ZFS scrub schedule',                 m:'gemma3:12b',  age:'3w',  b:'Older' },
+  { id:'c11',p:'write', t:'Rewrite README intro',               m:'mistral-large',age:'2w', b:'Older' },
+];
+const pinned = new Set(['c4']);
+let current = null;
+let query = '';
+
+/* ---------- sidebar render ---------- */
+const icon = id => `<svg class="i"><use href="#i-${id}"/></svg>`;
+const esc = s => s.replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+function chatRow(c){
+  return `<div class="chat${c.fresh?' fresh':''}" data-id="${c.id}" title="${esc(c.t)} — ${esc(c.m)} · Shift-click to pin" ${c.id===current?'aria-current="true"':''}>
+    <span class="dot"></span><span class="t">${esc(c.t)}</span><span class="meta">${c.age}</span></div>`;
+}
+
+function renderLists(){
+  const match = c => !query || c.t.toLowerCase().includes(query);
+  let h = '';
+  const pins = chats.filter(c => pinned.has(c.id) && match(c));
+  h += `<div class="label">${icon('pin')}Pinned</div>`;
+  h += pins.length ? `<div class="pinned">${pins.map(chatRow).join('')}</div>`
+                   : `<div class="hint">Shift-click a chat to pin</div>`;
+
+  h += `<div class="label">${icon('folder')}Projects<span class="spacer"></span><button class="icon-btn" title="New project">${icon('plus')}</button><button class="icon-btn" title="Sort">${icon('sort')}</button></div>`;
+  for (const p of projects){
+    const list = chats.filter(c => c.p===p.id && match(c));
+    if (query && !list.length) continue;
+    const open = query ? true : p.open;
+    h += `<div class="proj" data-open="${open}" data-p="${p.id}">
+      <div class="proj-h"><svg class="i chev"><use href="#i-down"/></svg>${icon(p.icon)}<span class="name">${esc(p.name)}</span><span class="meta">${list.length} · ${list[0]?.age ?? '—'}</span></div>
+      <div class="proj-body">`;
+    for (const b of BUCKETS){
+      const inB = list.filter(c => c.b===b);
+      if (!inB.length) continue;
+      if (b !== 'Today') h += `<div class="bucket">${b}</div>`;
+      h += inB.map(chatRow).join('');
+    }
+    h += `</div></div>`;
+  }
+  if (query && !chats.some(match)) h += `<div class="hint" style="margin-top:8px">No chats match “${esc(query)}”</div>`;
+  $('#lists').innerHTML = h;
+}
+
+$('#lists').addEventListener('click', e => {
+  const ph = e.target.closest('.proj-h');
+  if (ph){ const p = projects.find(x => x.id===ph.parentElement.dataset.p); p.open = !p.open; renderLists(); return; }
+  const row = e.target.closest('.chat');
+  if (!row) return;
+  if (e.shiftKey){ pinned.has(row.dataset.id) ? pinned.delete(row.dataset.id) : pinned.add(row.dataset.id); renderLists(); return; }
+  openChat(row.dataset.id);
+});
+
+/* tabs */
+document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => {
+  document.querySelectorAll('.tab').forEach(x => x.setAttribute('aria-selected', x===t));
+  document.querySelectorAll('[data-panel]').forEach(p => p.hidden = p.dataset.panel !== t.dataset.tab);
+}));
+
+/* collapse / drawer */
+$('#collapse').addEventListener('click', () => {
+  app.dataset.collapsed = app.dataset.collapsed === 'true' ? 'false' : 'true';
+});
+$('#drawer').addEventListener('click', () => app.dataset.drawer = 'open');
+document.addEventListener('click', e => {
+  if (app.dataset.drawer==='open' && !e.target.closest('.side') && !e.target.closest('#drawer')) app.dataset.drawer='closed';
+});
+
+/* ---------- composer placement ---------- */
+const composer = $('#composer'), input = $('#input'), send = $('#send');
+function place(){
+  (app.dataset.mode === 'chat' ? $('#dockSlot') : $('#emptySlot')).appendChild(composer);
+}
+input.addEventListener('input', () => {
+  input.style.height = 'auto'; input.style.height = input.scrollHeight + 'px';
+  send.classList.toggle('ready', input.value.trim().length > 0);
+});
+input.addEventListener('keydown', e => {
+  if (e.key==='Enter' && !e.shiftKey){ e.preventDefault(); composer.requestSubmit(); }
+});
+
+/* feature toggles (chips) */
+const toolLabels = { web:['globe','Web'], image:['image','Image'], kb:['book','Knowledge'], code:['code','Code'] };
+const active = new Set();
+function renderTags(){
+  $('#tags').innerHTML = [...active].map(k => `<span class="tag">${icon(toolLabels[k][0])}${toolLabels[k][1]}</span>`).join('');
+  document.querySelectorAll('.chip').forEach(c => c.setAttribute('aria-pressed', active.has(c.dataset.tool)));
+}
+$('#chips').addEventListener('click', e => {
+  const c = e.target.closest('.chip'); if (!c) return;
+  active.has(c.dataset.tool) ? active.delete(c.dataset.tool) : active.add(c.dataset.tool);
+  renderTags(); input.focus();
+});
+
+/* ---------- thread ---------- */
+const thread = $('#threadInner');
+function userMsg(text){ return `<div class="msg-user">${esc(text)}</div>`; }
+function aiMsg(html, model){ return `<div class="msg-ai">${html}<div class="msg-meta"><span>${esc(model)}</span><span>mock</span></div></div>`; }
+
+const canned = {
+  c4: `<p>Keep the SvelteKit frontend as static assets and port only the backend's hot path:</p>
+       <ul><li>Gateway + auth with the same <code>WEBUI_SECRET_KEY</code> JWTs</li>
+       <li>Chat CRUD on the existing schema</li>
+       <li>Streaming proxy for <code>/api/chat/completions</code> and socket.io events</li></ul>
+       <p>Plugins, OCR and audio stay in a Python sidecar.</p>`,
+};
+function openChat(id){
+  const c = chats.find(x => x.id===id);
+  current = id; app.dataset.mode = 'chat'; app.dataset.drawer = 'closed';
+  thread.innerHTML = userMsg(c.t) + aiMsg(canned[id] || `<p>Placeholder conversation for “${esc(c.t)}”. In the real app this loads from <code>GET /api/v1/chats/${id}</code>.</p>`, c.m);
+  $('#statusProj').textContent = projects.find(p => p.id===c.p).name;
+  place(); renderLists();
+  history.replaceState(null,'','#c='+id);
+}
+function newChat(){
+  current = null; app.dataset.mode = 'empty'; thread.innerHTML = '';
+  place(); renderLists(); history.replaceState(null,'','#'); input.focus();
+}
+$('#newChat').addEventListener('click', newChat);
+
+composer.addEventListener('submit', e => {
+  e.preventDefault();
+  const text = input.value.trim(); if (!text) return;
+  const model = $('#modelName').textContent;
+  if (app.dataset.mode !== 'chat'){
+    const id = 'n' + Date.now();
+    chats.unshift({ id, p:'home', t:text.slice(0,48), m:model, age:'now', b:'Today', fresh:true });
+    current = id; app.dataset.mode = 'chat'; place(); renderLists();
+  }
+  thread.insertAdjacentHTML('beforeend', userMsg(text));
+  input.value = ''; input.dispatchEvent(new Event('input'));
+  const reply = `Mock reply — this shell isn't wired to a backend yet. Active tools: ${active.size ? [...active].map(k=>toolLabels[k][1]).join(', ') : 'none'}.`;
+  thread.insertAdjacentHTML('beforeend', `<div class="msg-ai"><p><span class="stream"></span><span class="caret"></span></p></div>`);
+  const out = thread.querySelector('.msg-ai:last-child .stream');
+  let i = 0;
+  const tick = setInterval(() => {
+    out.textContent = reply.slice(0, i += 3);
+    $('#thread').scrollTop = 1e9;
+    if (i >= reply.length){ clearInterval(tick); out.parentElement.querySelector('.caret').remove();
+      out.closest('.msg-ai').insertAdjacentHTML('beforeend', `<div class="msg-meta"><span>${esc(model)}</span><span>mock</span></div>`); }
+  }, 18);
+});
+
+/* ---------- model menu ---------- */
+const menu = $('#modelMenu');
+$('#modelBtn').addEventListener('click', e => { e.stopPropagation(); menu.hidden = !menu.hidden; });
+menu.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  menu.querySelectorAll('button').forEach(x => x.setAttribute('aria-checked', x===b));
+  $('#modelName').textContent = b.dataset.m; $('#modelSrc').textContent = b.dataset.s; menu.hidden = true;
+});
+document.addEventListener('click', e => { if (!e.target.closest('#modelMenu')) menu.hidden = true; });
+
+$('#tempBtn').addEventListener('click', e => {
+  const b = e.currentTarget; b.setAttribute('aria-pressed', b.getAttribute('aria-pressed')!=='true');
+});
+
+/* ---------- search + shortcuts ---------- */
+$('#q').addEventListener('input', e => { query = e.target.value.trim().toLowerCase(); renderLists(); });
+document.addEventListener('keydown', e => {
+  const mod = e.ctrlKey || e.metaKey;
+  if (mod && e.key.toLowerCase()==='k'){ e.preventDefault(); app.dataset.collapsed='false'; $('.tab[data-tab="chats"]').click(); $('#q').focus(); }
+  if (mod && e.shiftKey && e.key.toLowerCase()==='o'){ e.preventDefault(); newChat(); }
+  if (e.key==='Escape'){ menu.hidden = true; app.dataset.drawer='closed'; }
+});
+
+/* ---------- boot (hash: #c=<id>, #collapsed) ---------- */
+renderLists(); place(); renderTags();
+const h = location.hash;
+if (h.includes('collapsed')) app.dataset.collapsed = 'true';
+const m = h.match(/c=(\w+)/); if (m && chats.some(c => c.id===m[1])) openChat(m[1]);
+</script>
+</body>
+</html>
