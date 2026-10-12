@@ -4,13 +4,11 @@ import atrium.app.Feature
 import atrium.core.seams.MessageRenderer
 
 /**
- * Feature `message-render`: Message bodies: markdown, code, math, sources, reasoning, tool calls. Implements the MessageRenderer seam.
- *
- * STUB written by the foundation. The `message-render` task replaces this body (and adds files in this package).
+ * Feature `message-render`: message bodies (markdown, code, math, tables, sources and citations, reasoning, tool
+ * calls, code runs, status lines, errors). Implements the `MessageRenderer` seam with [MessageBody].
  */
 object MessageRenderFeature : Feature {
     override val id = "message-render"
 
-    // Until this feature provides its own, the chat uses DefaultMessageRenderer (plain text).
-    override val messageRenderer: MessageRenderer? = null
+    override val messageRenderer: MessageRenderer = MessageBody
 }
