@@ -52,11 +52,20 @@ interface Feature {
     /** `composer` provides the composer component. */
     val composer: ComposerComponent? get() = null
 
+    /** `composer` provides the chat page's model picker (the top bar; see [Seams.modelPicker]). */
+    val modelPicker: FC<RouteProps>? get() = null
+
     /** `chat-thread` provides the chat store (created once, on first use). */
     val chatStore: (() -> ChatStore)? get() = null
 
     /** `sidebar` provides the sidebar content. */
     val sidebarSlots: SidebarSlots? get() = null
+
+    /** `auth-screens` provides the screen of a signed-in account that awaits approval (`pending`). */
+    val pendingScreen: FC<Props>? get() = null
+
+    /** Shown above the page inside the shell, under the top bar (announcement banners). */
+    val shellBanner: FC<Props>? get() = null
 
     /** After sign-in (socket connected, config and models loaded): start background work, subscribe to events. */
     fun onSessionStart(user: SessionUser) {}

@@ -6,6 +6,7 @@ import atrium.core.api.AuthApi
 import atrium.core.api.SessionUser
 import atrium.core.api.SigninForm
 import atrium.core.api.SignupForm
+import atrium.core.js.browser
 import atrium.core.state.AppScope
 import atrium.core.state.Store
 import kotlinx.coroutines.Job
@@ -73,7 +74,7 @@ object Session : Store<SessionState>(SessionState()) {
                 throw e
             }
             clearToken()
-            set(SessionState(SessionStatus.SignedOut))
+            set(SessionState(SessionStatus.SignedOut, notice = "Your session has expired. Sign in again to continue."))
         }
     }
 
@@ -108,7 +109,10 @@ object Session : Store<SessionState>(SessionState()) {
         restore()
     }
 
-    /** Sign out on the server (clears the cookie) and locally. Returns the server's redirect URL, if any. */
+    /**
+     * Sign out on the server (clears the cookie) and locally. When the server names a page to go to afterwards
+     * (`WEBUI_AUTH_SIGNOUT_REDIRECT_URL`, an identity provider's logout), the browser goes there. Returns that URL.
+     */
     suspend fun signOut(): String? {
         val redirect =
             try {
@@ -118,6 +122,9 @@ object Session : Store<SessionState>(SessionState()) {
             }
         clearToken()
         set(SessionState(SessionStatus.SignedOut))
+        redirect
+            ?.takeIf { it.startsWith("https://") || it.startsWith("http://") || (it.startsWith("/") && !it.startsWith("//")) }
+            ?.let { browser.location.assign(it) }
         return redirect
     }
 

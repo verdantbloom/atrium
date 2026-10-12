@@ -5,6 +5,7 @@ import atrium.core.api.ChatMessage
 import atrium.core.api.Model
 import atrium.core.api.SessionUser
 import atrium.core.api.jsonOf
+import atrium.core.settings.UserSettings
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -28,6 +29,8 @@ data class CompletionRequest(
     val parentId: String? = null,
     /** Full message list (`[{role, content}]`) for temporary chats; for saved chats only the system prompt, if any. */
     val history: List<JsonObject>? = null,
+    /** System prompt sent first in `messages` (default: the user's system prompt from settings; null or "" = none). */
+    val system: String? = UserSettings.systemPrompt,
     val features: Map<String, Boolean> = emptyMap(),
     val params: JsonObject? = null,
     val files: List<JsonObject> = emptyList(),
@@ -44,7 +47,9 @@ data class CompletionRequest(
         val body = linkedMapOf<String, JsonElement>()
         body["stream"] = JsonPrimitive(stream)
         body["model"] = JsonPrimitive(model.id)
-        history?.let { body["messages"] = JsonArray(it) }
+        val systemMessage =
+            system?.takeIf { it.isNotBlank() }?.let { JsonObject(mapOf("role" to JsonPrimitive("system"), "content" to JsonPrimitive(it))) }
+        if (history != null || systemMessage != null) body["messages"] = JsonArray(listOfNotNull(systemMessage) + history.orEmpty())
         body["params"] = params ?: JsonObject(emptyMap())
         if (files.isNotEmpty()) body["files"] = JsonArray(files)
         if (toolIds.isNotEmpty()) body["tool_ids"] = jsonOf(toolIds)

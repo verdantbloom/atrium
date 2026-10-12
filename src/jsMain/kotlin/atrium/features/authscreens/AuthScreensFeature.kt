@@ -4,13 +4,19 @@ import atrium.app.Access
 import atrium.app.Feature
 import atrium.app.Layout
 import atrium.app.RouteDef
+import atrium.core.api.SessionUser
+import react.FC
+import react.Props
 
 /**
- * Feature `auth-screens`: sign-in, sign-up, onboarding (first admin), OAuth/LDAP entry points.
+ * Feature `auth-screens`: every way in and out of a session.
  *
- * REFERENCE FEATURE written by the foundation: a working `/auth` sign-in (and first-admin sign-up) that shows how a
- * feature is put together (route, page component, core API, CSS in `features/auth-screens.css`). The
- * `auth-screens` task polishes and extends it.
+ * - `/auth` ([AuthPage]): email/password sign-in and sign-up, first-admin onboarding, LDAP, OAuth/OIDC providers
+ *   (and the landing of their round trip), trusted-header and no-account servers, `?redirect=` back to the page the
+ *   user wanted.
+ * - The waiting screen of unapproved accounts ([PendingPage]).
+ * - Administrators' banners above every page ([BannerStrip]).
+ * - Tabs stay in step ([SessionSync]): signing out or expiring in one tab signs out the others.
  */
 object AuthScreensFeature : Feature {
     override val id = "auth-screens"
@@ -19,4 +25,12 @@ object AuthScreensFeature : Feature {
         listOf(
             RouteDef("/auth", "Sign in", AuthPage, access = Access.Guest, layout = Layout.Bare),
         )
+
+    override val pendingScreen: FC<Props> = PendingPage
+
+    override val shellBanner: FC<Props> = BannerStrip
+
+    override fun onSessionStart(user: SessionUser) {
+        SessionSync.install()
+    }
 }

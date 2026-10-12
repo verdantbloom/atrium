@@ -4,6 +4,7 @@ import atrium.core.api.AppConfig
 import atrium.core.api.ConfigApi
 import atrium.core.api.Model
 import atrium.core.api.ModelsApi
+import atrium.core.settings.UserSettings
 import atrium.core.state.Store
 
 /**
@@ -25,8 +26,10 @@ object Models : Store<List<Model>>(emptyList()) {
 
     fun byId(id: String?): Model? = value.firstOrNull { it.id == id }
 
-    /** The configured default model ids (`default_models`), else the first visible model. */
+    /** The user's default models (settings), else the configured ones (`default_models`), else the first visible model. */
     fun defaultIds(): List<String> {
+        val own = UserSettings.defaultModels.filter { id -> value.any { it.id == id } }
+        if (own.isNotEmpty()) return own
         val configured =
             Config.value
                 ?.defaultModels

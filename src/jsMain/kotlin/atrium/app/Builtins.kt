@@ -28,7 +28,7 @@ object Builtins {
         listOf(
             Command("shell.toggle-sidebar", "Toggle sidebar", { ShellState.toggleSidebar() }, IconName.Panel, shortcut = "Mod+Shift+S"),
             Command("shell.shortcuts", "Keyboard shortcuts", { ShellState.showShortcuts() }, IconName.Keyboard, listOf("keys", "help")),
-            Command("shell.settings", "Open settings", { Nav.go("/settings") }, IconName.Sliders, listOf("preferences")),
+            Command("shell.settings", "Open settings", { ShellState.openSettings() }, IconName.Sliders, listOf("preferences")),
             Command("shell.admin", "Open admin", { Nav.go("/admin") }, IconName.Shield, visible = { it.isAdmin }),
             Command("shell.licences", "Licences", { Nav.go("/licences") }, IconName.Info, listOf("about", "third-party")),
             Command("shell.sign-out", "Sign out", { AppScope.launch { Session.signOut() } }, IconName.SignOut, listOf("log out")),

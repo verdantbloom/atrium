@@ -3,7 +3,6 @@ package atrium.app
 import atrium.app.pages.BootScreen
 import atrium.app.pages.ForbiddenPage
 import atrium.app.pages.NotFoundPage
-import atrium.app.pages.PendingScreen
 import atrium.app.pages.ServerErrorScreen
 import atrium.core.auth.Session
 import atrium.core.auth.SessionStatus
@@ -141,7 +140,7 @@ val App =
             }
 
             screen == Screen.Pending -> {
-                PendingScreen()
+                Seams.pendingScreen()
             }
 
             else -> {

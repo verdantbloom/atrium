@@ -283,11 +283,10 @@ export async function noSidewaysScroll(s, label, widths = [320, 390, 768, 1024, 
     const over = await s.page.evaluate(() => {
       const root = document.scrollingElement;
       const docOver = root.scrollWidth - root.clientWidth;
-      // Wide content inside its own horizontal scroll box (tab strips, tables, code) is allowed when the box fits.
-      const inScroller = (el) => {
+      // Content of a box that scrolls (or clips) sideways and itself fits on screen does not overflow the page.
+      const contained = (el) => {
         for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
-          const ox = getComputedStyle(p).overflowX;
-          if ((ox === 'auto' || ox === 'scroll') && p.getBoundingClientRect().right <= window.innerWidth + 1) return true;
+          if (getComputedStyle(p).overflowX !== 'visible') return p.getBoundingClientRect().right <= window.innerWidth + 1;
         }
         return false;
       };
@@ -295,7 +294,7 @@ export async function noSidewaysScroll(s, label, widths = [320, 390, 768, 1024, 
         .filter((el) => {
           const r = el.getBoundingClientRect();
           const st = getComputedStyle(el);
-          return r.width > 0 && r.right > window.innerWidth + 1 && st.position !== 'fixed' && !el.closest('[aria-hidden="true"]') && el.closest('.shell-side') === null && !inScroller(el);
+          return r.width > 0 && r.right > window.innerWidth + 1 && st.position !== 'fixed' && !el.closest('[aria-hidden="true"]') && el.closest('.shell-side') === null && !contained(el);
         })
         .slice(0, 3)
         .map((el) => `${el.tagName.toLowerCase()}.${[...el.classList].join('.')}`);

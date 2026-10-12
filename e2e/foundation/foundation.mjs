@@ -80,7 +80,7 @@ try {
     ['/workspace/knowledge', /Knowledge: coming soon/],
     ['/workspace/prompts', /Prompts: coming soon/],
     ['/workspace/tools', /Tools: coming soon/],
-    ['/settings/account', /Account settings: coming soon/],
+    ['/settings/account', /Change the password you sign in with/],
     ['/settings/personalization', /Memories: coming soon/],
     ['/admin/users', /Users: coming soon/],
     ['/admin/groups', /Groups: coming soon/],
@@ -116,7 +116,9 @@ try {
     await axe(s, 'admin');
     await page.click('[data-testid="user-menu"]');
     await clickText(s, '[role="menuitem"]', /^Settings$/);
-    await waitPath(s, /^\/settings\/account$/);
+    // settings opens as a dialog over the page on desktop (the screenshot at phone width shows the settings page)
+    await page.waitForSelector('[data-testid="settings-dialog"]', { visible: true });
+    await waitPath(s, /^\/admin\/groups$/);
     await shots(s, SHOTS, 'settings');
     await axe(s, 'settings');
     await noSidewaysScroll(s, 'settings');

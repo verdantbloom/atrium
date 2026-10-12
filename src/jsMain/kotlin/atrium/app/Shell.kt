@@ -85,6 +85,9 @@ val Shell =
                     location = props.location
                     user = props.user
                 }
+                for (f in Registry.features) {
+                    f.shellBanner?.invoke { key = react.Key(f.id) }
+                }
                 div {
                     className = cx("shell-content", "shell-content--fill".takeIf { props.route.fill })
                     ErrorBoundary {
@@ -280,7 +283,7 @@ private val UserFooter =
                 icon = IconName.Sliders
                 label = "Settings"
                 extraClass = "shell-foot-extra"
-                onClick = { Nav.go("/settings") }
+                onClick = { ShellState.openSettings() }
             }
         }
         Popover {
@@ -294,7 +297,7 @@ private val UserFooter =
                 onDone = { setOpen(false) }
                 items =
                     buildList {
-                        add(MenuItem("Settings", { Nav.go("/settings") }, IconName.Sliders))
+                        add(MenuItem("Settings", { ShellState.openSettings() }, IconName.Sliders))
                         if (user.isAdmin) add(MenuItem("Admin", { Nav.go("/admin") }, IconName.Shield))
                         add(MenuItem("Keyboard shortcuts", { ShellState.showShortcuts() }, IconName.Keyboard))
                         add(MenuItem("Licences", { Nav.go("/licences") }, IconName.Info))
