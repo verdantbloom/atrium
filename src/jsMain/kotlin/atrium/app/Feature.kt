@@ -52,6 +52,9 @@ interface Feature {
     /** `composer` provides the composer component. */
     val composer: ComposerComponent? get() = null
 
+    /** `composer` provides the chat page's model picker (the top bar; see [Seams.modelPicker]). */
+    val modelPicker: FC<RouteProps>? get() = null
+
     /** `chat-thread` provides the chat store (created once, on first use). */
     val chatStore: (() -> ChatStore)? get() = null
 

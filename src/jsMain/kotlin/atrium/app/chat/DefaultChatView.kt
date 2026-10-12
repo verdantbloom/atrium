@@ -127,9 +127,18 @@ private val DefaultMessage =
         }
     }
 
-/** The default top-bar model picker for the chat page. */
+/** The chat page's top-bar model picker: the `composer` feature's ([Seams.modelPicker]), else [BasicModelPicker]. */
 val DefaultModelPicker =
-    FC<RouteProps>("DefaultModelPicker") {
+    FC<RouteProps>("DefaultModelPicker") { props ->
+        Seams.modelPicker {
+            params = props.params
+            location = props.location
+        }
+    }
+
+/** A plain model menu (the fallback when no feature provides a picker). */
+val BasicModelPicker =
+    FC<RouteProps>("BasicModelPicker") {
         val store = Seams.chatStore
         val state = useStore(store.state)
         val models = useStore(Models)
