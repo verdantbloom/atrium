@@ -1,2 +1,90 @@
 /* Feature "memories-voice": styles for atrium.features.memoriesvoice. Owned by the memories-voice task.
    Prefix every class with "memories-voice-" and use the tokens from css/tokens.css. */
+
+/* ---------- settings: cards and rows ---------- */
+.memories-voice-stack { display: flex; flex-direction: column; gap: var(--sp-4); min-width: 0; }
+.shell-frame-body > .memories-voice-stack { max-width: 720px; }
+.memories-voice-card {
+  display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0;
+  background: var(--panel-solid); border: 1px solid var(--line); border-radius: var(--radius); padding: var(--sp-4);
+}
+[role="dialog"] .memories-voice-card { background: var(--raise); }
+.memories-voice-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--sp-3); min-width: 0; }
+.memories-voice-card-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.memories-voice-card-title { margin: 0; font-size: var(--fs-base); font-weight: 600; color: var(--ink); }
+.memories-voice-card-desc { margin: 0; font-size: var(--fs-sm); color: var(--muted); overflow-wrap: anywhere; }
+.memories-voice-card-actions { flex: none; display: flex; gap: var(--sp-2); }
+
+.memories-voice-row {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); min-width: 0;
+  padding: var(--sp-2) 0; border-top: 1px solid var(--line);
+}
+.memories-voice-card-head + .memories-voice-row { border-top: 0; padding-top: 0; }
+.memories-voice-row-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.memories-voice-row-label { font-size: var(--fs-md); color: var(--ink); }
+.memories-voice-row-desc { font-size: var(--fs-sm); color: var(--muted); overflow-wrap: anywhere; }
+.memories-voice-row-control { flex: none; display: flex; align-items: center; gap: var(--sp-2); }
+.memories-voice-sample { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+
+/* ---------- memory list ---------- */
+.memories-voice-count { margin: 0; font-size: var(--fs-sm); color: var(--muted); }
+.memories-voice-none { margin: 0; padding: var(--sp-3) 0; font-size: var(--fs-md); color: var(--muted); overflow-wrap: anywhere; }
+.memories-voice-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; min-width: 0; }
+.memories-voice-item {
+  display: flex; align-items: flex-start; gap: var(--sp-3); min-width: 0;
+  padding: var(--sp-3) 0; border-top: 1px solid var(--line);
+}
+.memories-voice-item:first-child { border-top: 0; padding-top: var(--sp-1); }
+.memories-voice-item-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.memories-voice-item-text { margin: 0; color: var(--ink); font-size: var(--fs-md); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.memories-voice-item-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: var(--fs-sm); color: var(--muted); min-width: 0; }
+.memories-voice-path {
+  color: var(--ink-2); min-width: 0; overflow-wrap: anywhere;
+  padding: 1px 6px; border: 1px solid var(--line-2); border-radius: var(--radius-sm);
+}
+.memories-voice-age { white-space: nowrap; }
+.memories-voice-item-actions { flex: none; display: flex; gap: 2px; opacity: .55; transition: opacity var(--dur); }
+.memories-voice-item:hover .memories-voice-item-actions,
+.memories-voice-item:focus-within .memories-voice-item-actions { opacity: 1; }
+.memories-voice-foot { display: flex; justify-content: flex-end; padding-top: var(--sp-2); border-top: 1px solid var(--line); }
+.memories-voice-form { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
+
+/* ---------- dictation in the composer ---------- */
+.memories-voice-dictate { display: flex; align-items: center; gap: 4px; flex: none; min-width: 0; }
+.memories-voice-dictate--live {
+  padding: 2px 2px 2px 4px; border-radius: var(--radius-pill); background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+}
+.memories-voice-dictate--live .ui-icon-btn.ui-icon-btn--sm { width: 26px; height: 26px; border-radius: 50%; }
+.memories-voice-meter { display: flex; align-items: center; gap: 2px; height: 18px; padding: 0 2px; }
+.memories-voice-meter-bar {
+  display: block; width: 3px; height: 100%; border-radius: 2px; background: var(--accent);
+  transform-origin: center; transition: transform 90ms linear;
+}
+.memories-voice-clock { font-size: var(--fs-sm); color: var(--ink); font-variant-numeric: tabular-nums; min-width: 4ch; text-align: center; }
+.memories-voice-dictate .memories-voice-done.ui-icon-btn { border-radius: 50%; background: var(--accent); color: var(--accent-ink); }
+.memories-voice-dictate .memories-voice-done.ui-icon-btn:hover:not(:disabled) { background: var(--accent); color: var(--accent-ink); filter: brightness(1.1); }
+.memories-voice-busy { display: grid; place-items: center; width: 34px; height: 34px; color: var(--accent); }
+
+/* ---------- read aloud under replies ---------- */
+.memories-voice-glyph .ui-icon { fill: currentColor; stroke: none; }
+.memories-voice-glyph.ui-icon-btn { color: var(--accent); }
+.memories-voice-read-busy { display: inline-grid; place-items: center; width: 24px; height: 24px; color: var(--accent); }
+
+@media (max-width: 760px) {
+  /* Phones: while recording, the bar covers the input (nothing to type meanwhile) instead of squeezing it. */
+  .memories-voice-dictate--live {
+    position: absolute; z-index: 2; inset: 6px 50px 6px 6px; justify-content: space-between;
+    background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--panel-solid);
+  }
+  .memories-voice-dictate--live .memories-voice-meter { flex: 1; justify-content: center; gap: 4px; }
+  .memories-voice-card { padding: var(--sp-3); }
+  .memories-voice-card-head { flex-wrap: wrap; }
+  .memories-voice-row { flex-wrap: wrap; gap: var(--sp-2) var(--sp-4); }
+  .memories-voice-row-text { flex: 1 1 200px; }
+  .memories-voice-item-actions { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .memories-voice-meter-bar { transition: none; }
+}
