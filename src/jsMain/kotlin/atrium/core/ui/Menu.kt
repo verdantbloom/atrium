@@ -188,7 +188,9 @@ val MenuButton =
                 ariaLabel = props.label
                 onDone = {
                     setOpen(false)
-                    (anchor.current ?: wrapper.current?.asDynamic()?.firstElementChild).asDynamic()?.focus()
+                    // `dynamic` already: calling asDynamic() on it would be a JS method call (and throw).
+                    val trigger: dynamic = anchor.current ?: wrapper.current?.asDynamic()?.firstElementChild
+                    trigger?.focus()
                 }
             }
         }

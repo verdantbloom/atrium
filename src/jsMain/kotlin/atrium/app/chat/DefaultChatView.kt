@@ -44,7 +44,9 @@ val DefaultChatView =
         val routeId = props.params["id"]
         useEffect(routeId) { store.open(routeId) }
         useEffect(state.chatId) {
-            val id = state.chatId
+            // The store's current id, not this render's: `open(routeId)` above may just have reset it (New chat
+            // from an open chat would otherwise bounce back to the old chat).
+            val id = store.state.value.chatId
             if (id != null && routeId != id) Nav.go("/c/$id", replace = true)
         }
         val composer =
