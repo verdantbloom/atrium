@@ -81,7 +81,7 @@ try {
     ['/workspace/prompts', /Prompts: coming soon/],
     ['/workspace/tools', /Tools: coming soon/],
     ['/settings/account', /Change the password you sign in with/],
-    ['/settings/personalization', /Memories: coming soon/],
+    ['/settings/personalization', /Use memories in chats/],
     ['/admin/users', /Users: coming soon/],
     ['/admin/groups', /Groups: coming soon/],
     ['/admin/connections', /Connections: coming soon/],
