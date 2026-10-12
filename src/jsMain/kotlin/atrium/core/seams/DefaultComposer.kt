@@ -1,5 +1,6 @@
 package atrium.core.seams
 
+import atrium.core.settings.UserSettings
 import atrium.core.state.useStore
 import atrium.core.ui.Icon
 import atrium.core.ui.IconName
@@ -16,8 +17,8 @@ import web.html.ButtonType
 import web.html.HTMLTextAreaElement
 
 /**
- * Default composer: an auto-growing textarea (Enter sends, Shift+Enter adds a line), a send / stop button, and the
- * registered extensions in their slots. The `composer` feature replaces it.
+ * Default composer: an auto-growing textarea (Enter sends, or Ctrl+Enter per the user's settings; Shift+Enter adds a
+ * line), a send / stop button, and the registered extensions in their slots. The `composer` feature replaces it.
  */
 val DefaultComposer: ComposerComponent =
     FC("DefaultComposer") { props ->
@@ -81,7 +82,8 @@ val DefaultComposer: ComposerComponent =
                     disabled = props.disabled == true
                     onChange = { e -> props.controller.setText(e.target.value) }
                     onKeyDown = { e ->
-                        if (e.key == "Enter" && !e.shiftKey && !e.asDynamic().isComposing.unsafeCast<Boolean>()) {
+                        val composing = e.asDynamic().isComposing.unsafeCast<Boolean>()
+                        if (UserSettings.isSendKey(e.key, e.shiftKey, e.ctrlKey || e.metaKey, composing)) {
                             e.preventDefault()
                             submit()
                         }

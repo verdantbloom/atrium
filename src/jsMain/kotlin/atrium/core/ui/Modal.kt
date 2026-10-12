@@ -29,9 +29,12 @@ external interface ModalProps : PropsWithChildren {
     var testId: String?
 }
 
+/** Open dialogs, innermost last: only the innermost one handles Escape and traps Tab (a confirm over a dialog). */
+private val openModals = mutableListOf<Any>()
+
 /**
  * A dialog (`role="dialog"`, `aria-modal`): focus moves inside and is trapped, Escape closes, focus returns to
- * where it was. Use `sheet = true` for side panels.
+ * where it was. Use `sheet = true` for side panels. Dialogs may open over dialogs.
  */
 val Modal =
     FC<ModalProps>("Modal") { props ->
@@ -43,9 +46,13 @@ val Modal =
             val root = ref.current
             val autofocus = root.asDynamic()?.querySelector("[autofocus], [data-autofocus]")
             (autofocus ?: focusables(root).firstOrNull() ?: root.asDynamic())?.focus()
+            val token = Any()
+            openModals += token
             try {
                 listenDocument("keydown") { e ->
-                    if (e.key == "Escape" && props.locked != true) {
+                    if (openModals.lastOrNull() !== token) {
+                        // a dialog opened over this one handles the keys
+                    } else if (e.key == "Escape" && props.locked != true) {
                         e.stopPropagation()
                         props.onClose()
                     } else if (e.key == "Tab") {
@@ -68,7 +75,10 @@ val Modal =
                     }
                 }
             } finally {
-                previous?.focus()
+                // A dialog opened while this one closes (palette -> settings) keeps the focus.
+                val innermost = openModals.lastOrNull() === token
+                openModals -= token
+                if (innermost) previous?.focus()
             }
         }
         if (!props.open) return@FC

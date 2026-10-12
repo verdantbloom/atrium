@@ -6,6 +6,7 @@ import atrium.core.auth.SessionState
 import atrium.core.auth.SessionStatus
 import atrium.core.config.Config
 import atrium.core.config.Models
+import atrium.core.settings.UserSettings
 import atrium.core.socket.Socket
 import atrium.core.state.AppScope
 import atrium.core.state.Store
@@ -72,7 +73,9 @@ object Boot : Store<BootState>(BootState()) {
             if (!user.isPending) {
                 val config = async { runCatching { Config.load() } }
                 val models = async { runCatching { Models.load() } }
+                val settings = async { runCatching { UserSettings.load() } }
                 config.await()
+                settings.await()
                 models.await().exceptionOrNull()?.let { Toasts.show("Couldn't load the models: ${it.message}", ToastKind.Error) }
                 val features = Config.value?.features
                 Session.token?.let { token ->
@@ -98,6 +101,7 @@ object Boot : Store<BootState>(BootState()) {
     private fun afterSignOut() {
         Socket.disconnect()
         Models.set(emptyList())
+        UserSettings.clear()
         for (f in Registry.features) {
             try {
                 f.onSessionEnd()
