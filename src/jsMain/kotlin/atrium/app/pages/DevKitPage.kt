@@ -402,7 +402,7 @@ val DevKitPage =
                     className = cx("devkit-col", "ui-card")
                     ListRow {
                         icon = IconName.Folder
-                        label = "openwebui-rust"
+                        label = "homelab"
                         meta = "4 · now"
                         onClick = {}
                     }

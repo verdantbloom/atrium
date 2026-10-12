@@ -9,6 +9,7 @@ import atrium.core.api.TasksApi
 import atrium.core.api.jsonObject
 import atrium.core.api.str
 import atrium.core.auth.Session
+import atrium.core.auth.SessionStatus
 import atrium.core.chat.MessageTree
 import atrium.core.chat.newId
 import atrium.core.chat.nowSeconds
@@ -97,6 +98,8 @@ class DefaultChatStore : ChatStore {
 
     init {
         Socket.onEvent { handle(it) }
+        // Never show one user's conversation to the next one on a shared browser.
+        Session.subscribe { if (it.status != SessionStatus.SignedIn) state.set(ChatState()) }
     }
 
     override fun open(

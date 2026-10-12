@@ -5,6 +5,9 @@ import atrium.core.api.ChatMessage
 import atrium.core.api.Model
 import atrium.core.api.obj
 import atrium.core.api.str
+import atrium.core.socket.ChatActive
+import atrium.core.socket.StatusEvent
+import atrium.core.socket.decodeAs
 import atrium.core.streaming.CompletionRequest
 import atrium.core.streaming.MessageEvents
 import atrium.core.streaming.OutputItems
@@ -223,5 +226,16 @@ class CompletionRequestTest {
         assertEquals("true", body["features"].obj!!["web_search"].toString())
         assertEquals("false", body["features"].obj!!["image_generation"].toString())
         assertNull(body["background_tasks"].obj!!["title_generation"])
+    }
+}
+
+class SocketEventsTest {
+    @Test
+    fun typedPayloads() {
+        val active = j("""{"active":true,"folder_id":null}""").let { it.decodeAs<ChatActive>() }
+        assertEquals(true, active?.active)
+        val status = j("""{"action":"web_search","description":"Searching","done":false,"urls":["u"]}""").let { it.decodeAs<StatusEvent>() }
+        assertEquals(listOf("u"), status?.urls)
+        assertNull(j("[1]").let { it.decodeAs<ChatActive>() })
     }
 }

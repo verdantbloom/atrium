@@ -47,4 +47,12 @@ object ShellState : Store<ShellUi>(ShellUi(collapsed = localStorage.getItem("atr
 }
 
 /** Phone layout (≤ 760 px, the mockup's breakpoint). */
-fun isPhone(): Boolean = browser.matchMedia("(max-width: 760px)").matches == true
+fun isPhone(): Boolean = PhoneLayout.value
+
+/** Whether the phone layout applies; updates when the window crosses the breakpoint (read with `useStore`). */
+object PhoneLayout : Store<Boolean>(browser.matchMedia("(max-width: 760px)").matches == true) {
+    init {
+        val query = browser.matchMedia("(max-width: 760px)")
+        query.addEventListener("change", { e: dynamic -> set(e.matches == true) })
+    }
+}

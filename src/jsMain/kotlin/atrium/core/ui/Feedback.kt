@@ -5,7 +5,6 @@ import react.Props
 import react.PropsWithChildren
 import react.dom.html.ReactHTML.div
 import react.dom.html.ReactHTML.span
-import react.useEffect
 import react.useState
 import web.cssom.ClassName
 
@@ -119,7 +118,7 @@ external interface DelayedProps : PropsWithChildren {
 val Delayed =
     FC<DelayedProps>("Delayed") { props ->
         val (show, setShow) = useState(false)
-        useEffect {
+        react.useEffectOnce {
             kotlinx.coroutines.delay((props.ms ?: 300).toLong())
             setShow(true)
         }

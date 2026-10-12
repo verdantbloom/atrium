@@ -11,7 +11,6 @@ import atrium.core.socket.SocketStatus
 import atrium.core.state.AppScope
 import atrium.core.state.useStore
 import atrium.core.ui.Avatar
-import atrium.core.ui.avatarImage
 import atrium.core.ui.Icon
 import atrium.core.ui.IconButton
 import atrium.core.ui.IconName
@@ -24,6 +23,7 @@ import atrium.core.ui.Placement
 import atrium.core.ui.Popover
 import atrium.core.ui.TabItem
 import atrium.core.ui.Tabs
+import atrium.core.ui.avatarImage
 import atrium.core.ui.cx
 import kotlinx.coroutines.launch
 import react.FC
@@ -59,7 +59,7 @@ external interface ShellProps : Props {
 val Shell =
     FC<ShellProps>("Shell") { props ->
         val ui = useStore(ShellState)
-        val phone = isPhone()
+        val phone = useStore(PhoneLayout)
         useEffect(props.location.path) { ShellState.closeDrawer() }
         div {
             className = cx("shell")
@@ -108,8 +108,9 @@ external interface SideBarProps : Props {
 private val SideBar =
     FC<SideBarProps>("SideBar") { props ->
         val ui = useStore(ShellState)
+        val phone = useStore(PhoneLayout)
         val user = props.user
-        val collapsed = ui.collapsed && !isPhone()
+        val collapsed = ui.collapsed && !phone
         val workspaceEntries = Registry.sidebarEntries(SidebarSection.Workspace, user)
         val adminEntries = Registry.sidebarEntries(SidebarSection.Admin, user)
         val tabs =
@@ -142,7 +143,7 @@ private val SideBar =
                     testId = "sidebar-collapse"
                     onClick = { ShellState.toggleSidebar() }
                 }
-                if (isPhone()) {
+                if (phone) {
                     IconButton {
                         icon = IconName.Close
                         label = "Close menu"
