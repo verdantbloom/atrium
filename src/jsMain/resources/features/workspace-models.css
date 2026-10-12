@@ -1,2 +1,111 @@
 /* Feature "workspace-models": styles for atrium.features.workspacemodels. Owned by the workspace-models task.
    Prefix every class with "workspace-models-" and use the tokens from css/tokens.css. */
+
+.workspace-models-head-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1 1 320px; }
+.workspace-models-head-text .ui-page-sub { margin: 0; overflow-wrap: anywhere; }
+.workspace-models-head-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; }
+.workspace-models-muted { color: var(--muted); font-size: var(--fs-sm); margin: 0; overflow-wrap: anywhere; }
+.workspace-models-page > .ui-notice { margin-bottom: var(--sp-3); }
+
+/* toolbar */
+.workspace-models-tools { display: flex; gap: var(--sp-2); align-items: flex-start; margin: 0 0 var(--sp-3); flex-wrap: wrap; }
+.workspace-models-tools .ui-field { min-width: 0; }
+.workspace-models-search { flex: 1 1 260px; min-width: 0; }
+.workspace-models-tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 var(--sp-3); }
+.workspace-models-tags .ui-chip { max-width: 100%; }
+.workspace-models-count { color: var(--muted); font-size: var(--fs-sm); margin: 0 0 var(--sp-2); }
+
+/* list */
+.workspace-models-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel-solid); overflow: hidden; }
+.workspace-models-row { display: flex; gap: var(--sp-3); align-items: flex-start; padding: 14px var(--sp-3); border-bottom: 1px solid var(--line); min-width: 0; }
+.workspace-models-row:last-child { border-bottom: 0; }
+.workspace-models-row:hover { background: var(--hover); }
+.workspace-models-row--off .workspace-models-row-name { color: var(--ink-2); }
+.workspace-models-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.workspace-models-row-title { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; min-width: 0; }
+.workspace-models-row-name { color: var(--ink); font-weight: 500; max-width: 100%; }
+.workspace-models-row-name:hover { color: var(--accent); text-decoration: none; }
+.workspace-models-row-meta { display: flex; flex-wrap: wrap; gap: 2px 12px; color: var(--muted); font-size: var(--fs-sm); min-width: 0; }
+.workspace-models-row-meta > span { max-width: 100%; }
+.workspace-models-row-id { color: var(--ink-2); }
+.workspace-models-row-desc { margin: 2px 0 0; color: var(--ink-2); font-size: var(--fs-sm); line-height: 1.5; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.workspace-models-row-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
+.workspace-models-row-actions { flex: none; display: flex; align-items: center; }
+.workspace-models-more { display: flex; justify-content: center; margin: var(--sp-3) 0 0; }
+
+/* avatar */
+.workspace-models-avatar { flex: none; width: 36px; height: 36px; border-radius: var(--radius-sm); display: inline-grid; place-items: center;
+  background: var(--raise); border: 1px solid var(--line-2); color: var(--accent); overflow: hidden; }
+.workspace-models-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.workspace-models-avatar--lg { width: 72px; height: 72px; border-radius: var(--radius); }
+
+/* editor */
+.workspace-models-back { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: var(--fs-sm); width: fit-content; }
+.workspace-models-back:hover { color: var(--ink); text-decoration: none; }
+.workspace-models-editor-title { overflow-wrap: anywhere; }
+.workspace-models-form { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
+.workspace-models-card { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
+.workspace-models-card-title { margin: 0; font-size: var(--fs-md); font-weight: 600; color: var(--ink); }
+.workspace-models-card-sub { margin: -6px 0 0; color: var(--muted); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.workspace-models-form-foot { display: flex; gap: var(--sp-2); align-items: center; flex-wrap: wrap; padding: var(--sp-2) 0 0; }
+.workspace-models-danger-text { color: var(--danger); }
+
+.workspace-models-identity { display: flex; gap: var(--sp-4); align-items: flex-start; min-width: 0; }
+.workspace-models-picture { display: flex; flex-direction: column; align-items: center; gap: var(--sp-2); flex: none; width: 120px; }
+.workspace-models-picture-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; }
+.workspace-models-identity-fields { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-3); }
+.workspace-models-id-value { color: var(--ink-2); font-size: var(--fs-md); overflow-wrap: anywhere; padding: 8px 0; }
+
+.workspace-models-tag-edit { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-width: 0; }
+.workspace-models-tag-input { flex: 1 1 180px; min-width: 0; width: auto; }
+
+.workspace-models-suggestions { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-2); }
+.workspace-models-suggestions:empty { display: none; }
+.workspace-models-suggestion { display: flex; gap: var(--sp-2); align-items: center; min-width: 0; }
+.workspace-models-suggestion .ui-field { flex: 1; min-width: 0; }
+.workspace-models-card > .ui-btn { align-self: flex-start; }
+
+.workspace-models-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-width: 0; }
+.workspace-models-chips .ui-chip { max-width: 100%; }
+
+.workspace-models-switches { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: var(--sp-2) var(--sp-4); }
+.workspace-models-switch { display: flex; gap: var(--sp-3); align-items: center; justify-content: space-between; padding: 6px 0; min-width: 0; }
+.workspace-models-switch-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.workspace-models-switch-label { color: var(--ink); font-size: var(--fs-md); overflow-wrap: anywhere; }
+.workspace-models-switch-hint { color: var(--muted); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.workspace-models-switch .ui-toggle { flex: none; }
+
+.workspace-models-params { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: var(--sp-3); }
+.workspace-models-params .ui-field { min-width: 0; }
+
+/* access */
+.workspace-models-access { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
+.workspace-models-access-label { margin-bottom: -6px; }
+.workspace-models-access-list, .workspace-models-access-results { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column;
+  border: 1px solid var(--line); border-radius: var(--radius-sm); overflow: hidden; }
+.workspace-models-access-results { margin-top: var(--sp-2); }
+.workspace-models-access-row { display: flex; align-items: center; gap: var(--sp-3); padding: 8px var(--sp-3); border-bottom: 1px solid var(--line); min-width: 0; }
+.workspace-models-access-row:last-child { border-bottom: 0; }
+.workspace-models-access-row > .ui-icon { color: var(--muted); flex: none; }
+.workspace-models-access-row .ui-field { flex: none; width: 128px; }
+.workspace-models-access-who { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.workspace-models-access-sub { color: var(--muted); font-size: var(--fs-sm); }
+.workspace-models-access-add { min-width: 0; }
+
+@media (max-width: 760px) {
+  .workspace-models-identity { flex-direction: column; align-items: stretch; }
+  .workspace-models-picture { width: auto; flex-direction: row; justify-content: flex-start; }
+  .workspace-models-picture-actions { justify-content: flex-start; }
+  .workspace-models-tools > .ui-field { flex: 1 1 140px; }
+  .workspace-models-row { padding: 12px 10px; gap: 10px; }
+  .workspace-models-access-row { flex-wrap: wrap; row-gap: var(--sp-2); }
+  .workspace-models-access-who { flex: 1 1 calc(100% - 40px); }
+  .workspace-models-access-row .ui-field { width: auto; flex: 1 1 120px; margin-left: 28px; }
+  .workspace-models-access-results .workspace-models-access-who { flex-basis: 0; }
+  .workspace-models-switches { grid-template-columns: 1fr; }
+  .workspace-models-params { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 380px) {
+  .workspace-models-params { grid-template-columns: 1fr; }
+}
