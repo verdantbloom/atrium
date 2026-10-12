@@ -1,7 +1,7 @@
 // chat-thread e2e (2/5): temporary chats: the toggle, streaming without saving, stop/regenerate/delete in a chat the
 // server never stores, leaving one (confirmed), and the command palette entry.
 import { launch, signIn, finish, waitFor, waitPath, shots, axe, noSidewaysScroll, apiToken, api } from '../lib.mjs';
-import { SHOTS, sel, send, texts, aiState, waitReply, action, siblingPos } from './lib/thread.mjs';
+import { SHOTS, sel, send, texts, waitWords, aiState, waitReply, action, siblingPos } from './lib/thread.mjs';
 
 const base = process.argv[2];
 const s = await launch(base, { tag: 'chat-thread:temporary', out: SHOTS });
@@ -56,7 +56,7 @@ try {
   await s.step('stop, regenerate and delete work without a saved chat', async () => {
     await send(s, 'Tell me a long story');
     await page.waitForSelector(sel.stop, { visible: true });
-    await waitFor(async () => ((await texts(s, sel.ai))[0] || '').split(/\s+/).length > 6, { what: 'some words' });
+    await waitWords(s, 0, 7);
     await page.click(sel.stop);
     await waitReply(s, 1, 15000);
     await action(s, sel.ai, -1, 'message-regenerate');

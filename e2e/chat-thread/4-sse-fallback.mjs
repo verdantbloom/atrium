@@ -2,7 +2,7 @@
 // the chat is created and saved by the client, titled through the tasks endpoint, and reloads intact once the
 // socket is back.
 import { launch, signIn, finish, waitFor, waitPath, shots, axe, apiToken, api } from '../lib.mjs';
-import { SHOTS, sel, send, texts, waitReply, chatIdOf } from './lib/thread.mjs';
+import { SHOTS, sel, send, texts, replyText, wordCount, waitWords, waitReply, chatIdOf } from './lib/thread.mjs';
 
 const base = process.argv[2];
 const s = await launch(base, { tag: 'chat-thread:sse', out: SHOTS });
@@ -74,18 +74,20 @@ try {
     await waitFor(async () => (await page.$$(sel.ai)).length === 2, { what: 'thread after the screenshots' });
     await send(s, 'A long one to stop');
     await page.waitForSelector(sel.stop, { visible: true });
-    await waitFor(async () => ((await texts(s, sel.ai))[2] || '').split(/\s+/).length > 6, { what: 'some words' });
+    await waitWords(s, 2, 7);
     // Stopping aborts the streaming request on purpose: that cancelled request is expected.
     await s.navigating(async () => {
       await page.click(sel.stop);
       await waitReply(s, 3, 15000);
     });
-    const partial = (await texts(s, sel.ai))[2];
+    // The client saves the reply itself in this mode: the stored partial is exactly what the page shows.
+    const norm = (t) => t.replace(/\s+/g, ' ').trim();
     await waitFor(
       async () => {
+        const partial = norm(await replyText(s, 2));
         const chat = await api(base, token, 'GET', `/api/v1/chats/${chatId}`);
         const m = chat.chat.history.messages[chat.chat.history.currentId];
-        return m.role === 'assistant' && m.done && m.content.length > 0 && partial.startsWith(m.content.slice(0, 30));
+        return m.role === 'assistant' && m.done && wordCount(partial) >= 7 && wordCount(partial) < 200 && norm(m.content) === partial;
       },
       { what: 'the partial answer saved' },
     );

@@ -30,7 +30,8 @@ async function newChatWith(modelName) {
   await s.goto('/', { waitFor: '#composer-input' });
   await waitFor(() => page.$eval('[data-testid="socket-status"]', (e) => e.dataset.state === 'ok'), { what: 'socket connected' });
   await page.click('[data-testid="model-picker"]');
-  await clickText(s, '[role="menuitemradio"]', new RegExp(`^${modelName}`));
+  // The composer's searchable picker (options) or the thread's plain menu (menu items), whichever the page has.
+  await clickText(s, '[data-testid="model-panel"] [role="option"], [role="menuitemradio"]', new RegExp(`^${modelName}`));
   await waitFor(() => page.$eval('[data-testid="model-picker"]', (e, name) => e.textContent.includes(name), modelName), { what: `model ${modelName}` });
 }
 

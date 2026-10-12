@@ -67,6 +67,12 @@ launch() {
 	# shellcheck disable=SC2086
 	"$OWC" mock-llm --port "$MOCK_PORT" ${MOCK_LLM_ARGS:-} >"$STATE_DIR/mock.log" 2>&1 &
 	echo $! >"$STATE_DIR/mock.pid"
+	# The server lists the connection's models from the mock: have it answer first.
+	for _ in $(seq 1 100); do
+		curl -fs "http://127.0.0.1:$MOCK_PORT/v1/models" >/dev/null 2>&1 && break
+		kill -0 "$(cat "$STATE_DIR/mock.pid")" 2>/dev/null || { echo "backend.sh: owc mock-llm exited:" >&2; tail -5 "$STATE_DIR/mock.log" >&2; stop_pids; exit 1; }
+		sleep 0.1
+	done
 	env PORT="$PORT" HOST=127.0.0.1 DATA_DIR="$STATE_DIR/data" DATABASE_URL="sqlite:///$STATE_DIR/data/webui.db" \
 		WEBUI_SECRET_KEY="${WEBUI_SECRET_KEY:-atrium-test-secret}" GLOBAL_LOG_LEVEL="${GLOBAL_LOG_LEVEL:-WARNING}" \
 		FRONTEND_BUILD_DIR="$DIST" \
