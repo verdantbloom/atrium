@@ -44,7 +44,9 @@ val DefaultChatView =
         val routeId = props.params["id"]
         useEffect(routeId) { store.open(routeId) }
         useEffect(state.chatId) {
-            val id = state.chatId
+            // The store's current id, not this render's: `open(routeId)` above may just have reset it (New chat
+            // from an open chat would otherwise bounce back to the old chat).
+            val id = store.state.value.chatId
             if (id != null && routeId != id) Nav.go("/c/$id", replace = true)
         }
         val composer =
@@ -127,9 +129,18 @@ private val DefaultMessage =
         }
     }
 
-/** The default top-bar model picker for the chat page. */
+/** The chat page's top-bar model picker: the `composer` feature's ([Seams.modelPicker]), else [BasicModelPicker]. */
 val DefaultModelPicker =
-    FC<RouteProps>("DefaultModelPicker") {
+    FC<RouteProps>("DefaultModelPicker") { props ->
+        Seams.modelPicker {
+            params = props.params
+            location = props.location
+        }
+    }
+
+/** A plain model menu (the fallback when no feature provides a picker). */
+val BasicModelPicker =
+    FC<RouteProps>("BasicModelPicker") {
         val store = Seams.chatStore
         val state = useStore(store.state)
         val models = useStore(Models)

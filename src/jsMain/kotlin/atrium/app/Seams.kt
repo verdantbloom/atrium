@@ -26,6 +26,11 @@ object Seams {
         Registry.features.firstNotNullOfOrNull { it.composer } ?: DefaultComposer
     }
 
+    /** The chat page's model picker (top bar); `DefaultModelPicker` renders it. */
+    val modelPicker: FC<RouteProps> by lazy {
+        Registry.features.firstNotNullOfOrNull { it.modelPicker } ?: atrium.app.chat.BasicModelPicker
+    }
+
     /** The one chat store (the chat view and anything that needs the open conversation share it). */
     val chatStore: ChatStore by lazy {
         Registry.features.firstNotNullOfOrNull { it.chatStore }?.invoke() ?: DefaultChatStore()
