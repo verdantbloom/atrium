@@ -1,17 +1,16 @@
 package atrium.features.composer
 
 import atrium.core.api.ApiError
-import atrium.core.api.arr
 import atrium.core.api.bool
 import atrium.core.api.jsonOf
-import atrium.core.api.obj
-import atrium.core.api.str
 import atrium.core.auth.Session
+import atrium.core.settings.UserSettings
+import atrium.core.settings.UserSettingsState
 import atrium.core.state.Store
 import web.storage.localStorage
 import kotlin.js.Date
 
-/** The user's composer preferences, read from the server-side settings (`ui.*`). */
+/** The user's composer preferences: the server-side settings (`ui.*`) as the shared [UserSettings] store has them. */
 data class ComposerPrefsState(
     val loaded: Boolean = false,
     /** `ui.ctrlEnterToSend`: Enter adds a line, Ctrl/⌘+Enter sends. */
@@ -22,36 +21,40 @@ data class ComposerPrefsState(
     val temporaryByDefault: Boolean = false,
 )
 
+/**
+ * Follows [UserSettings] (loaded at sign-in, changed at once by the settings dialog), so a change made in Settings
+ * applies to an open composer without a reload.
+ */
 object ComposerPrefs : Store<ComposerPrefsState>(ComposerPrefsState()) {
-    suspend fun load() {
-        val ui =
-            try {
-                ComposerApi.settings()["ui"].obj
-            } catch (_: ApiError) {
-                null
-            }
+    private var unsubscribe: (() -> Unit)? = null
+
+    fun start() {
+        unsubscribe?.invoke()
+        unsubscribe = UserSettings.subscribe(::follow)
+        follow(UserSettings.value)
+    }
+
+    private fun follow(settings: UserSettingsState) {
+        if (!settings.loaded) return
+        val ui = settings.ui
         set(
             ComposerPrefsState(
                 loaded = true,
-                ctrlEnterToSend = ui?.get("ctrlEnterToSend").bool == true,
-                defaultModels =
-                    ui
-                        ?.get("models")
-                        .arr
-                        ?.mapNotNull { it.str }
-                        .orEmpty(),
-                temporaryByDefault = ui?.get("temporaryChatByDefault").bool == true,
+                ctrlEnterToSend = ui[UserSettings.CTRL_ENTER_TO_SEND].bool == true,
+                defaultModels = UserSettings.defaultModelsOf(ui),
+                temporaryByDefault = ui["temporaryChatByDefault"].bool == true,
             ),
         )
     }
 
     /** Save [ids] as the default models for new chats. */
-    suspend fun saveDefaultModels(ids: List<String>) {
-        ComposerApi.saveUiSettings(mapOf("models" to jsonOf(ids)))
-        update { it.copy(defaultModels = ids) }
-    }
+    suspend fun saveDefaultModels(ids: List<String>) = UserSettings.save(mapOf(UserSettings.MODELS to jsonOf(ids)))
 
-    fun reset() = set(ComposerPrefsState())
+    fun reset() {
+        unsubscribe?.invoke()
+        unsubscribe = null
+        set(ComposerPrefsState())
+    }
 }
 
 /** Recently chosen models (this browser, per user). */

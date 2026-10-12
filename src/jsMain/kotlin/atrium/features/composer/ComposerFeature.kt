@@ -25,7 +25,7 @@ object ComposerFeature : Feature {
 
     override fun onSessionStart(user: SessionUser) {
         RecentModels.load()
-        AppScope.launch { ComposerPrefs.load() }
+        ComposerPrefs.start()
         AppScope.launch { ToolCache.refresh() }
     }
 

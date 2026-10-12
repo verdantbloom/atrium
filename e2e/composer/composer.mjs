@@ -212,8 +212,14 @@ try {
     // Save both as the default, check the server has it.
     await page.click('[data-testid="model-set-default"]');
     await waitFor(async () => (await page.$eval('[data-testid="model-set-default"]', (b) => b.innerText)).includes('Your default'), { what: 'saved default' });
-    const settings = await api(base, token, 'GET', '/api/v1/users/user/settings');
-    if (JSON.stringify(settings?.ui?.models) !== JSON.stringify(['mock-reasoner', 'mock'])) throw new Error(`ui.models = ${JSON.stringify(settings?.ui?.models)}`);
+    // The button shows the choice at once; the server has it once the save lands.
+    await waitFor(
+      async () => {
+        const settings = await api(base, token, 'GET', '/api/v1/users/user/settings');
+        return JSON.stringify(settings?.ui?.models) === JSON.stringify(['mock-reasoner', 'mock']);
+      },
+      { what: 'ui.models stored as ["mock-reasoner", "mock"]' },
+    );
     // Compare off keeps the first model.
     await page.click('.composer-models-foot [role="switch"]');
     await closePopover();
