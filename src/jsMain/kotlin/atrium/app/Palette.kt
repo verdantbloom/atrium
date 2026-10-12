@@ -62,7 +62,10 @@ fun paletteItems(): List<PaletteItem> {
     }
     for (t in Registry.settingsTabs(user)) {
         val href = "/settings/${t.id}"
-        if (seen.add(href)) items += PaletteItem("go:$href", "Settings: ${t.label}", t.icon, listOf("preferences"), null) { Nav.go(href) }
+        if (seen.add(href)) {
+            items +=
+                PaletteItem("go:$href", "Settings: ${t.label}", t.icon, listOf("preferences"), null) { ShellState.openSettings(t.id) }
+        }
     }
     if (user.isAdmin) {
         for (t in Registry.adminTabs) {

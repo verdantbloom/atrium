@@ -111,7 +111,8 @@
   .shell-status-extra { display: none; }
   .ui-chip { height: 40px; }
   .shell-frame { grid-template-columns: minmax(0, 1fr); padding: 8px 16px 32px; }
-  .shell-frame-nav { position: static; flex-direction: row; overflow-x: auto; }
+  .shell-frame-nav { position: static; flex-direction: row; flex-wrap: wrap; }
+  .shell-frame-nav .ui-list-row { width: auto; }
   .ui-page { padding: 8px 16px 32px; }
   .chat-layout-thread-inner { padding: 12px 16px 24px; }
   .chat-layout-dock { padding: 0 12px 12px; }
