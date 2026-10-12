@@ -77,7 +77,7 @@ try {
     ['/images', /Images: coming soon/],
     ['/workspace', /Workspace/],
     ['/workspace/models', /Models: coming soon/],
-    ['/workspace/knowledge', /Knowledge: coming soon/],
+    ['/workspace/knowledge', /Collections of documents a model can read from/],
     ['/workspace/prompts', /Prompts: coming soon/],
     ['/workspace/tools', /Tools: coming soon/],
     ['/settings/account', /Change the password you sign in with/],
