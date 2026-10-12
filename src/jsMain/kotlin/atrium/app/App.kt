@@ -18,6 +18,7 @@ import react.FC
 import react.Props
 import react.dom.html.ReactHTML.a
 import react.dom.html.ReactHTML.div
+import react.dom.html.ReactHTML.main
 import react.dom.svg.ReactSVG.feColorMatrix
 import react.dom.svg.ReactSVG.feTurbulence
 import react.dom.svg.ReactSVG.filter
@@ -160,7 +161,7 @@ val App =
                     CommandPalette()
                     ShortcutsDialog()
                 } else {
-                    div {
+                    main {
                         id = atrium.core.ui.id("main")
                         className = cx("shell-bare")
                         ErrorBoundary {

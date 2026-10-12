@@ -13,7 +13,7 @@
 .devkit-icon { display: inline-grid; place-items: center; width: 34px; height: 34px; border-radius: var(--radius-sm); border: 1px solid var(--line); color: var(--ink-2); }
 .devkit-lib { display: flex; align-items: center; gap: 10px; font-size: var(--fs-md); }
 .devkit-md { color: var(--ink-2); }
-.devkit-editor { border: 1px solid var(--line-2); border-radius: var(--radius-sm); overflow: hidden; }
+.devkit-editor { max-width: 100%; border: 1px solid var(--line-2); border-radius: var(--radius-sm); overflow: hidden; }
 .devkit-editor .cm-editor { background: var(--panel-solid); color: var(--ink); font-family: var(--font); font-size: var(--fs-md); }
 .devkit-editor .cm-gutters { background: var(--panel-solid); border-right: 1px solid var(--line); color: var(--faint); }
 .devkit-editor .cm-activeLine, .devkit-editor .cm-activeLineGutter { background: rgba(70, 199, 220, .05); }

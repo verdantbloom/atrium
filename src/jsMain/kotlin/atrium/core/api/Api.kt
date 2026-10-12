@@ -184,18 +184,16 @@ object Api {
         signal: dynamic = null,
     ): T = decode(serializer<T>(), "POST", path, encodeBody(body), query, signal)
 
-    /** POST without a body. */
-    suspend inline fun <reified T> post(
-        path: String,
-        query: Map<String, Any?> = emptyMap(),
-    ): T = decode(serializer<T>(), "POST", path, null, query)
+    /** POST without a body. (No `query` parameter here: `post(path, jsonObject)` must pick the body overload.) */
+    suspend inline fun <reified T> post(path: String): T = decode(serializer<T>(), "POST", path, null)
 
     suspend inline fun <reified T> delete(
         path: String,
         query: Map<String, Any?> = emptyMap(),
     ): T = decode(serializer<T>(), "DELETE", path, null, query)
 
-    suspend inline fun <reified T, reified B> delete(
+    /** DELETE with a JSON body (a separate name so a `Map` body can't be taken for the query). */
+    suspend inline fun <reified T, reified B> deleteWithBody(
         path: String,
         body: B,
     ): T = decode(serializer<T>(), "DELETE", path, encodeBody(body))

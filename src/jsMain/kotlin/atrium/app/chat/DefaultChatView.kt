@@ -142,9 +142,12 @@ val DefaultModelPicker =
             className = cx("seam-model-btn")
             ariaHasPopup = atrium.core.ui.popupMenu
             ariaExpanded = open
-            ariaLabel = "Model: ${selected?.name ?: "none"}"
             asDynamic()["data-testid"] = "model-picker"
             onClick = { setOpen(!open) }
+            span {
+                className = cx("sr-only")
+                +"Model: "
+            }
             span { +(selected?.name ?: "No model") }
             selected?.ownedBy?.let { small { +it } }
             atrium.core.ui.Icon {

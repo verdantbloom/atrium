@@ -440,6 +440,7 @@ val DevKitPage =
                         span {
                             className = cx("devkit-icon")
                             tabIndex = 0
+                            role = atrium.core.ui.role("img")
                             ariaLabel = icon.name
                             Icon { name = icon }
                         }

@@ -103,7 +103,7 @@ object ChatsApi {
     suspend fun removeTag(
         id: String,
         name: String,
-    ): List<Tag> = Api.delete("/api/v1/chats/$id/tags", TagForm(name))
+    ): List<Tag> = Api.deleteWithBody("/api/v1/chats/$id/tags", TagForm(name))
 
     suspend fun allTags(): List<Tag> = Api.get("/api/v1/chats/all/tags")
 }

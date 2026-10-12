@@ -1,0 +1,171 @@
+package atrium.app
+
+import atrium.core.auth.SessionStatus
+import atrium.core.nav.Location
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.test.fail
+
+class RouteMatchTest {
+    @Test
+    fun paramsAndLiterals() {
+        assertEquals(mapOf("id" to "abc"), RouteMatch.match("/c/:id", "/c/abc"))
+        assertEquals(emptyMap(), RouteMatch.match("/", "/"))
+        assertEquals(emptyMap(), RouteMatch.match("/notes", "/notes/"))
+        assertNull(RouteMatch.match("/c/:id", "/c"))
+        assertNull(RouteMatch.match("/c/:id", "/c/a/b"))
+        assertEquals(mapOf("id" to "a b"), RouteMatch.match("/c/:id", "/c/a%20b"))
+    }
+
+    @Test
+    fun splat() {
+        assertEquals(mapOf("*" to "a/b"), RouteMatch.match("/files/*", "/files/a/b"))
+        assertEquals(mapOf("*" to ""), RouteMatch.match("/files/*", "/files"))
+    }
+
+    @Test
+    fun specificRoutesWin() {
+        val routes = listOf("/workspace/models/:id" to "detail", "/workspace/models/new" to "new", "/workspace/*" to "any")
+        assertEquals("new", RouteMatch.best(routes, "/workspace/models/new")?.first)
+        assertEquals("detail", RouteMatch.best(routes, "/workspace/models/x")?.first)
+        assertEquals("any", RouteMatch.best(routes, "/workspace/other")?.first)
+        assertNull(RouteMatch.best(routes, "/nope"))
+    }
+}
+
+class ShortcutsTest {
+    @Test
+    fun parseAndMatch() {
+        val c = KeyCombo.parse("Mod+Shift+O")
+        assertTrue(c.mod && c.shift && !c.alt)
+        assertTrue(c.matches("O", ctrl = true, meta = false, shift = true, alt = false, mac = false))
+        assertTrue(c.matches("o", ctrl = false, meta = true, shift = true, alt = false, mac = true))
+        assertFalse(c.matches("o", ctrl = true, meta = false, shift = false, alt = false, mac = false))
+        assertFalse(c.matches("o", ctrl = false, meta = true, shift = true, alt = false, mac = false))
+        val slash = KeyCombo.parse("Mod+/")
+        assertTrue(slash.matches("/", ctrl = true, meta = false, shift = false, alt = false, mac = false))
+        val esc = KeyCombo.parse("Escape")
+        assertTrue(esc.matches("Escape", ctrl = false, meta = false, shift = false, alt = false, mac = false))
+        assertFalse(esc.matches("Escape", ctrl = true, meta = false, shift = false, alt = false, mac = false))
+    }
+}
+
+class DecideScreenTest {
+    private val user = RouteDef("/notes", "Notes", react.FC { })
+    private val admin = RouteDef("/admin", "Admin", react.FC { }, access = Access.Admin)
+    private val guest = RouteDef("/auth", "Sign in", react.FC { }, access = Access.Guest)
+    private val public = RouteDef("/licences", "Licences", react.FC { }, access = Access.Public)
+    private val none = RouteParams(emptyMap())
+
+    @Test
+    fun signedOutGoesToAuthWithRedirect() {
+        val s = decideScreen(Location("/notes", "?x=1"), user to none, SessionStatus.SignedOut, false, false)
+        assertEquals(Screen.Redirect("/auth?redirect=%2Fnotes%3Fx%3D1"), s)
+        assertEquals(Screen.Redirect("/auth"), decideScreen(Location("/"), user to none, SessionStatus.SignedOut, false, false))
+        assertEquals(Screen.Redirect("/auth?redirect=%2Fnope"), decideScreen(Location("/nope"), null, SessionStatus.SignedOut, false, false))
+    }
+
+    @Test
+    fun guestPagesSendSignedInUsersOn() {
+        assertEquals(Screen.Redirect("/c/1"), decideScreen(Location("/auth", "?redirect=%2Fc%2F1"), guest to none, SessionStatus.SignedIn, false, false))
+        assertEquals(Screen.Redirect("/"), decideScreen(Location("/auth", "?redirect=https%3A%2F%2Fevil"), guest to none, SessionStatus.SignedIn, false, false))
+        assertEquals(Screen.Redirect("/"), decideScreen(Location("/auth", "?redirect=%2F%2Fevil"), guest to none, SessionStatus.SignedIn, false, false))
+        assertTrue(decideScreen(Location("/auth"), guest to none, SessionStatus.SignedOut, false, false) is Screen.Page)
+    }
+
+    @Test
+    fun accessRules() {
+        assertTrue(decideScreen(Location("/licences"), public to none, SessionStatus.SignedOut, false, false) is Screen.Page)
+        assertEquals(Screen.Forbidden, decideScreen(Location("/admin"), admin to none, SessionStatus.SignedIn, false, false))
+        assertTrue(decideScreen(Location("/admin"), admin to none, SessionStatus.SignedIn, true, false) is Screen.Page)
+        assertEquals(Screen.Pending, decideScreen(Location("/notes"), user to none, SessionStatus.SignedIn, false, true))
+        assertEquals(Screen.NotFound, decideScreen(Location("/nope"), null, SessionStatus.SignedIn, false, false))
+    }
+}
+
+class PaletteTest {
+    @Test
+    fun matchesEveryWord() {
+        val item = PaletteItem("x", "Go to Notes", null, listOf("open"), null) {}
+        assertTrue(paletteMatches(item, "notes"))
+        assertTrue(paletteMatches(item, "go NOTES"))
+        assertTrue(paletteMatches(item, "open"))
+        assertTrue(paletteMatches(item, ""))
+        assertFalse(paletteMatches(item, "notes settings"))
+    }
+}
+
+/** The registry is the contract the parallel feature tasks rely on: check it is consistent. */
+class RegistryTest {
+    private val manifest =
+        listOf(
+            "chat-thread",
+            "message-render",
+            "composer",
+            "sidebar",
+            "auth-screens",
+            "settings-account",
+            "share",
+            "knowledge",
+            "notes",
+            "workspace-models",
+            "prompts-tools",
+            "memories-voice",
+            "images",
+            "admin-users-groups",
+            "admin-connections-models",
+            "admin-settings",
+        )
+
+    @Test
+    fun everyManifestFeatureIsRegisteredOnce() {
+        assertEquals(manifest, Registry.features.map { it.id })
+    }
+
+    @Test
+    fun routesAreUnique() {
+        val paths = Registry.routes.map { it.path }
+        assertEquals(paths.toSet().size, paths.size, "duplicate route paths: $paths")
+    }
+
+    @Test
+    fun sidebarEntriesPointAtRoutes() {
+        for (f in Registry.features) {
+            for (e in f.sidebarEntries) {
+                val resolved = Registry.resolve(e.href) ?: fail("${f.id}: sidebar entry ${e.id} -> ${e.href} has no route")
+                assertNotNull(resolved.first)
+            }
+        }
+        val ids = Registry.features.flatMap { it.sidebarEntries }.map { it.id }
+        assertEquals(ids.toSet().size, ids.size, "duplicate sidebar entry ids")
+    }
+
+    @Test
+    fun tabIdsAreUnique() {
+        val settings = Registry.features.flatMap { it.settingsTabs }.map { it.id }
+        assertEquals(settings.toSet().size, settings.size)
+        val admin = Registry.adminTabs.map { it.id }
+        assertEquals(admin.toSet().size, admin.size)
+        for (id in admin) assertNotNull(Registry.resolve("/admin/$id"))
+    }
+
+    @Test
+    fun shortcutsDoNotCollide() {
+        val keys = Registry.shortcuts.map { KeyCombo.parse(it.keys) }
+        assertEquals(keys.toSet().size, keys.size, "two shortcuts share a key combination")
+    }
+
+    @Test
+    fun deepLinksResolve() {
+        assertEquals("/c/:id", Registry.resolve("/c/123")?.first?.path)
+        assertEquals("/", Registry.resolve("/")?.first?.path)
+        assertEquals("/auth", Registry.resolve("/auth")?.first?.path)
+        assertEquals("/s/:id", Registry.resolve("/s/abc")?.first?.path)
+        assertEquals("/settings/:tab", Registry.resolve("/settings/account")?.first?.path)
+        assertNull(Registry.resolve("/definitely/not/here"))
+    }
+}

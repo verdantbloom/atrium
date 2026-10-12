@@ -38,9 +38,25 @@ object Session : Store<SessionState>(SessionState()) {
     val user: SessionUser? get() = value.user
     val token: String? get() = localStorage.getItem(TOKEN_KEY)
 
+    private var checking: Job? = null
+
     init {
         Api.token = { token }
-        Api.onUnauthorized = { expire("Your session has ended. Sign in again to continue.") }
+        // The server also answers 401 for things that aren't session problems (e.g. a chat that doesn't exist), so
+        // a 401 only ends the session when `GET /api/v1/auths/` confirms the token is no longer valid.
+        Api.onUnauthorized = { verify() }
+    }
+
+    private fun verify() {
+        if (checking?.isActive == true || value.status != SessionStatus.SignedIn) return
+        checking =
+            AppScope.launch {
+                try {
+                    AuthApi.session()
+                } catch (e: ApiError) {
+                    if (e.status == 401) expire("Your session has ended. Sign in again to continue.")
+                }
+            }
     }
 
     /** Load the user for a stored token, or mark the session signed out. */
@@ -64,13 +80,27 @@ object Session : Store<SessionState>(SessionState()) {
     suspend fun signIn(
         email: String,
         password: String,
-    ): SessionUser = AuthApi.signIn(SigninForm(email.trim(), password)).also { signedIn(it) }
+    ): SessionUser = withProfile(AuthApi.signIn(SigninForm(email.trim(), password))).also { signedIn(it) }
 
     suspend fun signUp(
         name: String,
         email: String,
         password: String,
-    ): SessionUser = AuthApi.signUp(SignupForm(name.trim(), email.trim(), password)).also { signedIn(it) }
+    ): SessionUser = withProfile(AuthApi.signUp(SignupForm(name.trim(), email.trim(), password))).also { signedIn(it) }
+
+    /**
+     * The sign-in response has a generic profile image URL and no profile fields; `GET /api/v1/auths/` has the
+     * stored ones (`/user.png` = no picture). Best effort: keep the sign-in record if it fails.
+     */
+    private suspend fun withProfile(user: SessionUser): SessionUser {
+        val token = user.token ?: return user
+        localStorage.setItem(TOKEN_KEY, token)
+        return try {
+            AuthApi.session().copy(token = token, expiresAt = user.expiresAt, permissions = user.permissions)
+        } catch (_: ApiError) {
+            user
+        }
+    }
 
     /** Use a token obtained elsewhere (OAuth callback `#token=`), then load the user. */
     suspend fun adoptToken(token: String) {

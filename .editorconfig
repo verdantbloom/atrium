@@ -6,3 +6,7 @@ max_line_length = 140
 ktlint_code_style = ktlint_official
 # Module files follow the layout convention (Routes.kt / Tables.kt / Service.kt), not "one declaration per file name".
 ktlint_standard_filename = disabled
+
+[src/jsTest/**.kt]
+# Tests embed recorded JSON payloads (contract/fixtures shapes) on single lines.
+max_line_length = off

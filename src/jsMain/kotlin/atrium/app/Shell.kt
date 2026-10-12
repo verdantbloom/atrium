@@ -1,7 +1,6 @@
 package atrium.app
 
 import atrium.core.api.SessionUser
-import atrium.core.api.UsersApi
 import atrium.core.auth.Session
 import atrium.core.config.Config
 import atrium.core.nav.Link
@@ -12,6 +11,7 @@ import atrium.core.socket.SocketStatus
 import atrium.core.state.AppScope
 import atrium.core.state.useStore
 import atrium.core.ui.Avatar
+import atrium.core.ui.avatarImage
 import atrium.core.ui.Icon
 import atrium.core.ui.IconButton
 import atrium.core.ui.IconName
@@ -259,17 +259,20 @@ private val UserFooter =
                 className = cx("shell-who")
                 ariaHasPopup = atrium.core.ui.popupMenu
                 ariaExpanded = open
-                ariaLabel = "Account menu for ${user.name}"
                 asDynamic()["data-testid"] = "user-menu"
                 onClick = { setOpen(!open) }
                 Avatar {
                     name = user.name
-                    imageUrl = UsersApi.profileImageUrl(user.id)
+                    imageUrl = avatarImage(user.profileImageUrl)
                 }
                 span {
                     className = cx("shell-who-text")
                     b { +user.name }
                     small { +user.role }
+                }
+                span {
+                    className = cx("sr-only")
+                    +", account menu"
                 }
             }
             IconButton {

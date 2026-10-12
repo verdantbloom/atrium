@@ -47,7 +47,13 @@ val Menu =
     FC<MenuProps>("Menu") { props ->
         val ref = useRef<HTMLDivElement>(null)
         useEffect(Unit) {
-            focusables(ref.current).firstOrNull()?.focus()
+            // The popover is invisible until it has been positioned; focus the first item once it can take focus.
+            repeat(20) {
+                kotlinx.coroutines.delay(16)
+                val root = ref.current.asDynamic() ?: return@useEffect
+                if (root.contains(web.dom.document.activeElement) == true) return@useEffect
+                focusables(root).firstOrNull()?.focus()
+            }
         }
         div {
             this.ref = ref

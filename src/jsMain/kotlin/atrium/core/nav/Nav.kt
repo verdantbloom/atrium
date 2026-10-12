@@ -63,6 +63,9 @@ external interface LinkProps :
     /** Marks the link as the current page (`aria-current="page"`). */
     var current: Boolean?
     var onNavigate: (() -> Unit)?
+
+    /** `data-testid` for e2e tests. */
+    var testId: String?
 }
 
 /** An `<a href>` that navigates in-app on a plain click (modifier clicks open new tabs as usual). */
@@ -73,6 +76,7 @@ val Link =
             className = props.className ?: cx()
             props.ariaLabel?.let { ariaLabel = it }
             props.title?.let { title = it }
+            props.testId?.let { asDynamic()["data-testid"] = it }
             if (props.current == true) ariaCurrent = "page".unsafeCast<AriaCurrent>()
             onClick = { e ->
                 val modified = e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.asDynamic().button != 0

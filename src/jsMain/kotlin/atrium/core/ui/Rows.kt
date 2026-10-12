@@ -61,7 +61,7 @@ val ListRow =
                 current = props.active == true
                 title = props.title
                 onNavigate = props.onClick
-                props.testId?.let { asDynamic()["data-testid"] = it }
+                testId = props.testId
                 content()
             }
         } else {
@@ -91,6 +91,12 @@ external interface AvatarProps : Props {
     var size: AvatarSize?
 }
 
+/**
+ * The image URL to show for a stored `profile_image_url`, or null for the default picture (`/user.png`, empty), so the
+ * avatar shows initials instead.
+ */
+fun avatarImage(stored: String?): String? = stored?.takeIf { it.isNotBlank() && !it.endsWith("/user.png") }
+
 /** A round avatar: the image when it loads, else the initials. Decorative (the name is shown next to it). */
 val Avatar =
     FC<AvatarProps>("Avatar") { props ->
@@ -99,7 +105,7 @@ val Avatar =
             className = cx("ui-avatar", props.size?.css)
             ariaHidden = true
             val url = props.imageUrl
-            if (url != null && !failed && !url.endsWith("/user.png")) {
+            if (url != null && !failed) {
                 img {
                     src = url
                     alt = ""

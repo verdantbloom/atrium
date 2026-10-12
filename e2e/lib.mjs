@@ -80,10 +80,19 @@ export async function launch(base, { tag = 'e2e', out = null, viewport = DESKTOP
     if (r.status >= 400) {
       const ok = expected.find((x) => x.status === r.status && x.path.test(r.path) && (!x.method || x.method === r.method));
       if (ok) ok.seen++;
-      else problem(`HTTP ${r.status} ${r.method} ${r.path}`);
+      else r.unexpected = true;
     }
   });
-  cdp.on('Network.loadingFinished', (e) => inflight.delete(e.requestId));
+  cdp.on('Network.loadingFinished', async (e) => {
+    const r = inflight.get(e.requestId);
+    inflight.delete(e.requestId);
+    if (!r?.unexpected) return;
+    let body = '';
+    try {
+      body = (await cdp.send('Network.getResponseBody', { requestId: e.requestId })).body.slice(0, 400);
+    } catch {}
+    problem(`HTTP ${r.status} ${r.method} ${r.path} ${body}`);
+  });
   cdp.on('Network.loadingFailed', (e) => {
     const r = inflight.get(e.requestId);
     inflight.delete(e.requestId);
@@ -99,7 +108,15 @@ export async function launch(base, { tag = 'e2e', out = null, viewport = DESKTOP
     if (data.startsWith('44')) problem(`socket.io connect_error ${data.slice(0, 200)}`);
   });
   page.on('console', (m) => {
-    if (m.type() === 'error') problem(`console error: ${m.text()}`);
+    if (m.type() !== 'error') return;
+    // Chrome logs every HTTP error response as "Failed to load resource"; expected ones are not problems.
+    const failed = /^Failed to load resource: the server responded with a status of (\d+)/.exec(m.text());
+    if (failed && m.location()?.url) {
+      const u = new URL(m.location().url);
+      const status = Number(failed[1]);
+      if (u.origin === origin && expected.some((x) => x.status === status && x.path.test(u.pathname))) return;
+    }
+    problem(`console error: ${m.text()}`);
   });
   page.on('pageerror', (err) => problem(`page error: ${err.message || err}`));
 

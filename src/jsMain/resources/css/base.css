@@ -43,8 +43,8 @@ hr { border: 0; border-top: 1px solid var(--line); margin: var(--sp-4) 0; }
 .skip-link:focus { top: 8px; }
 
 .muted { color: var(--muted); }
-.faint { color: var(--faint); }
-.mono-meta { font-size: var(--fs-xs); color: var(--faint); white-space: nowrap; }
+.faint { color: var(--faint); } /* decorative only: below text contrast; use .muted for text */
+.mono-meta { font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; }
 .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .spacer { flex: 1; }
 .row { display: flex; align-items: center; gap: var(--sp-2); }
