@@ -1,2 +1,163 @@
 /* Feature "admin-users-groups": styles for atrium.features.adminusersgroups. Owned by the admin-users-groups task.
    Prefix every class with "admin-users-groups-" and use the tokens from css/tokens.css. */
+
+/* The admin frame already pads its body. */
+.shell-frame-body > .admin-users-groups-page { padding: 0 0 40px; max-width: none; }
+/* Narrow content (phones, or a tablet with the sidebar open) switches layouts through this container. */
+.admin-users-groups-page { container: aug-page / inline-size; }
+
+.admin-users-groups-head-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1 1 320px; }
+.admin-users-groups-head-text .ui-page-title { overflow-wrap: anywhere; }
+.admin-users-groups-head-text .ui-page-sub { margin: 0; overflow-wrap: anywhere; }
+.admin-users-groups-page > .ui-notice { margin-bottom: var(--sp-3); }
+.admin-users-groups-retry { margin-top: var(--sp-3); }
+
+/* shared text bits */
+.admin-users-groups-who { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.admin-users-groups-name { color: var(--ink); font-weight: 500; overflow-wrap: anywhere; }
+.admin-users-groups-email { color: var(--muted); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.admin-users-groups-you { color: var(--muted); font-weight: 400; }
+.admin-users-groups-none { color: var(--muted); }
+.admin-users-groups-more { color: var(--muted); font-size: var(--fs-sm); }
+.admin-users-groups-linkbtn { background: none; border: 0; padding: 0; color: var(--accent); font: inherit; cursor: pointer; text-decoration: underline;
+  text-underline-offset: 3px; }
+.admin-users-groups-linkbtn:hover { color: var(--ink); }
+
+/* users: pending notice, toolbar, filters */
+.admin-users-groups-pending { margin: 0 0 var(--sp-3); }
+.admin-users-groups-tools { display: flex; gap: var(--sp-2); align-items: flex-start; margin: 0 0 var(--sp-2); flex-wrap: wrap; }
+.admin-users-groups-search { flex: 1 1 260px; min-width: 0; margin: 0 0 var(--sp-3); }
+.admin-users-groups-tools .admin-users-groups-search { margin: 0; }
+.admin-users-groups-sort-select { display: none; flex: 1 1 200px; min-width: 0; }
+.admin-users-groups-filters { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 var(--sp-3); }
+
+/* users table */
+.admin-users-groups-table-wrap { position: relative; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel-solid); overflow-x: auto; }
+.admin-users-groups-table { width: 100%; border-collapse: collapse; font-size: var(--fs-md); }
+.admin-users-groups-table th { text-align: left; font-weight: 500; font-size: var(--fs-sm); color: var(--muted); padding: 10px var(--sp-3);
+  border-bottom: 1px solid var(--line); white-space: nowrap; }
+.admin-users-groups-table td { padding: 10px var(--sp-3); border-bottom: 1px solid var(--line); vertical-align: middle; }
+.admin-users-groups-table tbody tr:last-child td { border-bottom: 0; }
+.admin-users-groups-table tbody tr:hover { background: var(--hover); }
+.admin-users-groups-row--pending td:first-child { box-shadow: inset 2px 0 0 var(--warn); }
+.admin-users-groups-sort { background: none; border: 0; padding: 2px 0; color: var(--muted); font: inherit; cursor: pointer; border-radius: 4px; }
+.admin-users-groups-sort:hover { color: var(--ink); }
+.admin-users-groups-sort--on { color: var(--ink); }
+.admin-users-groups-sort-mark { color: var(--accent); }
+.admin-users-groups-sort-sep { color: var(--faint); margin: 0 6px; }
+.admin-users-groups-cell-user { display: flex; align-items: center; gap: var(--sp-3); min-width: 220px; }
+.admin-users-groups-cell-groups { max-width: 200px; }
+.admin-users-groups-cell-groups .ui-tag { margin: 2px 4px 2px 0; max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
+.admin-users-groups-cell-active, .admin-users-groups-cell-joined { color: var(--ink-2); white-space: nowrap; }
+.admin-users-groups-cell-label { display: none; }
+.admin-users-groups-online { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); margin-right: 6px; vertical-align: 1px; }
+.admin-users-groups-cell-actions { white-space: nowrap; text-align: right; }
+.admin-users-groups-cell-actions > * + * { margin-left: 6px; }
+
+/* pager */
+.admin-users-groups-pager { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; margin: var(--sp-3) 0 0; min-height: 28px; }
+.admin-users-groups-range, .admin-users-groups-page-no { color: var(--muted); font-size: var(--fs-sm); }
+
+/* dialogs */
+.admin-users-groups-dialog-foot { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--sp-2); }
+.admin-users-groups-form { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
+.admin-users-groups-form-actions { display: flex; justify-content: flex-end; gap: var(--sp-2); flex-wrap: wrap; }
+.admin-users-groups-dialog-who { display: flex; align-items: center; gap: var(--sp-3); margin: 0 0 var(--sp-4); min-width: 0; }
+.admin-users-groups-dialog-note { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: var(--fs-sm); margin: 0 0 var(--sp-3); }
+
+/* a user's chats */
+.admin-users-groups-chats-search { margin: 0 0 var(--sp-3); }
+.admin-users-groups-chat-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.admin-users-groups-chat-list li + li { border-top: 1px solid var(--line); }
+.admin-users-groups-chat-row { display: flex; align-items: center; gap: var(--sp-2); width: 100%; min-width: 0; background: none; border: 0; padding: 10px var(--sp-3);
+  color: var(--ink); font: inherit; font-size: var(--fs-md); text-align: left; cursor: pointer; }
+.admin-users-groups-chat-row:hover { background: var(--hover); }
+.admin-users-groups-chat-title { flex: 1; }
+.admin-users-groups-chat-age { color: var(--muted); font-size: var(--fs-sm); flex: none; }
+.admin-users-groups-more-row { display: flex; justify-content: center; margin: var(--sp-3) 0 0; }
+.admin-users-groups-transcript-head { margin: 0 0 var(--sp-2); }
+.admin-users-groups-transcript-title { margin: 0 0 4px; font-size: var(--fs-base); font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+.admin-users-groups-transcript-meta { margin: 0 0 var(--sp-3); color: var(--muted); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.admin-users-groups-transcript { display: flex; flex-direction: column; gap: var(--sp-4); min-width: 0; }
+.admin-users-groups-msg-user { align-self: flex-end; max-width: 85%; background: var(--raise); border: 1px solid var(--line-2); border-radius: var(--radius);
+  padding: 8px 12px; color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
+.admin-users-groups-msg-ai { min-width: 0; color: var(--ink); }
+.admin-users-groups-msg-meta { margin: 6px 0 0; color: var(--muted); font-size: var(--fs-sm); }
+
+/* groups list */
+.admin-users-groups-defaults { display: flex; align-items: center; gap: var(--sp-3); width: 100%; min-width: 0; text-align: left; color: var(--ink); font: inherit;
+  cursor: pointer; margin: 0 0 var(--sp-2); }
+.admin-users-groups-defaults:hover { border-color: var(--line-3); background: var(--hover); }
+.admin-users-groups-defaults > .ui-icon:first-child { color: var(--accent); flex: none; }
+.admin-users-groups-defaults > .ui-icon:last-child { color: var(--muted); flex: none; }
+.admin-users-groups-defaults-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.admin-users-groups-group-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel-solid);
+  overflow: hidden; }
+.admin-users-groups-group-list li + li { border-top: 1px solid var(--line); }
+.admin-users-groups-group-row { display: flex; align-items: center; gap: var(--sp-3); width: 100%; min-width: 0; background: none; border: 0; padding: 12px var(--sp-3);
+  color: var(--ink); font: inherit; font-size: var(--fs-md); text-align: left; cursor: pointer; }
+.admin-users-groups-group-row:hover { background: var(--hover); }
+.admin-users-groups-group-row > .ui-icon { color: var(--muted); flex: none; }
+.admin-users-groups-group-icon { flex: none; width: 32px; height: 32px; border-radius: var(--radius-sm); display: inline-grid; place-items: center;
+  background: var(--accent-soft); color: var(--accent); }
+.admin-users-groups-group-meta { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 2px 12px; color: var(--muted); font-size: var(--fs-sm); flex: none;
+  max-width: 45%; }
+
+/* one group */
+.admin-users-groups-back { margin: 0 0 var(--sp-2) -10px; }
+.admin-users-groups-tabs { margin: 0 0 var(--sp-4); }
+.admin-users-groups-panel { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
+.admin-users-groups-panel-sub { margin: 0; color: var(--muted); font-size: var(--fs-md); }
+.admin-users-groups-panel .admin-users-groups-search { margin: 0; flex: none; }
+.admin-users-groups-danger { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; border-color: rgba(239, 107, 107, .3); }
+.admin-users-groups-member-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel-solid);
+  overflow: hidden; }
+.admin-users-groups-member-row { display: flex; align-items: center; gap: var(--sp-3); padding: 10px var(--sp-3); min-width: 0; }
+.admin-users-groups-member-row + .admin-users-groups-member-row { border-top: 1px solid var(--line); }
+.admin-users-groups-member-row--in { box-shadow: inset 2px 0 0 var(--accent); }
+.admin-users-groups-member-row .ui-toggle { flex: none; }
+
+/* permission switches */
+.admin-users-groups-perms { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
+.admin-users-groups-perm-section { margin: 0; min-width: 0; }
+.admin-users-groups-perm-head { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; }
+.admin-users-groups-perm-title { color: var(--ink); font-weight: 600; font-size: var(--fs-md); }
+.admin-users-groups-perm-count { color: var(--muted); font-size: var(--fs-sm); }
+.admin-users-groups-perm-desc { margin: 4px 0 var(--sp-3); color: var(--muted); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.admin-users-groups-perm-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 4px var(--sp-4); }
+.admin-users-groups-perm-item { display: flex; flex-direction: column; gap: 2px; padding: 5px 0; min-width: 0; }
+.admin-users-groups-perm-item .ui-toggle { text-align: left; overflow-wrap: anywhere; }
+.admin-users-groups-perm-note { color: var(--muted); font-size: var(--fs-xs); padding-left: 44px; }
+
+/* save bar under the switches */
+.admin-users-groups-savebar { position: sticky; bottom: 0; z-index: 1; display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap;
+  margin-top: var(--sp-3); padding: 10px var(--sp-3); background: var(--panel-solid); border: 1px solid var(--line); border-radius: var(--radius); }
+.admin-users-groups-savebar--dirty { border-color: var(--accent-line); }
+.admin-users-groups-savebar-note { color: var(--accent); font-size: var(--fs-sm); }
+
+/* narrow: the table becomes one card per person */
+@container aug-page (max-width: 640px) {
+  .admin-users-groups-sort-select { display: block; }
+  .admin-users-groups-table-wrap { overflow: visible; }
+  .admin-users-groups-table, .admin-users-groups-table tbody { display: block; }
+  .admin-users-groups-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .admin-users-groups-table tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px var(--sp-2); padding: 12px var(--sp-3);
+    border-bottom: 1px solid var(--line); }
+  .admin-users-groups-table tbody tr:last-child { border-bottom: 0; }
+  .admin-users-groups-table td { display: block; padding: 0; border: 0; min-width: 0; }
+  .admin-users-groups-table td.admin-users-groups-cell-user { grid-column: 1; grid-row: 1; min-width: 0; display: flex; }
+  .admin-users-groups-table td.admin-users-groups-cell-actions { grid-column: 2; grid-row: 1; align-self: start; }
+  .admin-users-groups-table td.admin-users-groups-cell-role,
+  .admin-users-groups-table td.admin-users-groups-cell-groups { grid-column: 1 / -1; max-width: none; display: flex; flex-wrap: wrap; gap: 4px;
+    padding-left: 44px; }
+  .admin-users-groups-table td.admin-users-groups-cell-groups .ui-tag { margin: 0; }
+  .admin-users-groups-table td.admin-users-groups-cell-groups:has(.admin-users-groups-none) { display: none; }
+  .admin-users-groups-table td.admin-users-groups-cell-active,
+  .admin-users-groups-table td.admin-users-groups-cell-joined { color: var(--muted); font-size: var(--fs-sm); white-space: normal; }
+  .admin-users-groups-table td.admin-users-groups-cell-active { grid-column: 1; padding-left: 44px; }
+  .admin-users-groups-table td.admin-users-groups-cell-joined { grid-column: 2; text-align: right; }
+  .admin-users-groups-cell-label { display: inline; }
+  .admin-users-groups-group-row { flex-wrap: wrap; }
+  .admin-users-groups-group-meta { max-width: none; flex: 1 1 100%; justify-content: flex-start; padding-left: 44px; order: 3; }
+  .admin-users-groups-perm-note { padding-left: 44px; }
+}
