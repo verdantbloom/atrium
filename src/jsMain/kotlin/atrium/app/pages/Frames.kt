@@ -33,6 +33,9 @@ private external interface TabbedFrameProps : Props {
     var tabs: List<FrameTab>
     var selected: String?
     var emptyText: String
+
+    /** Give the page an h1 ("Settings: Account") for its tabs that have none of their own. */
+    var heading: Boolean?
 }
 
 /** Settings and admin pages: a list of tabs on the left (on top on phones), the selected tab's page on the right. */
@@ -53,6 +56,12 @@ private val TabbedFrame =
         }
         div {
             className = cx("shell-frame")
+            if (props.heading == true) {
+                h1 {
+                    className = cx("sr-only")
+                    +"${props.title}: ${current.label}"
+                }
+            }
             nav {
                 className = cx("shell-frame-nav")
                 ariaLabel = props.title
@@ -83,6 +92,7 @@ val SettingsFrame =
         TabbedFrame {
             base = "/settings"
             title = "Settings"
+            heading = true
             selected = props.params["tab"]
             emptyText = "No settings yet."
             tabs = Registry.settingsTabs(user).map { FrameTab(it.id, it.label, it.icon, it.component) }

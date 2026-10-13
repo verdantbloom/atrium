@@ -22,6 +22,8 @@ const token = await apiToken(BASE);
 const USER = { email: 'casey@atrium.test', password: 'casey-pass-1', name: 'Casey Lin' };
 const PENDING = { email: 'pat@atrium.test', password: 'pat-pass-1', name: 'Pat Doe' };
 const ids = {};
+/** SCREENS=<regex> checks only the matching screens (for iterating; the sign-in steps still run). */
+const only = process.env.SCREENS ? new RegExp(process.env.SCREENS) : null;
 
 /** Wait until the page has settled: no requests in flight, no skeletons or spinners on screen. */
 async function settle({ spinners = true } = {}) {
@@ -51,6 +53,7 @@ async function headings(name) {
  * reloads the page (to and from the phone) so dialogs opened by a click come back.
  */
 async function screen(name, path, { ready, open, h1 = true, sideways = true, spinners = true } = {}) {
+  if (only && !only.test(name)) return;
   // A screen that fails is recorded and the sweep goes on (the run still fails at the end).
   await s.step(`screen ${name}`, async () => {
     const load = async () => {
@@ -207,7 +210,11 @@ try {
   await screen('tools', '/workspace/tools');
   for (const tab of ['account', 'general', 'prompt', 'personalization', 'voice', 'chats', 'shared', 'about']) {
     // A dialog over the page on desktop, the settings page itself on phones.
-    await screen(`settings-${tab}`, `/#settings/${tab}`, { ready: `[data-testid="settings-panel-${tab}"]`, h1: false });
+    // Phones redirect to the settings page (`/settings/<tab>`, the tab named by the URL) instead of the dialog.
+    await screen(`settings-${tab}`, `/#settings/${tab}`, {
+      ready: `[data-testid="settings-panel-${tab}"], [data-testid="frame-tab-${tab}"]`,
+      h1: false,
+    });
   }
   for (const tab of ['users', 'groups', 'connections', 'models']) await screen(`admin-${tab}`, `/admin/${tab}`);
   for (const section of ['general', 'auth', 'documents', 'web', 'audio', 'images', 'code', 'interface', 'database']) {
@@ -224,6 +231,8 @@ try {
   });
   await screen('user-chat-new', '/', { ready: '[data-testid="composer-input"]' });
   await screen('user-workspace', '/workspace');
+  // Without workspace permissions (a fresh server's defaults): what a regular user sees on each workspace page.
+  for (const page of ['models', 'knowledge', 'prompts', 'tools', 'skills']) await screen(`user-${page}`, `/workspace/${page}`);
   await screen('user-forbidden', '/admin/users');
 
   await finish(s);

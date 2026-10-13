@@ -261,3 +261,5 @@
 @keyframes ui-slide-left { from { transform: translateX(24px); opacity: 0; } }
 @keyframes ui-slide-up { from { transform: translateY(24px); opacity: 0; } }
 .ui-load-failed { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-3); }
+/* Touch screens: a tap would leave the bubble up over the next thing (the label stays the accessible name). */
+@media (hover: none) { .ui-tooltip { display: none; } }
