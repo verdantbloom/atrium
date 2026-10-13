@@ -75,7 +75,8 @@ p.admin-connections-models-card { margin: 0; }
 .admin-connections-models-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-4); min-width: 0; }
 .admin-connections-models-form .ui-field-hint { overflow-wrap: anywhere; }
 .admin-connections-models-form .ui-textarea { font-family: var(--font); line-height: var(--lh); resize: vertical; }
-.admin-connections-models-field-switch { display: flex; flex-direction: column; gap: 6px; min-width: 0; align-self: center; }
+.admin-connections-models-field-switch { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; }
+.admin-connections-models-grid > .admin-connections-models-field-switch { align-self: center; }
 .admin-connections-models-model-id { color: var(--ink-2); }
 .admin-connections-models-dialog-foot { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--sp-2); }
 

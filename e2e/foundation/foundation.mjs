@@ -84,8 +84,8 @@ try {
     ['/settings/personalization', /Use memories in chats/],
     ['/admin/users', /Users: coming soon/],
     ['/admin/groups', /Groups: coming soon/],
-    ['/admin/connections', /Connections: coming soon/],
-    ['/admin/models', /Admin models: coming soon/],
+    ['/admin/connections', /Where models come from/],
+    ['/admin/models', /Every model your connections offer/],
     ['/admin/settings', /Admin settings: coming soon/],
     // /s/<id> is the public shared page (no shell): covered by e2e/share.
     ['/licences', /JetBrains Mono/],

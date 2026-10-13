@@ -15,6 +15,50 @@ const SEEDED = `${MOCK}/v1`;
 const ALT = `http://127.0.0.1:${mockPort(base)}/v1/`; // a trailing slash: stored without it
 const ALT_STORED = `${MOCK}/v1`;
 
+/** After a reload (shots() switches viewports), open the add dialog again, filled in and checked. */
+async function altDialog() {
+  if (await page.$(tid('conn-dialog'))) return;
+  await page.waitForSelector(tid('add-openai'), { visible: true });
+  await settledPage();
+  await page.click(tid('add-openai'));
+  await dialog(s, 'conn-dialog');
+  await page.type('#admin-connections-models-conn-url', ALT);
+  await page.type('#admin-connections-models-conn-key', 'alt-key');
+  await page.type('#admin-connections-models-conn-prefix', 'alt');
+  await page.type('#admin-connections-models-conn-tags', 'team, fast');
+  await page.type('#admin-connections-models-conn-headers', '{"X-Team": "{{USER_EMAIL}}"}');
+  await press(s, tid('conn-check'));
+  await waitFor(async () => /Connected\./.test(await page.$eval(tid('conn-dialog'), (e) => e.innerText)), { what: 'check result again' });
+  await sleep(300);
+}
+
+async function failedDialog() {
+  if (await page.$(tid('conn-dialog'))) return;
+  await page.waitForSelector(tid('add-openai'), { visible: true });
+  await settledPage();
+  await page.click(tid('add-openai'));
+  await dialog(s, 'conn-dialog');
+  await page.type('#admin-connections-models-conn-url', `http://127.0.0.1:${deadPort(base)}/v1`);
+  await press(s, tid('conn-check'));
+  await waitFor(async () => /Couldn't connect/.test(await page.$eval(tid('conn-dialog'), (e) => e.innerText)), { what: 'failure again' });
+  await sleep(300);
+}
+
+async function removeConfirm() {
+  if (await page.$('[data-testid="confirm-dialog-confirm"]')) return;
+  const btn = `${tid('section-openai')} ${tid('conn-row')}:nth-child(2) ${tid('conn-row-remove')}`;
+  await page.waitForSelector(btn, { visible: true });
+  await settledPage();
+  await page.click(btn);
+  await page.waitForSelector('[data-testid="confirm-dialog-confirm"]', { visible: true });
+  await sleep(300);
+}
+
+async function settledPage() {
+  await waitFor(async () => !(await page.$('.ui-skeleton')), { what: 'page loaded' });
+  await s.idle(300);
+}
+
 let err;
 let token;
 let openaiBefore;
@@ -73,22 +117,8 @@ try {
     await page.type('#admin-connections-models-conn-tags', 'team, fast');
     await press(s, tid('conn-check'));
     await waitFor(async () => /Connected\. 3 models\./.test(await page.$eval(tid('conn-dialog'), (e) => e.innerText)), { what: 'check result' });
-    await shots(s, SHOTS, 'connection-dialog', {
-      prepare: async () => {
-        if (!(await page.$(tid('conn-dialog')))) {
-          await page.waitForSelector(tid('add-openai'), { visible: true });
-          await page.click(tid('add-openai'));
-          await dialog(s, 'conn-dialog');
-          await page.type('#admin-connections-models-conn-url', ALT);
-          await page.type('#admin-connections-models-conn-key', 'alt-key');
-          await page.type('#admin-connections-models-conn-prefix', 'alt');
-          await page.type('#admin-connections-models-conn-tags', 'team, fast');
-          await press(s, tid('conn-check'));
-          await waitFor(async () => /Connected\./.test(await page.$eval(tid('conn-dialog'), (e) => e.innerText)), { what: 'check result (phone)' });
-        }
-        await sleep(300);
-      },
-    });
+    await shots(s, SHOTS, 'connection-dialog', { prepare: altDialog });
+    await altDialog();
     await axe(s, 'connection-dialog');
     await press(s, tid('conn-save'));
     await dialogClosed(s, 'conn-dialog');
@@ -98,9 +128,9 @@ try {
     if (cfg.OPENAI_API_KEYS[1] !== 'alt-key') throw new Error(`keys ${cfg.OPENAI_API_KEYS}`);
     const c1 = cfg.OPENAI_API_CONFIGS['1'];
     if (c1.prefix_id !== 'alt' || c1.enable !== true || c1.tags.map((t) => t.name).join() !== 'team,fast' || c1.headers['X-Team'] !== '{{USER_EMAIL}}') throw new Error(`config ${JSON.stringify(c1)}`);
-    const rows = await page.$$(`${tid('conn-row')}`);
+    const rows = await page.$$(`${tid('section-openai')} ${tid('conn-row')}`);
     if (rows.length !== 2) throw new Error(`${rows.length} rows`);
-    await waitFor(async () => /prefix alt[\s\S]*3 models[\s\S]*tags: team, fast/.test(await page.$$eval(tid('conn-row'), (els) => els[1].innerText)), { what: 'new row' });
+    await waitFor(async () => /prefix alt[\s\S]*3 models[\s\S]*tags: team, fast/.test(await page.$$eval(`${tid('section-openai')} ${tid('conn-row')}`, (els) => els[1]?.innerText || '')), { what: 'new row' });
   });
 
   await s.step("the new connection's models are in the model picker", async () => {
@@ -117,19 +147,8 @@ try {
     await page.type('#admin-connections-models-conn-key', 'nope');
     await press(s, tid('conn-check'));
     await waitFor(async () => /Couldn't connect\. Couldn't reach a server at this address\./.test(await page.$eval(tid('conn-dialog'), (e) => e.innerText)), { what: 'failure' });
-    await shots(s, SHOTS, 'connection-check-failed', {
-      prepare: async () => {
-        if (!(await page.$(tid('conn-dialog')))) {
-          await page.waitForSelector(tid('add-openai'), { visible: true });
-          await page.click(tid('add-openai'));
-          await dialog(s, 'conn-dialog');
-          await page.type('#admin-connections-models-conn-url', `http://127.0.0.1:${deadPort(base)}/v1`);
-          await press(s, tid('conn-check'));
-          await waitFor(async () => /Couldn't connect/.test(await page.$eval(tid('conn-dialog'), (e) => e.innerText)), { what: 'failure (phone)' });
-        }
-        await sleep(300);
-      },
-    });
+    await shots(s, SHOTS, 'connection-check-failed', { prepare: failedDialog });
+    await failedDialog();
     await axe(s, 'connection-check-failed');
     await page.keyboard.press('Escape');
     await dialogClosed(s, 'conn-dialog');
@@ -182,15 +201,8 @@ try {
     await page.waitForSelector('[data-testid="confirm-dialog-confirm"]', { visible: true });
     await sleep(300);
     await expectText(s, /Remove this connection\?/);
-    await shots(s, SHOTS, 'connection-remove', {
-      prepare: async () => {
-        if (!(await page.$('[data-testid="confirm-dialog-confirm"]'))) {
-          await page.waitForSelector(`${tid('section-openai')} ${tid('conn-row')}:nth-child(2) ${tid('conn-row-remove')}`, { visible: true });
-          await page.click(`${tid('section-openai')} ${tid('conn-row')}:nth-child(2) ${tid('conn-row-remove')}`);
-          await sleep(300);
-        }
-      },
-    });
+    await shots(s, SHOTS, 'connection-remove', { prepare: removeConfirm });
+    await removeConfirm();
     await axe(s, 'connection-remove');
     await confirm(s);
     await expectToast(s, /Connection removed/);
