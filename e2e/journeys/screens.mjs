@@ -15,7 +15,8 @@ import { randomUUID } from 'node:crypto';
 import { ADMIN, SIZES_3, api, apiToken, axe, finish, launch, noSidewaysScroll, shots, signIn, signOut, sleep, waitFor } from '../lib.mjs';
 
 const BASE = process.argv[2];
-const OUT = process.env.ATRIUM_SHOTS || new URL('../../../reports/atrium-integrate/screens', import.meta.url).pathname;
+// Its own folder (ATRIUM_SCREENS), not the journeys' ATRIUM_SHOTS: one picture per screen and size.
+const OUT = process.env.ATRIUM_SCREENS || new URL('../../../reports/atrium-integrate/screens', import.meta.url).pathname;
 const s = await launch(BASE, { tag: 'screens', out: OUT });
 const { page } = s;
 const token = await apiToken(BASE);
@@ -157,6 +158,12 @@ try {
     const skill = await api(BASE, token, 'POST', '/api/v1/skills/create', { id: 'tidy-writer', name: 'Tidy writer', description: 'Writes short, plain sentences', content: 'Write short sentences. Avoid jargon.', access_grants: [], is_active: true }).catch(() => null);
     ids.skill = skill?.id;
     await api(BASE, token, 'POST', '/api/v1/groups/create', { name: 'Writers', description: 'People who write the docs' });
+    await api(BASE, token, 'POST', '/api/v1/configs/suggestions', {
+      suggestions: [
+        { title: ['Plan a trip', 'to the coast for a weekend'], content: 'Plan a weekend trip to the coast with train times.' },
+        { title: ['Explain a concept', 'like I am new to it'], content: 'Explain how a hash map works, simply.' },
+      ],
+    });
   });
 
   // ---- signed out ------------------------------------------------------------------------------------------------

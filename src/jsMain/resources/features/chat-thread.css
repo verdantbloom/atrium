@@ -128,5 +128,5 @@
 }
 .chat-thread-suggestion:hover { background: var(--hover); border-color: var(--line-2); }
 .chat-thread-suggestion-title { font-size: var(--fs-md); max-width: 100%; overflow-wrap: anywhere; }
-.chat-thread-suggestion-detail { font-size: var(--fs-sm); color: var(--muted); max-width: 100%; overflow-wrap: anywhere; }
+.chat-thread-suggestion-detail { font-size: var(--fs-sm); color: var(--ink-2); max-width: 100%; overflow-wrap: anywhere; }
 @media (max-width: 760px) { .chat-thread-suggestions { grid-template-columns: 1fr 1fr; } }
