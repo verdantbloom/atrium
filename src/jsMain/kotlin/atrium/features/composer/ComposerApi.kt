@@ -4,14 +4,12 @@ import atrium.core.api.Api
 import atrium.core.api.ApiError
 import atrium.core.api.ApiJson
 import atrium.core.api.FileItem
-import atrium.core.api.UsersApi
 import atrium.core.api.obj
 import atrium.core.api.str
 import atrium.core.streaming.readSse
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -96,16 +94,6 @@ object ComposerApi {
             json?.get("error").str?.let { error = it }
         }
         return status to error
-    }
-
-    /** The user's settings blob (`{ui: {...}}`). */
-    suspend fun settings(): JsonObject = UsersApi.settings() ?: JsonObject(emptyMap())
-
-    /** Merge [ui] into the stored `ui` settings and save. */
-    suspend fun saveUiSettings(ui: Map<String, JsonElement>): JsonObject {
-        val current = settings()
-        val merged = (current["ui"].obj ?: JsonObject(emptyMap())) + ui
-        return UsersApi.updateSettings(JsonObject(current + ("ui" to JsonObject(merged))))
     }
 }
 

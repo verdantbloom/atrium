@@ -1,7 +1,7 @@
 // chat-thread e2e (1/5): new chat, streaming over the socket, auto title, stick-to-bottom and "jump to latest", stop,
 // regenerate + sibling navigation (persisted), edit as a new branch, copy, delete, the model shown per reply.
 import { launch, signIn, finish, waitFor, waitPath, shots, axe, noSidewaysScroll, apiToken, api, clickText } from '../lib.mjs';
-import { SHOTS, sel, send, texts, aiState, waitReply, chatIdOf, action, siblingPos, makeHistory, seedChat, scrollOf, sleep } from './lib/thread.mjs';
+import { SHOTS, sel, send, texts, replyText, wordCount, waitWords, aiState, waitReply, chatIdOf, action, siblingPos, makeHistory, seedChat, scrollOf, sleep } from './lib/thread.mjs';
 
 const base = process.argv[2];
 const s = await launch(base, { tag: 'chat-thread:thread', out: SHOTS });
@@ -58,18 +58,24 @@ try {
   await s.step('stop: the reply ends where it was, and the server keeps the partial answer', async () => {
     await send(s, 'Write a long story please');
     await page.waitForSelector(sel.stop, { visible: true });
-    await waitFor(async () => ((await texts(s, sel.ai))[1] || '').split(/\s+/).length > 8, { what: 'some streamed words' });
+    // Stop once part of the reply is on screen, however fast or slow it streams (the mock's full answer is 200 words).
+    const seen = await waitWords(s, 1, 8);
     await page.click(sel.stop);
     await waitReply(s, 2, 15000);
-    const partial = (await texts(s, sel.ai))[1];
+    const partial = await replyText(s, 1);
     await sleep(800);
-    const after = (await texts(s, sel.ai))[1];
+    const after = await replyText(s, 1);
     if (after !== partial) throw new Error('the answer kept growing after stop');
+    const words = wordCount(partial);
+    if (words < wordCount(seen) || words >= 200) throw new Error(`the stopped answer shows ${words} words (${wordCount(seen)} before stop)`);
+    // The server keeps exactly what the page shows.
     const chat = await api(base, token, 'GET', `/api/v1/chats/${chatId}`);
     const stored = chat.chat.history.messages[chat.chat.history.currentId];
     if (!stored.done) throw new Error('stored answer is not done');
-    const words = (stored.content || '').trim().split(/\s+/).length;
-    if (words >= 199 || words < 3) throw new Error(`stored partial answer has ${words} words`);
+    const norm = (t) => t.replace(/\s+/g, ' ').trim();
+    if (norm(stored.content || '') !== norm(partial)) {
+      throw new Error(`stored partial (${wordCount(stored.content || '')} words) differs from the one shown (${words} words)`);
+    }
   });
 
   await s.step('regenerate: a second answer, with 1/2 ⇄ 2/2 navigation', async () => {
@@ -139,9 +145,12 @@ try {
   });
 
   await s.step('model per reply: answers name the model that wrote them', async () => {
+    // The composer's searchable picker when it is there, else the thread's own menu.
+    const option = '[data-testid="model-option"][data-model="mock-reasoner"], [data-testid="model-option-mock-reasoner"]';
     await page.click('[data-testid="model-picker"]');
-    await page.waitForSelector('[data-testid="model-option-mock-reasoner"]', { visible: true });
-    await page.click('[data-testid="model-option-mock-reasoner"]');
+    await page.waitForSelector(option, { visible: true });
+    await page.click(option);
+    await waitFor(async () => /mock-reasoner/.test(await page.$eval('[data-testid="model-picker"]', (e) => e.innerText)), { what: 'mock-reasoner picked' });
     await send(s, 'Think about it');
     await waitReply(s, 2);
     const labels = await page.$$eval('[data-testid="message-model"]', (els) => els.map((e) => e.textContent.trim()));

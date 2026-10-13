@@ -68,10 +68,16 @@ export async function launch(base, { tag = 'e2e', out = null, viewport = DESKTOP
   page.setDefaultTimeout(15000);
   const cdp = await page.createCDPSession();
   await cdp.send('Network.enable');
+  const mainFrame = (await cdp.send('Page.getFrameTree')).frameTree.frame.id;
 
   cdp.on('Network.requestWillBeSent', (e) => {
+    // A new document in the tab: requests of the old one that the navigation cut off may never report an end (no
+    // loadingFinished/loadingFailed), so `idle` stops waiting for them (they are still checked if they do end).
+    if (e.type === 'Document' && e.frameId === mainFrame) {
+      for (const r of inflight.values()) if (r.loaderId !== e.loaderId) r.orphan = true;
+    }
     if (!e.request.url.startsWith(origin)) return;
-    inflight.set(e.requestId, { method: e.request.method, url: e.request.url, path: new URL(e.request.url).pathname, type: e.type });
+    inflight.set(e.requestId, { method: e.request.method, url: e.request.url, path: new URL(e.request.url).pathname, type: e.type, loaderId: e.loaderId });
   });
   cdp.on('Network.responseReceived', (e) => {
     const r = inflight.get(e.requestId);
@@ -158,11 +164,13 @@ export async function launch(base, { tag = 'e2e', out = null, viewport = DESKTOP
       const t0 = Date.now();
       let since = Date.now();
       while (Date.now() - t0 < timeout) {
-        const busy = [...inflight.values()].some((r) => !r.path.startsWith('/ws/'));
+        const busy = [...inflight.values()].some((r) => !r.orphan && !r.path.startsWith('/ws/'));
         if (busy) since = Date.now();
         else if (Date.now() - since >= quiet) return;
         await sleep(50);
       }
+      const open = [...inflight.values()].filter((r) => !r.orphan && !r.path.startsWith('/ws/')).map((r) => `${r.method} ${r.path}`);
+      console.error(`[${tag}] idle: still waiting after ${timeout} ms on ${open.join(', ') || 'nothing'}`);
     },
     /** Run a named step; on failure saves FAIL-<step>.png in `out` and rethrows. */
     async step(name, fn) {
@@ -209,6 +217,45 @@ export async function clickText(s, sel, re, timeout = 10000) {
     { timeout, what: `${sel} with text ${re}` },
   );
   await handle.click();
+}
+
+/**
+ * Wait until `sel` is visible and has stopped moving (a drawer, sheet or popover that slides in): clicking or
+ * photographing it mid-animation misses or blurs.
+ */
+export async function waitStill(s, sel, { timeout = 10000 } = {}) {
+  await s.page.waitForSelector(sel, { visible: true, timeout });
+  let last = null;
+  await waitFor(
+    async () => {
+      const box = await s.page.$eval(sel, (e) => {
+        const r = e.getBoundingClientRect();
+        return [r.x, r.y, r.width, r.height].map(Math.round).join(',');
+      });
+      const still = box === last;
+      last = box;
+      return still;
+    },
+    { timeout, interval: 120, what: `${sel} to stop moving` },
+  );
+}
+
+/**
+ * Click `sel`, finding it again if the page re-renders it under the pointer (a detached or not yet clickable node);
+ * any other error, or still failing after `timeout`, is thrown.
+ */
+export async function clickRetry(s, sel, { timeout = 10000 } = {}) {
+  const t0 = Date.now();
+  for (;;) {
+    try {
+      await s.page.waitForSelector(sel, { visible: true, timeout });
+      await s.page.click(sel);
+      return;
+    } catch (err) {
+      if (Date.now() - t0 > timeout || !/detached|not clickable/i.test(String(err))) throw err;
+      await sleep(100);
+    }
+  }
 }
 
 /** Current path of the page (`/c/123`). */
@@ -337,6 +384,8 @@ export async function finish(s, err) {
   if (err) console.error(`[${s.tag}] FAILED: ${err.stack || err}`);
   await s.close();
   const failed = s.steps.filter((x) => !x.ok);
+  const slow = s.steps.filter((x) => x.ok).sort((a, b) => b.ms - a.ms).slice(0, 3);
+  if (slow.length) console.error(`[${s.tag}] slowest steps: ${slow.map((x) => `${(x.ms / 1000).toFixed(1)} s ${x.step}`).join('; ')}`);
   console.error(`[${s.tag}] ${s.steps.length - failed.length}/${s.steps.length} steps ok, ${s.problems.length} problems`);
   for (const p of s.problems) console.error(`[${s.tag}]   - ${p.step}: ${p.what}`);
   process.exit(err || failed.length || s.problems.length ? 1 : 0);

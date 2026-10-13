@@ -12,16 +12,52 @@ export const sel = {
   title: '[data-testid="chat-title"]',
 };
 
-/** Type a message in the composer and send it with Enter. */
+/**
+ * Type a message in the composer and send it: Enter on a desktop; on a touch screen (the phone viewport) Enter adds a
+ * line, so the send button.
+ */
 export async function send(s, text) {
   await s.page.waitForSelector(`${sel.input}:not([disabled])`, { visible: true });
   await s.page.click(sel.input);
   await s.page.type(sel.input, text);
-  await s.page.keyboard.press('Enter');
+  if (await s.page.evaluate(() => matchMedia('(pointer: coarse)').matches)) {
+    await s.page.waitForSelector('[data-testid="composer-send"]:not([disabled])', { visible: true });
+    await s.page.click('[data-testid="composer-send"]');
+  } else {
+    await s.page.keyboard.press('Enter');
+  }
 }
 
 /** Texts of the visible messages, in order. */
 export const texts = (s, which) => s.page.$$eval(which, (els) => els.map((e) => e.innerText.trim()));
+
+/**
+ * The reply text of the `index`-th answer (negative counts from the end): its rendered body only, without the model
+ * label, "writing…" or the waiting indicator of the row around it. '' while nothing has arrived.
+ */
+export const replyText = (s, index) =>
+  s.page.$$eval(
+    sel.ai,
+    (els, i) => {
+      const el = els[i < 0 ? els.length + i : i];
+      const body = el?.querySelector('[data-testid="message-render"]');
+      return body ? body.innerText.trim() : '';
+    },
+    index,
+  );
+
+/** Words in a text ('' has none). */
+export const wordCount = (t) => (t.trim() ? t.trim().split(/\s+/).length : 0);
+
+/** Wait until the `index`-th answer shows at least `n` words of reply text; returns that text. */
+export const waitWords = (s, index, n, timeout = 20000) =>
+  waitFor(
+    async () => {
+      const t = await replyText(s, index);
+      return wordCount(t) >= n ? t : null;
+    },
+    { timeout, interval: 50, what: `${n} streamed words in answer ${index}` },
+  );
 
 /** Number of assistant messages, and whether the last one is still streaming. */
 export async function aiState(s) {

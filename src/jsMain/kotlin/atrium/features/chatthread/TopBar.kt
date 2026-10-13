@@ -1,5 +1,6 @@
 package atrium.features.chatthread
 
+import atrium.app.Registry
 import atrium.app.RouteProps
 import atrium.app.TopBarItemProps
 import atrium.core.config.Models
@@ -18,6 +19,7 @@ import atrium.core.ui.Tag
 import atrium.core.ui.TagTone
 import atrium.core.ui.cx
 import react.FC
+import react.Props
 import react.dom.html.ReactHTML.button
 import react.dom.html.ReactHTML.small
 import react.dom.html.ReactHTML.span
@@ -26,9 +28,26 @@ import react.useState
 import web.html.ButtonType
 import web.html.HTMLButtonElement
 
-/** The chat page's top bar: which model answers the next message. */
+/**
+ * The chat page's top bar: which model answers the next message. The picker a feature provides (`composer`'s, with
+ * search, recent models and compare) wins; [ModelMenu] is the fallback.
+ */
 val ModelPicker =
-    FC<RouteProps>("ChatThreadModelPicker") {
+    FC<RouteProps>("ChatThreadModelPicker") { props ->
+        val provided = Registry.features.firstNotNullOfOrNull { it.modelPicker }
+        if (provided != null) {
+            provided {
+                params = props.params
+                location = props.location
+            }
+        } else {
+            ModelMenu {}
+        }
+    }
+
+/** A plain menu of the listed models. */
+private val ModelMenu =
+    FC<Props>("ChatThreadModelMenu") {
         val store = ThreadStore.instance
         val state = useStore(store.state)
         val models = useStore(Models)

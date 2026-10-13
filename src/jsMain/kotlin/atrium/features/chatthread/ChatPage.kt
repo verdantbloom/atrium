@@ -79,20 +79,23 @@ val ChatPage =
                 else -> null
             }
         // The shell names pages after their route ("Chat"); a chat is named after its title. The shell may set its
-        // title again whenever it re-renders, so keep ours while this page is open.
-        useEffect(pageTitle) {
-            val wanted = pageTitle?.let { "$it · Atrium" } ?: return@useEffect
-            val doc = browser.document
-            if (doc.title != wanted) doc.title = wanted
-            val keep = { _: dynamic -> if (doc.title != wanted) doc.title = wanted }
-            val observer: dynamic = js("(function (f) { return new MutationObserver(f); })")(keep)
-            observer.observe(doc.querySelector("title"), js("({childList: true, characterData: true, subtree: true})"))
-            try {
-                kotlinx.coroutines.awaitCancellation()
-            } finally {
-                observer.disconnect()
+        // title again whenever it re-renders, so keep ours while this page is open. The observer must go the moment
+        // the title changes or the page closes (a plain React cleanup): the coroutine effects' cleanup runs a task
+        // later, and two observers keeping different titles re-trigger each other in microtasks forever.
+        ReactHooks.useEffect({
+            val wanted = pageTitle?.let { "$it · Atrium" }
+            if (wanted == null) {
+                undefined
+            } else {
+                val doc = browser.document
+                if (doc.title != wanted) doc.title = wanted
+                val keep = { _: dynamic -> if (doc.title != wanted) doc.title = wanted }
+                val observer: dynamic = js("(function (f) { return new MutationObserver(f); })")(keep)
+                observer.observe(doc.querySelector("title"), js("({childList: true, characterData: true, subtree: true})"))
+                val disconnect: () -> Unit = { observer.disconnect() }
+                disconnect
             }
-        }
+        }, arrayOf(pageTitle))
 
         val noModels = models.none { !it.isHidden }
         val composer =
@@ -455,3 +458,13 @@ private val ThreadHead =
             }
         }
     }
+
+/** React's own hooks, for an effect whose cleanup must run synchronously (see the title observer above). */
+@JsModule("react")
+@JsNonModule
+private external object ReactHooks {
+    fun useEffect(
+        effect: () -> (() -> Unit)?,
+        deps: Array<Any?>,
+    )
+}

@@ -1,7 +1,7 @@
 // E2E: the sidebar for a non-admin user whose role may not use projects (features.folders off): no Projects
 // section and no "Move to project", no Admin in the user menu, the empty states, and the archived page.
 import path from 'node:path';
-import { launch, signIn, signOut, shots, axe, noSidewaysScroll, finish, apiToken, api, waitFor, waitPath, sleep } from '../lib.mjs';
+import { launch, signIn, signOut, shots, axe, noSidewaysScroll, finish, apiToken, api, waitFor, waitPath, sleep, waitStill } from '../lib.mjs';
 
 const base = process.argv[2];
 const SHOTS = process.env.ATRIUM_SHOTS || path.resolve('reports/atrium-sidebar');
@@ -32,7 +32,7 @@ try {
           await page.click('[data-testid="drawer-open"]');
           await page.waitForSelector('.shell[data-drawer="open"]');
           await page.mouse.move(380, 830);
-          await sleep(350);
+          await waitStill(s, '[data-testid="user-menu"]');
         }
       },
     });

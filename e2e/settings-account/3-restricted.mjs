@@ -1,5 +1,5 @@
 // Settings for a regular user whose permissions are cut down, the password change, and the phone page.
-import { launch, signIn, signOut, shots, axe, noSidewaysScroll, apiToken, api, finish, waitFor, pathOf, clickText, PHONE, DESKTOP } from '../lib.mjs';
+import { launch, signIn, signOut, shots, axe, noSidewaysScroll, apiToken, api, finish, waitFor, pathOf, clickText, clickRetry, waitStill, PHONE, DESKTOP } from '../lib.mjs';
 import { SHOTS, expectText, expectToast, openSettings, selectTab, reloadAt, activate } from './helpers.js';
 
 const base = process.argv[2];
@@ -96,12 +96,12 @@ try {
     await page.setViewport(PHONE);
     await reloadAt(s, '/', '#composer-input');
     await page.click('[data-testid="drawer-open"]');
-    await page.waitForSelector('[data-testid="user-menu"]', { visible: true });
+    await waitStill(s, '[data-testid="user-menu"]');
     await openSettingsPhone();
     await waitFor(() => pathOf(s) === '/settings/account', { what: 'the settings page' });
     if (await page.$('[data-testid="settings-dialog"]')) throw new Error('phones should get the page, not the dialog');
     await page.waitForSelector('[data-testid="settings-profile"]', { visible: true });
-    await page.click('[data-testid="frame-tab-general"]');
+    await clickRetry(s, '[data-testid="frame-tab-general"]');
     await waitFor(() => pathOf(s) === '/settings/general', { what: 'the General page' });
     await page.waitForSelector('[data-testid="settings-general-chat"]', { visible: true });
     await axe(s, 'phone-settings');
@@ -121,6 +121,6 @@ if (defaults && token) await api(base, token, 'POST', '/api/v1/users/default/per
 await finish(s, err);
 
 async function openSettingsPhone() {
-  await page.click('[data-testid="user-menu"]');
+  await clickRetry(s, '[data-testid="user-menu"]');
   await clickText(s, '[role="menuitem"]', /^Settings$/);
 }

@@ -47,26 +47,35 @@ stop_pids() {
 		[ -f "$f" ] || continue
 		pid="$(cat "$f")"
 		kill "$pid" 2>/dev/null || true
-		for _ in $(seq 1 50); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
+		for _ in $(seq 1 100); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
 		kill -9 "$pid" 2>/dev/null || true
+		for _ in $(seq 1 50); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
 		rm -f "$f"
 	done
+	# A process that just died may hold its listening socket a moment longer (seen under heavy load).
+	for _ in $(seq 1 50); do port_busy "$PORT" || port_busy "$MOCK_PORT" || break; sleep 0.1; done
 }
 
 launch() {
 	[ -x "$BACKEND/bin/owui-server" ] || { echo "backend.sh: no server at $BACKEND (set ATRIUM_BACKEND)" >&2; exit 1; }
 	[ -x "$OWC" ] || { echo "backend.sh: no owc at $OWC (set OWC)" >&2; exit 1; }
 	[ -f "$DIST/index.html" ] || { echo "backend.sh: no Atrium build at $DIST (run ./gradlew jsBrowserDistribution)" >&2; exit 1; }
+	stop_pids
 	if port_busy "$PORT" || port_busy "$MOCK_PORT"; then
 		echo "backend.sh: port $PORT or $MOCK_PORT is already in use" >&2
 		exit 1
 	fi
-	stop_pids
 	rm -rf "$STATE_DIR"
 	mkdir -p "$STATE_DIR/data"
 	# shellcheck disable=SC2086
 	"$OWC" mock-llm --port "$MOCK_PORT" ${MOCK_LLM_ARGS:-} >"$STATE_DIR/mock.log" 2>&1 &
 	echo $! >"$STATE_DIR/mock.pid"
+	# The server lists the connection's models from the mock: have it answer first.
+	for _ in $(seq 1 100); do
+		curl -fs "http://127.0.0.1:$MOCK_PORT/v1/models" >/dev/null 2>&1 && break
+		kill -0 "$(cat "$STATE_DIR/mock.pid")" 2>/dev/null || { echo "backend.sh: owc mock-llm exited:" >&2; tail -5 "$STATE_DIR/mock.log" >&2; stop_pids; exit 1; }
+		sleep 0.1
+	done
 	env PORT="$PORT" HOST=127.0.0.1 DATA_DIR="$STATE_DIR/data" DATABASE_URL="sqlite:///$STATE_DIR/data/webui.db" \
 		WEBUI_SECRET_KEY="${WEBUI_SECRET_KEY:-atrium-test-secret}" GLOBAL_LOG_LEVEL="${GLOBAL_LOG_LEVEL:-WARNING}" \
 		FRONTEND_BUILD_DIR="$DIST" \
