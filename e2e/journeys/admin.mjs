@@ -21,6 +21,8 @@
 //     member) doesn't.                                                                       shots admin-group-permissions
 //  8. Admin → Settings → Interface: a banner is added and saved (server checked, kept after a reload); Ula and Nora
 //     see it at the top of their chat after a reload.                         shots admin-settings-banner, admin-user-chat
+//  9. Same section: a prompt suggestion is added; Ula's new chat shows it under the composer and picking it fills the
+//     composer.
 // Each key screen also gets axe and the no-sideways-scroll check. Every browser's problems fail the run.
 //
 //   node e2e/journeys/admin.mjs http://127.0.0.1:21440
@@ -42,6 +44,8 @@ const NORA = { name: `Nora Vale ${TAG}`, email: `nora-${TAG}@atrium.test`, passw
 const GROUP = `Uploaders ${TAG}`;
 const BANNER_TITLE = 'Lab models';
 const BANNER_TEXT = `The lab connection is open to everyone ${TAG}.`;
+const SUGGESTION_TITLE = 'Try the lab model';
+const SUGGESTION_TEXT = `Say hello from the lab ${TAG}.`;
 
 const a = await launch(base, { tag: 'journey:admin', out: SHOTS });
 const { page } = a;
@@ -424,6 +428,39 @@ try {
     await key(u, 'user-chat', ready);
     await ready();
     await check(u, 'user-chat');
+  });
+
+  // ---- 9. a prompt suggestion ------------------------------------------------------------------------------------
+
+  await a.step('admin adds a prompt suggestion in Admin → Settings → Interface', async () => {
+    await openSection(a, 'interface');
+    await scrollTo(a, tid('as-suggestions'));
+    await activate(a, tid('as-suggestion-add'));
+    await page.waitForSelector('#as-suggestion-0-title', { visible: true });
+    await fill(a, '#as-suggestion-0-title', SUGGESTION_TITLE);
+    await fill(a, '#as-suggestion-0-subtitle', 'for the lab connection');
+    await fill(a, '#as-suggestion-0-content', SUGGESTION_TEXT);
+    await activate(a, tid('as-suggestions-save'));
+    await waitFor(
+      async () => {
+        const c = await api(base, adminToken, 'GET', '/api/config');
+        const sg = (c.default_prompt_suggestions || [])[0];
+        return sg && sg.content === SUGGESTION_TEXT && sg.title[0] === SUGGESTION_TITLE;
+      },
+      { what: 'the suggestion stored' },
+    );
+  });
+
+  await a.step('Ula sees the suggestion under a new chat; picking it fills the composer', async () => {
+    await chatHome(u);
+    await u.page.waitForSelector(tid('chat-suggestion'), { visible: true });
+    const cards = await u.page.$$eval(tid('chat-suggestion'), (l) => l.map((e) => e.innerText));
+    if (cards.length !== 1 || !cards[0].includes(SUGGESTION_TITLE) || !cards[0].includes('for the lab connection')) throw new Error(`cards ${JSON.stringify(cards)}`);
+    await u.page.click(tid('chat-suggestion'));
+    await waitFor(() => u.page.$eval(tid('composer-input'), (e, want) => e.value === want, SUGGESTION_TEXT), { what: 'the composer holds the suggestion' });
+    if ((await u.page.evaluate(() => document.activeElement?.getAttribute('data-testid'))) !== 'composer-input') throw new Error('focus is not in the composer');
+    await axe(u, 'admin-user-suggestions');
+    await noSidewaysScroll(u, 'admin-user-suggestions');
   });
 } catch (e) {
   err = e;

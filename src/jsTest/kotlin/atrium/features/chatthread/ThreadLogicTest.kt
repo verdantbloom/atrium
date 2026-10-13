@@ -421,3 +421,30 @@ class ChatFixtureTest {
         )
     }
 }
+
+class PromptSuggestionsTest {
+    private fun json(s: String): JsonElement = ApiJson.parseToJsonElement(s)
+
+    @Test
+    fun serverDefaultsWithTwoLineTitles() {
+        val server = json("""[{"title": ["Plan a trip", "to the coast"], "content": "Plan a weekend trip."}, {"title": [], "content": "  "}]""")
+        val list = ThreadLogic.suggestions(null, server)
+        assertEquals(listOf(PromptSuggestion("Plan a trip", "to the coast", "Plan a weekend trip.")), list)
+    }
+
+    @Test
+    fun theModelsOwnWinAndAtMostFour() {
+        val own = (1..6).map { json("""{"title": "Idea $it", "content": "Do $it"}""").obj!! }
+        val server = json("""[{"title": ["Server"], "content": "x"}]""")
+        val list = ThreadLogic.suggestions(own, server)
+        assertEquals(4, list.size)
+        assertEquals(PromptSuggestion("Idea 1", null, "Do 1"), list.first())
+    }
+
+    @Test
+    fun aMissingTitleUsesTheTextsFirstLine() {
+        val list = ThreadLogic.suggestions(null, json("""[{"content": "Summarise this\nin three points"}]"""))
+        assertEquals("Summarise this", list.single().title)
+        assertTrue(ThreadLogic.suggestions(null, null).isEmpty())
+    }
+}

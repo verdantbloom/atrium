@@ -116,3 +116,17 @@
   .chat-thread-model-btn small { display: none; }
   .chat-thread-msg--user { margin-top: 16px; }
 }
+
+/* ---------- prompt suggestions under the centred composer ---------- */
+.chat-thread-suggestions {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: var(--sp-2);
+  width: 100%; max-width: var(--composer-w); margin-top: var(--sp-4);
+}
+.chat-thread-suggestion {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; padding: 10px 12px;
+  border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); color: var(--ink); text-align: left;
+}
+.chat-thread-suggestion:hover { background: var(--hover); border-color: var(--line-2); }
+.chat-thread-suggestion-title { font-size: var(--fs-md); max-width: 100%; overflow-wrap: anywhere; }
+.chat-thread-suggestion-detail { font-size: var(--fs-sm); color: var(--muted); max-width: 100%; overflow-wrap: anywhere; }
+@media (max-width: 760px) { .chat-thread-suggestions { grid-template-columns: 1fr 1fr; } }
