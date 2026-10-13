@@ -240,6 +240,24 @@ export async function waitStill(s, sel, { timeout = 10000 } = {}) {
   );
 }
 
+/**
+ * Click `sel`, finding it again if the page re-renders it under the pointer (a detached or not yet clickable node);
+ * any other error, or still failing after `timeout`, is thrown.
+ */
+export async function clickRetry(s, sel, { timeout = 10000 } = {}) {
+  const t0 = Date.now();
+  for (;;) {
+    try {
+      await s.page.waitForSelector(sel, { visible: true, timeout });
+      await s.page.click(sel);
+      return;
+    } catch (err) {
+      if (Date.now() - t0 > timeout || !/detached|not clickable/i.test(String(err))) throw err;
+      await sleep(100);
+    }
+  }
+}
+
 /** Current path of the page (`/c/123`). */
 export const pathOf = (s) => new URL(s.page.url()).pathname;
 
