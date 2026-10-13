@@ -219,6 +219,27 @@ export async function clickText(s, sel, re, timeout = 10000) {
   await handle.click();
 }
 
+/**
+ * Wait until `sel` is visible and has stopped moving (a drawer, sheet or popover that slides in): clicking or
+ * photographing it mid-animation misses or blurs.
+ */
+export async function waitStill(s, sel, { timeout = 10000 } = {}) {
+  await s.page.waitForSelector(sel, { visible: true, timeout });
+  let last = null;
+  await waitFor(
+    async () => {
+      const box = await s.page.$eval(sel, (e) => {
+        const r = e.getBoundingClientRect();
+        return [r.x, r.y, r.width, r.height].map(Math.round).join(',');
+      });
+      const still = box === last;
+      last = box;
+      return still;
+    },
+    { timeout, interval: 120, what: `${sel} to stop moving` },
+  );
+}
+
 /** Current path of the page (`/c/123`). */
 export const pathOf = (s) => new URL(s.page.url()).pathname;
 

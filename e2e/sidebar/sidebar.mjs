@@ -4,7 +4,7 @@
 // rail, the phone drawer and the user menu.
 import path from 'node:path';
 import {
-  launch, signIn, shots, axe, noSidewaysScroll, finish, apiToken, api, waitFor, waitPath, pathOf, sleep, DESKTOP, PHONE,
+  launch, signIn, shots, axe, noSidewaysScroll, finish, apiToken, api, waitFor, waitPath, pathOf, sleep, DESKTOP, PHONE, waitStill,
 } from '../lib.mjs';
 
 const base = process.argv[2];
@@ -67,7 +67,7 @@ async function openDrawer() {
   if (!(await page.$('.shell[data-drawer="open"]'))) await page.click('[data-testid="drawer-open"]');
   await page.waitForSelector('.shell[data-drawer="open"]');
   await page.mouse.move(380, 830); // off the menu button, so its tooltip doesn't cover the drawer
-  await sleep(350);
+  await waitStill(s, '[data-testid="user-menu"]');
 }
 /** Screenshot preparation: the panel's top in view, the drawer open on phones. */
 const drawerOnPhone = async (size) => {

@@ -1,5 +1,5 @@
 // Settings for a regular user whose permissions are cut down, the password change, and the phone page.
-import { launch, signIn, signOut, shots, axe, noSidewaysScroll, apiToken, api, finish, waitFor, pathOf, clickText, PHONE, DESKTOP } from '../lib.mjs';
+import { launch, signIn, signOut, shots, axe, noSidewaysScroll, apiToken, api, finish, waitFor, pathOf, clickText, waitStill, PHONE, DESKTOP } from '../lib.mjs';
 import { SHOTS, expectText, expectToast, openSettings, selectTab, reloadAt, activate } from './helpers.js';
 
 const base = process.argv[2];
@@ -96,7 +96,7 @@ try {
     await page.setViewport(PHONE);
     await reloadAt(s, '/', '#composer-input');
     await page.click('[data-testid="drawer-open"]');
-    await page.waitForSelector('[data-testid="user-menu"]', { visible: true });
+    await waitStill(s, '[data-testid="user-menu"]');
     await openSettingsPhone();
     await waitFor(() => pathOf(s) === '/settings/account', { what: 'the settings page' });
     if (await page.$('[data-testid="settings-dialog"]')) throw new Error('phones should get the page, not the dialog');

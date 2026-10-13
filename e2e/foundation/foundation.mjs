@@ -5,7 +5,7 @@
 // Screenshots go to $ATRIUM_SHOTS (default reports/atrium-foundation).
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ADMIN, PHONE, DESKTOP, api, apiToken, axe, clickText, finish, launch, noSidewaysScroll, pathOf, shots, signIn, signOut, sleep, waitFor, waitPath } from '../lib.mjs';
+import { ADMIN, PHONE, DESKTOP, api, apiToken, axe, clickText, finish, launch, noSidewaysScroll, pathOf, shots, signIn, signOut, sleep, waitFor, waitPath, waitStill } from '../lib.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SHOTS = process.env.ATRIUM_SHOTS || path.resolve(HERE, '../../../reports/atrium-foundation');
@@ -204,7 +204,7 @@ try {
     if (!hidden) throw new Error('the drawer is visible before opening it');
     await page.click('[data-testid="drawer-open"]');
     await page.waitForSelector('.shell[data-drawer="open"]');
-    await sleep(350);
+    await waitStill(s, '[data-testid="user-menu"]');
     await page.screenshot({ path: path.join(SHOTS, 'drawer-390.png') });
     await axe(s, 'drawer');
     await page.click('[data-testid="nav-notes"]');
