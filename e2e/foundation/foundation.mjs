@@ -82,8 +82,8 @@ try {
     ['/workspace/tools', /Tool servers let models take actions/],
     ['/settings/account', /Change the password you sign in with/],
     ['/settings/personalization', /Use memories in chats/],
-    ['/admin/users', /Users: coming soon/],
-    ['/admin/groups', /Groups: coming soon/],
+    ['/admin/users', /Everyone who can sign in|on this server/],
+    ['/admin/groups', /Groups give their members extra permissions/],
     ['/admin/connections', /Where models come from/],
     ['/admin/models', /Every model your connections offer/],
     ['/admin/settings', /Admin settings: coming soon/],
@@ -111,7 +111,7 @@ try {
     await waitPath(s, /^\/admin\/users$/);
     await page.click('[data-testid="frame-tab-groups"]');
     await waitPath(s, /^\/admin\/groups$/);
-    await expectText(/Groups: coming soon/);
+    await expectText(/Groups give their members extra permissions/);
     await shots(s, SHOTS, 'admin');
     await axe(s, 'admin');
     await page.click('[data-testid="user-menu"]');
