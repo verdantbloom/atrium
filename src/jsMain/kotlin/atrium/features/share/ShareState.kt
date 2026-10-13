@@ -1,5 +1,6 @@
 package atrium.features.share
 
+import atrium.core.js.Clipboard
 import atrium.core.js.browser
 import atrium.core.state.Store
 import atrium.core.ui.ToastKind
@@ -36,40 +37,10 @@ suspend fun copyText(
     text: String,
     done: String = "Link copied",
 ) {
-    val ok =
-        try {
-            val clipboard = browser.navigator.clipboard
-            if (clipboard == null || clipboard == undefined) {
-                legacyCopy(text)
-            } else {
-                clipboard.writeText(text).unsafeCast<Promise<Any?>>().await()
-                true
-            }
-        } catch (_: Throwable) {
-            legacyCopy(text)
-        }
+    val ok = Clipboard.copy(text)
     if (ok) {
         Toasts.show(done, ToastKind.Ok)
     } else {
         Toasts.show("Couldn't copy. Select the link and copy it by hand.", ToastKind.Error)
     }
-}
-
-private fun legacyCopy(text: String): Boolean {
-    val doc = browser.document
-    val area = doc.createElement("textarea")
-    area.value = text
-    area.setAttribute("readonly", "")
-    area.style.position = "fixed"
-    area.style.opacity = "0"
-    doc.body.appendChild(area)
-    area.select()
-    val ok =
-        try {
-            doc.execCommand("copy") == true
-        } catch (_: Throwable) {
-            false
-        }
-    doc.body.removeChild(area)
-    return ok
 }

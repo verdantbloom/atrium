@@ -230,6 +230,11 @@ val NoteEditorPage =
                         onClick = { Nav.go("/notes") }
                     }
                     if (canWrite) {
+                        // The page's heading for screen readers; the editable title is the input below.
+                        h1 {
+                            className = cx("sr-only")
+                            +NotesLogic.titleOf(title)
+                        }
                         input {
                             ref = titleRef
                             className = cx("notes-title-input")

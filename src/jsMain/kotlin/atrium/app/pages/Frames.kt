@@ -156,6 +156,7 @@ val NotFoundPage =
     FC<Props>("NotFoundPage") {
         EmptyState {
             icon = IconName.Question
+            heading = 1
             title = "Page not found"
             body = "There's nothing at this address. Check the link, or start a new chat."
             atrium.core.ui.Button {
@@ -171,6 +172,7 @@ val ForbiddenPage =
     FC<Props>("ForbiddenPage") {
         EmptyState {
             icon = IconName.Lock
+            heading = 1
             title = "Admins only"
             body = "You need an administrator account to open this page."
         }

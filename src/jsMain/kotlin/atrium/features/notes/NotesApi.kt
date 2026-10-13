@@ -1,12 +1,20 @@
 package atrium.features.notes
 
 import atrium.core.api.Api
+import atrium.core.api.GroupSummary
+import atrium.core.api.PeopleApi
+import atrium.core.api.PeoplePage
+import atrium.core.api.Person
 import atrium.core.api.jsonObject
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+
+typealias NoteUserInfo = Person
+typealias NoteUserList = PeoplePage
+typealias NoteGroup = GroupSummary
 
 /** The owner shown with list and search rows (`user`). */
 @Serializable
@@ -53,30 +61,6 @@ data class Note(
 data class NoteSearchResult(
     val items: List<Note> = emptyList(),
     val total: Int = 0,
-)
-
-/** A user from `GET /users/search` or `/users/<id>/info`. */
-@Serializable
-data class NoteUserInfo(
-    val id: String,
-    val name: String = "",
-    val email: String = "",
-    val role: String = "",
-)
-
-@Serializable
-data class NoteUserList(
-    val users: List<NoteUserInfo> = emptyList(),
-    val total: Int = 0,
-)
-
-/** A group from `GET /groups/` or `/groups/id/<id>/info`. */
-@Serializable
-data class NoteGroup(
-    val id: String,
-    val name: String = "",
-    val description: String = "",
-    @SerialName("member_count") val memberCount: Long? = null,
 )
 
 /** Which notes a search covers (`view_option`). */
@@ -165,13 +149,12 @@ object NotesApi {
             ),
         )
 
-    suspend fun searchUsers(query: String): NoteUserList =
-        Api.get("/api/v1/users/search", query = mapOf("query" to query.trim().ifEmpty { null }, "order_by" to "name", "direction" to "asc"))
+    suspend fun searchUsers(query: String): NoteUserList = PeopleApi.search(query)
 
-    suspend fun userInfo(id: String): NoteUserInfo = Api.get("/api/v1/users/$id/info")
+    suspend fun userInfo(id: String): NoteUserInfo = PeopleApi.info(id)
 
     /** Groups the caller may share with. */
-    suspend fun groups(): List<NoteGroup> = Api.get("/api/v1/groups/", query = mapOf("share" to true))
+    suspend fun groups(): List<NoteGroup> = PeopleApi.shareableGroups()
 
-    suspend fun groupInfo(id: String): NoteGroup = Api.get("/api/v1/groups/id/$id/info")
+    suspend fun groupInfo(id: String): NoteGroup = PeopleApi.groupInfo(id)
 }

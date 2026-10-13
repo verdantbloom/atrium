@@ -162,5 +162,6 @@
   .notes-title-input, .notes-title-text { font-size: var(--fs-lg); }
   .notes-chat-btn .notes-btn-label, .notes-share-btn { display: none; }
   .notes-access-row { flex-wrap: wrap; }
+  .notes-access-who { flex: 1 1 160px; } /* a basis, so the level select wraps under a name instead of squeezing it */
   .notes-access-level { flex: 1 1 120px; }
 }

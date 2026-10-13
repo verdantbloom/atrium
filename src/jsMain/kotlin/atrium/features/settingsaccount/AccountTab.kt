@@ -5,6 +5,7 @@ import atrium.core.api.AuthApi
 import atrium.core.auth.Session
 import atrium.core.config.Config
 import atrium.core.i18n.t
+import atrium.core.js.Clipboard
 import atrium.core.js.browser
 import atrium.core.state.AppScope
 import atrium.core.state.useStore
@@ -452,13 +453,9 @@ private val ApiKeySection =
 
         fun copy(key: String) {
             AppScope.launch {
-                try {
-                    browser.navigator.clipboard
-                        .writeText(key)
-                        .unsafeCast<kotlin.js.Promise<Unit>>()
-                        .await()
+                if (Clipboard.copy(key)) {
                     toast(t("settings-account.key.copied", "Copied to the clipboard"), ToastKind.Ok)
-                } catch (_: Throwable) {
+                } else {
                     toast(t("settings-account.key.copy-failed", "Couldn't copy. Select the key and copy it yourself."), ToastKind.Error)
                     setRevealed(true)
                 }

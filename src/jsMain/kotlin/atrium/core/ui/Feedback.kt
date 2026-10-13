@@ -62,6 +62,9 @@ external interface EmptyStateProps : PropsWithChildren {
     var icon: IconName?
     var title: String
     var body: String?
+
+    /** Render the title as a heading of this level (1 when the empty state is the whole page); default plain text. */
+    var heading: Int?
 }
 
 /** An empty or "nothing here yet" state; children go below (usually an action button). */
@@ -70,7 +73,14 @@ val EmptyState =
         div {
             className = cx("ui-empty")
             props.icon?.let { Icon { name = it } }
-            div {
+            val titleTag =
+                when (props.heading) {
+                    1 -> react.dom.html.ReactHTML.h1
+                    2 -> react.dom.html.ReactHTML.h2
+                    3 -> react.dom.html.ReactHTML.h3
+                    else -> div
+                }
+            titleTag {
                 className = cx("ui-empty-title")
                 +props.title
             }
@@ -123,4 +133,34 @@ val Delayed =
             setShow(true)
         }
         if (show) +props.children
+    }
+
+external interface LoadFailedProps : Props {
+    /** What went wrong, display-ready ("Couldn't load models: …"). */
+    var message: String
+
+    /** Load again; null hides the button. */
+    var onRetry: (() -> Unit)?
+}
+
+/** A page or panel that failed to load: the error and a "Try again" button. */
+val LoadFailed =
+    FC<LoadFailedProps>("LoadFailed") { props ->
+        div {
+            className = ClassName("ui-load-failed")
+            Notice {
+                kind = NoticeKind.Error
+                +props.message
+            }
+            props.onRetry?.let { retry ->
+                Button {
+                    variant = ButtonVariant.Secondary
+                    size = ButtonSize.Sm
+                    icon = IconName.Refresh
+                    testId = "load-retry"
+                    onClick = { retry() }
+                    +"Try again"
+                }
+            }
+        }
     }

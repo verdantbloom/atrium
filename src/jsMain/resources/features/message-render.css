@@ -131,7 +131,7 @@
   border-radius: var(--radius-sm); background: var(--panel-solid); font-size: var(--fs-sm); line-height: 1.55;
   white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink);
 }
-.message-render-output--error { color: var(--danger); border-color: rgba(239, 107, 107, .35); background: var(--danger-soft); }
+.message-render-output--error { color: var(--danger); border-color: var(--danger-line); background: var(--danger-soft); }
 .message-render-spin { width: 14px; height: 14px; border-width: 2px; }
 
 /* text that is being worked on */
@@ -210,7 +210,7 @@ button.message-render-status-line:hover { background: var(--hover); color: var(-
 /* ---- error ---- */
 .message-render-error {
   display: flex; align-items: flex-start; gap: 8px; margin-top: var(--sp-2); padding: 9px 12px; color: var(--danger);
-  background: var(--danger-soft); border: 1px solid rgba(239, 107, 107, .35); border-radius: var(--radius-sm); font-size: var(--fs-md);
+  background: var(--danger-soft); border: 1px solid var(--danger-line); border-radius: var(--radius-sm); font-size: var(--fs-md);
 }
 .message-render-error .ui-icon { margin-top: 2px; }
 .message-render-error-text { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }

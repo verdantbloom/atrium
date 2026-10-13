@@ -16,6 +16,7 @@ import atrium.core.ui.ConfirmDialog
 import atrium.core.ui.EmptyState
 import atrium.core.ui.IconButton
 import atrium.core.ui.IconName
+import atrium.core.ui.LoadFailed
 import atrium.core.ui.Notice
 import atrium.core.ui.NoticeKind
 import atrium.core.ui.SelectField
@@ -160,9 +161,9 @@ val ArchivedPage =
             }
             when {
                 error != null -> {
-                    Notice {
-                        kind = NoticeKind.Error
-                        +t("sidebar.archived-failed", "Couldn't load archived chats: {error}", "error" to error)
+                    LoadFailed {
+                        message = t("sidebar.archived-failed", "Couldn't load archived chats: {error}", "error" to error)
+                        onRetry = { setVersion { it + 1 } }
                     }
                 }
 

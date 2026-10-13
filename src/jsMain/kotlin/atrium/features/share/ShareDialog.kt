@@ -6,6 +6,7 @@ import atrium.core.api.Chat
 import atrium.core.api.ChatsApi
 import atrium.core.auth.Session
 import atrium.core.format.Format
+import atrium.core.js.browser
 import atrium.core.nav.Nav
 import atrium.core.state.AppScope
 import atrium.core.state.useStore
@@ -47,6 +48,7 @@ import react.dom.html.ReactHTML.span
 import react.dom.html.ReactHTML.ul
 import react.useEffect
 import react.useId
+import react.useRef
 import react.useState
 import web.html.ButtonType
 import web.html.InputType
@@ -77,7 +79,16 @@ val ShareTopBarButton =
         if (open == chatId) {
             ShareDialog {
                 this.chatId = chatId
-                onClose = { ShareDialogState.close() }
+                onClose = {
+                    ShareDialogState.close()
+                    // Opened from the command palette, the dialog has nothing to give the focus back to: the button.
+                    browser.setTimeout({
+                        val active: dynamic = browser.document.activeElement
+                        if (active == null || active == browser.document.body) {
+                            browser.document.querySelector("[data-testid=\"share-open\"]")?.focus()
+                        }
+                    }, 0)
+                }
             }
         }
     }
@@ -109,6 +120,13 @@ val ShareDialog =
         val (confirming, setConfirming) = useState(false)
         val (accessNotice, setAccessNotice) = useState<String?>(null)
         val chatId = props.chatId
+        // "Create link" goes once the link exists: the focus moves on to "Copy link", the next thing to do.
+        val focusCopy = useRef(false)
+        useEffect(state) {
+            if (focusCopy.current != true || state?.chat?.shareId == null) return@useEffect
+            focusCopy.current = false
+            browser.document.querySelector("[data-testid=\"share-copy\"]")?.focus()
+        }
 
         useEffect(chatId, reload) {
             setLoadError(null)
@@ -154,6 +172,7 @@ val ShareDialog =
             run("create") {
                 val chat = ShareApi.share(chatId)
                 val snapshotAt = chat.shareId?.let { runCatching { ShareApi.snapshot(it).updatedAt }.getOrNull() }
+                focusCopy.current = true
                 setState(LinkState(chat, emptyList(), snapshotAt))
                 ShareSignal.bump()
                 Toasts.show("Link created", ToastKind.Ok)
@@ -437,9 +456,10 @@ private val AccessEditor =
                         name = group
                         value = option.name
                         checked = audience == option
-                        disabled = !allowed || props.saving
+                        // Not disabled while saving: that would drop the keyboard focus (changes wait instead).
+                        disabled = !allowed
                         asDynamic()["data-testid"] = "share-audience-${option.name.lowercase()}"
-                        onChange = { props.onChange(option, people) }
+                        onChange = { if (!props.saving) props.onChange(option, people) }
                     }
                     span {
                         className = cx("share-option-text")
@@ -527,7 +547,7 @@ private val PeopleEditor =
                         val u = names[pid]
                         Chip {
                             key = react.Key(pid)
-                            label = u?.name?.ifEmpty { null } ?: u?.email ?: "Unknown user"
+                            label = u?.name?.ifEmpty { null } ?: u?.email?.ifEmpty { null } ?: "Unknown person"
                             icon = IconName.User
                             small = true
                             onRemove =

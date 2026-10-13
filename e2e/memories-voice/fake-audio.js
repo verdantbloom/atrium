@@ -2,7 +2,7 @@
 // TTS and STT engines are pointed at it, so the browser goes through the real server routes (/api/v1/audio/*).
 //
 //   import { startFakeAudio } from './fake-audio.js';
-//   const fake = await startFakeAudio(21342);   // { url, requests(), clear(), close() }
+//   const fake = await startFakeAudio(21342);   // { url, requests(), clear(), close() }; port 0 picks a free one
 //
 // Routes (under /v1):
 //   POST audio/speech          JSON {input, voice, model} -> a real WAV tone (0.6 s per 10 words, 2.5..6 s), so the
@@ -97,7 +97,7 @@ export async function startFakeAudio(port, host = '127.0.0.1') {
     server.listen(port, host, resolve);
   });
   return {
-    url: `http://${host}:${port}/v1`,
+    url: `http://${host}:${server.address().port}/v1`, // port 0: an ephemeral port
     requests: (route) => log.filter((r) => !route || r.route === route),
     clear: () => log.splice(0),
     close: () => new Promise((resolve) => server.close(resolve)),

@@ -140,6 +140,15 @@ val Composer: ComposerComponent =
             val inDialog = active?.closest("[role=dialog]") != null
             if (props.autoFocus == true && !inDialog) textRef.current?.focus()
         }
+        // Stop turns back into Send (a different button) when the reply ends: if Stop had the focus, the text field
+        // gets it rather than the page losing it (keyboard users would have to start over from the top).
+        val stopFocused = useRef(false)
+        useEffect(props.streaming) {
+            if (props.streaming || stopFocused.current != true) return@useEffect
+            stopFocused.current = false
+            val active: dynamic = browser.document.activeElement
+            if (active == null || active == browser.document.body) textRef.current?.focus()
+        }
         useEffect(trigger?.kind, trigger?.query) { setActive(0) }
         useEffect(rawTrigger == null) { if (rawTrigger == null) setDismissedAt(-1) }
         // Drop managed feature flags the current model or server no longer offers.
@@ -428,6 +437,7 @@ val Composer: ComposerComponent =
                         title = "Stop"
                         asDynamic()["data-testid"] = "composer-stop"
                         onClick = { props.onStop?.invoke() }
+                        onFocus = { stopFocused.current = true }
                         Icon { name = IconName.Stop }
                     }
                 } else {

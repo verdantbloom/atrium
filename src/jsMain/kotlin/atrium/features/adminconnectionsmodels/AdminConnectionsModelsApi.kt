@@ -3,13 +3,19 @@ package atrium.features.adminconnectionsmodels
 import atrium.core.api.Api
 import atrium.core.api.ApiJson
 import atrium.core.api.EmptyBody
+import atrium.core.api.GroupSummary
 import atrium.core.api.ModelTag
+import atrium.core.api.PeopleApi
+import atrium.core.api.Person
 import atrium.core.api.jsonObject
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+
+typealias GroupRow = GroupSummary
+typealias UserRow = Person
 
 // Endpoints of the admin side of the `openai`, `ollama`, `models`, `configs` (connections, models) and `evaluations`
 // (arena) modules. Shapes from contract/fixtures/{openai-admin,ollama-admin,models-workspace,configs,evaluations}.
@@ -79,28 +85,6 @@ data class ModelRecord(
     @SerialName("created_at") val createdAt: Long? = null,
 )
 
-/** `GET /api/v1/groups/` row (only what the access picker needs). */
-@Serializable
-data class GroupRow(
-    val id: String,
-    val name: String = "",
-    @SerialName("member_count") val memberCount: Int? = null,
-)
-
-/** `GET /api/v1/users/search` row. */
-@Serializable
-data class UserRow(
-    val id: String,
-    val name: String = "",
-    val email: String? = null,
-)
-
-@Serializable
-data class UserSearch(
-    val users: List<UserRow> = emptyList(),
-    val total: Int? = null,
-)
-
 object ConnectionsApi {
     suspend fun openai(): OpenAIConfig = Api.get("/openai/config")
 
@@ -159,12 +143,11 @@ object AdminModelsApi {
 
     suspend fun saveArena(body: JsonObject): ArenaConfig = Api.post("/api/v1/evaluations/config", body)
 
-    suspend fun groups(): List<GroupRow> = Api.get("/api/v1/groups/")
+    suspend fun groups(): List<GroupRow> = PeopleApi.shareableGroups()
 
-    suspend fun searchUsers(query: String): List<UserRow> =
-        Api.get<UserSearch>("/api/v1/users/search", mapOf("query" to query.trim())).users
+    suspend fun searchUsers(query: String): List<UserRow> = PeopleApi.search(query).users
 
-    suspend fun userInfo(id: String): UserRow = Api.get("/api/v1/users/$id/info")
+    suspend fun userInfo(id: String): UserRow = PeopleApi.info(id)
 }
 
 /** `GET|POST /api/v1/evaluations/config`. */

@@ -1,6 +1,10 @@
 package atrium.features.workspacemodels
 
 import atrium.core.api.Api
+import atrium.core.api.GroupSummary
+import atrium.core.api.PeopleApi
+import atrium.core.api.PeoplePage
+import atrium.core.api.Person
 import atrium.core.api.jsonObject
 import atrium.core.api.str
 import kotlinx.serialization.SerialName
@@ -8,6 +12,10 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+
+typealias UserHit = Person
+typealias UserSearchPage = PeoplePage
+typealias GroupItem = GroupSummary
 
 // Endpoints of the `models` module (workspace models) plus the lookups the editor needs (groups, users, knowledge,
 // tools). Shapes from contract/fixtures/models-workspace/*.json and contract/fixtures/access/*.json.
@@ -52,30 +60,6 @@ data class AccessGrant(
     @SerialName("principal_type") val principalType: String,
     @SerialName("principal_id") val principalId: String,
     val permission: String = "read",
-)
-
-/** `GET /api/v1/groups/` row (`GroupResponse`). */
-@Serializable
-data class GroupItem(
-    val id: String,
-    val name: String = "",
-    val description: String? = null,
-    @SerialName("member_count") val memberCount: Int? = null,
-)
-
-/** `GET /api/v1/users/search` → `{users, total}`. */
-@Serializable
-data class UserSearchPage(
-    val users: List<UserHit> = emptyList(),
-    val total: Int = 0,
-)
-
-@Serializable
-data class UserHit(
-    val id: String,
-    val name: String = "",
-    val email: String? = null,
-    val role: String? = null,
 )
 
 /** `GET /api/v1/knowledge/` → `{items, total}`. */
@@ -194,12 +178,11 @@ object WorkspaceModelsApi {
         )
 
     /** Admins get every group; other users the groups they are in. */
-    suspend fun groups(): List<GroupItem> = Api.get("/api/v1/groups/")
+    suspend fun groups(): List<GroupItem> = PeopleApi.shareableGroups()
 
-    suspend fun searchUsers(query: String): UserSearchPage =
-        Api.get("/api/v1/users/search", mapOf("query" to query.trim().ifEmpty { null }))
+    suspend fun searchUsers(query: String): UserSearchPage = PeopleApi.search(query)
 
-    suspend fun userInfo(id: String): UserHit = Api.get("/api/v1/users/$id/info")
+    suspend fun userInfo(id: String): UserHit = PeopleApi.info(id)
 
     suspend fun knowledge(): KnowledgePage = Api.get("/api/v1/knowledge/")
 

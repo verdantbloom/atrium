@@ -3,6 +3,7 @@ package atrium.features.sidebar
 import atrium.core.api.ChatListItem
 import atrium.core.format.Format
 import atrium.core.i18n.t
+import atrium.core.js.browser
 import atrium.core.nav.Nav
 import atrium.core.state.AppScope
 import atrium.core.state.useStore
@@ -33,6 +34,7 @@ import react.useId
 import react.useRef
 import react.useState
 import web.html.ButtonType
+import web.html.HTMLAnchorElement
 import web.html.HTMLDivElement
 
 /** What is being dragged inside the sidebar (HTML drag and drop can't read its data during `dragover`). */
@@ -63,6 +65,11 @@ internal fun depthStyle(depth: Int): dynamic {
     return style
 }
 
+/** The chat whose row takes the focus when it shows up in its new list (pinned from its menu: a new row). */
+internal object RowFocus {
+    var pending: String? = null
+}
+
 external interface ChatRowProps : Props {
     var chat: ChatListItem
 
@@ -84,6 +91,19 @@ val ChatRow =
         val (renaming, setRenaming) = useState(false)
         val (deleting, setDeleting) = useState(false)
         val (moving, setMoving) = useState(false)
+        val link = useRef<HTMLAnchorElement>(null)
+        val refocus = useRef(false)
+        // The focus goes back to the row when renaming ends, and to the row in its new list after Pin (the old row,
+        // and the menu button that had the focus, went away): unless something else has taken it meanwhile.
+        useEffect(renaming) {
+            if (renaming) return@useEffect
+            val moved = RowFocus.pending == c.id
+            if (refocus.current != true && !moved) return@useEffect
+            refocus.current = false
+            if (moved) RowFocus.pending = null
+            val active: dynamic = browser.document.activeElement
+            if (active == null || active == browser.document.body) link.current?.focus()
+        }
         val href = "/c/${c.id}"
         val current = location.path == href
         val title = c.title.ifBlank { t("sidebar.untitled", "New chat") }
@@ -99,11 +119,15 @@ val ChatRow =
                         SidebarStore.rename(c, name)
                         null
                     }
-                    onDone = { setRenaming(false) }
+                    onDone = {
+                        refocus.current = true
+                        setRenaming(false)
+                    }
                 }
                 return@li
             }
             a {
+                this.ref = link
                 this.href = href
                 className = cx("sidebar-chat")
                 this.title = t("sidebar.row-hint", "{title} · Shift-click to pin", "title" to title)
@@ -169,7 +193,10 @@ val ChatRow =
                             add(
                                 MenuItem(
                                     if (props.pinned) t("sidebar.unpin", "Unpin") else t("sidebar.pin", "Pin"),
-                                    { SidebarStore.togglePin(c, props.pinned) },
+                                    {
+                                        RowFocus.pending = c.id
+                                        SidebarStore.togglePin(c, props.pinned)
+                                    },
                                     IconName.Pin,
                                     testId = "sidebar-action-pin",
                                 ),

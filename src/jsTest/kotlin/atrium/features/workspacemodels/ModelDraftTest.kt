@@ -93,6 +93,9 @@ class ModelDraftTest {
         assertEquals(ParamValue.Ok(JsonArray(listOf(JsonPrimitive("###"), JsonPrimitive("END")))), parseParam(stop, "###, END,"))
         assertEquals(ParamValue.Ok(null), parseParam(stop, " , "))
         assertEquals(ParamValue.Ok(JsonPrimitive("high")), parseParam(effort, " high "))
+        val calling = PARAMS.first { it.key == "function_calling" }
+        assertEquals(ParamValue.Ok(JsonPrimitive("legacy")), parseParam(calling, " Legacy "))
+        assertEquals(ParamValue.Invalid("Use native or legacy."), parseParam(calling, "sometimes"))
     }
 
     @Test

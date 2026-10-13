@@ -1,6 +1,7 @@
 package atrium.features.images
 
 import atrium.core.api.Api
+import atrium.core.js.Clipboard
 import atrium.core.js.browser
 import atrium.core.js.fetch
 import atrium.core.js.setTimeout
@@ -81,14 +82,7 @@ object ImageActions {
     /** Copy the image's absolute address. */
     suspend fun copyLink(url: String) {
         val absolute = if (sameOrigin(url)) browser.location.origin.unsafeCast<String>() + url else url
-        val ok =
-            try {
-                clipboard().writeText(absolute).unsafeCast<Promise<Any?>>().await()
-                true
-            } catch (_: Throwable) {
-                false
-            }
-        if (ok) {
+        if (Clipboard.copy(absolute)) {
             toast(
                 "Image link copied",
                 ToastKind.Ok,

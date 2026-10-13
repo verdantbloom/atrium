@@ -62,11 +62,11 @@
   background: var(--accent-soft); border: 1px solid var(--accent-line);
 }
 .auth-screens-banner > .ui-icon { flex: none; margin-top: 2px; color: var(--accent); }
-.auth-screens-banner--warning { background: var(--warn-soft); border-color: rgba(224, 176, 74, .45); }
+.auth-screens-banner--warning { background: var(--warn-soft); border-color: var(--warn-line); }
 .auth-screens-banner--warning > .ui-icon { color: var(--warn); }
-.auth-screens-banner--error { background: var(--danger-soft); border-color: rgba(239, 107, 107, .45); }
+.auth-screens-banner--error { background: var(--danger-soft); border-color: var(--danger-line); }
 .auth-screens-banner--error > .ui-icon { color: var(--danger); }
-.auth-screens-banner--success { background: var(--ok-soft); border-color: rgba(76, 195, 138, .45); }
+.auth-screens-banner--success { background: var(--ok-soft); border-color: var(--ok-line); }
 .auth-screens-banner--success > .ui-icon { color: var(--ok); }
 .auth-screens-banner-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
 .auth-screens-banner-text strong { font-weight: 600; }

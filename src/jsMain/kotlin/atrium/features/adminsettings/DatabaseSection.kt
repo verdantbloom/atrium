@@ -4,6 +4,7 @@ import atrium.core.api.ApiError
 import atrium.core.api.ApiJson
 import atrium.core.config.Config
 import atrium.core.i18n.t
+import atrium.core.js.Downloads
 import atrium.core.js.browser
 import atrium.core.state.AppScope
 import atrium.core.state.useStore
@@ -35,18 +36,7 @@ import kotlin.js.Promise
 fun saveBlob(
     fileName: String,
     blob: dynamic,
-) {
-    val document = browser.document
-    val url = browser.URL.createObjectURL(blob)
-    val a = document.createElement("a")
-    a.href = url
-    a.download = fileName
-    a.style.display = "none"
-    document.body.appendChild(a)
-    a.click()
-    a.remove()
-    browser.setTimeout({ browser.URL.revokeObjectURL(url) }, 1000)
-}
+) = Downloads.blob(fileName, blob)
 
 /** Today as `2026-10-12` (local time), for file names. */
 fun today(): String {

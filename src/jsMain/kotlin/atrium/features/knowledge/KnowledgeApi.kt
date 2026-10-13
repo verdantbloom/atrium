@@ -3,6 +3,9 @@ package atrium.features.knowledge
 import atrium.core.api.Api
 import atrium.core.api.ApiError
 import atrium.core.api.ApiJson
+import atrium.core.api.GroupSummary
+import atrium.core.api.PeopleApi
+import atrium.core.api.Person
 import atrium.core.api.jsonObject
 import atrium.core.api.long
 import atrium.core.api.obj
@@ -19,6 +22,9 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+
+typealias KbUser = Person
+typealias KbGroup = GroupSummary
 
 // Models and endpoints of the `knowledge`, `files` and `retrieval` modules that this feature uses, shaped from
 // contract/fixtures/knowledge/*.json and contract/fixtures/files/*.json.
@@ -200,30 +206,6 @@ data class RetrieveResult(
     val documents: List<String> = emptyList(),
     val metadatas: List<JsonObject?> = emptyList(),
     val distances: List<Double> = emptyList(),
-)
-
-/** A user found by `GET /api/v1/users/search` (and `GET /api/v1/users/{id}/info`). */
-@Serializable
-data class KbUser(
-    val id: String,
-    val name: String = "",
-    val email: String = "",
-    val role: String? = null,
-)
-
-@Serializable
-data class KbUserList(
-    val users: List<KbUser> = emptyList(),
-    val total: Int = 0,
-)
-
-/** A group from `GET /api/v1/groups/`. */
-@Serializable
-data class KbGroup(
-    val id: String,
-    val name: String = "",
-    val description: String? = null,
-    @SerialName("member_count") val memberCount: Int? = null,
 )
 
 @Serializable
@@ -442,11 +424,11 @@ object KnowledgeApi {
 
     // ---- people and groups for the access dialog ----
 
-    suspend fun searchUsers(query: String): List<KbUser> = Api.get<KbUserList>("/api/v1/users/search", mapOf("query" to query.trim())).users
+    suspend fun searchUsers(query: String): List<KbUser> = PeopleApi.search(query).users
 
-    suspend fun userInfo(id: String): KbUser = Api.get("/api/v1/users/$id/info")
+    suspend fun userInfo(id: String): KbUser = PeopleApi.info(id)
 
-    suspend fun groups(): List<KbGroup> = Api.get("/api/v1/groups/")
+    suspend fun groups(): List<KbGroup> = PeopleApi.shareableGroups()
 
     private fun grantsJson(grants: List<AccessGrant>): JsonArray =
         JsonArray(

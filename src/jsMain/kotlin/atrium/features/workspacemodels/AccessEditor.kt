@@ -69,7 +69,7 @@ val AccessEditor =
         val unknownUsers = draft.principals.filter { it.type == "user" && it.id !in people }.map { it.id }
         useEffect(unknownUsers.joinToString(",")) {
             for (id in unknownUsers) {
-                val hit = runCatching { WorkspaceModelsApi.userInfo(id) }.getOrNull() ?: UserHit(id, id)
+                val hit = runCatching { WorkspaceModelsApi.userInfo(id) }.getOrNull() ?: UserHit(id, "Unknown person")
                 setPeople { it + (id to hit) }
             }
         }
@@ -98,7 +98,7 @@ val AccessEditor =
                     if (perms.shareGroups) {
                         groups
                             .filter { it.name.contains(q, ignoreCase = true) }
-                            .map { Candidate("group", it.id, it.name, it.memberCount?.let { n -> plural(n, "member", "members") }) }
+                            .map { Candidate("group", it.id, it.name, plural(it.memberCount, "member", "members")) }
                     } else {
                         emptyList()
                     }
@@ -244,7 +244,7 @@ val AccessEditor =
                                             ariaLabel = t("workspace-models.access-add-one", "Add {name}", "name" to c.name)
                                             testId = "workspace-models-access-add"
                                             onClick = {
-                                                if (c.type == "user") setPeople { it + (c.id to UserHit(c.id, c.name, c.sub)) }
+                                                if (c.type == "user") setPeople { it + (c.id to UserHit(c.id, c.name, c.sub.orEmpty())) }
                                                 props.onChange { it.withPrincipal(Principal(c.type, c.id)) }
                                                 setSearch("")
                                             }

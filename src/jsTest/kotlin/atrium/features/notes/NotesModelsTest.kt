@@ -77,7 +77,7 @@ class NotesModelsTest {
                 """{"id":"g1","user_id":"u1","name":"Team","description":"","data":null,"meta":null,"permissions":null,
                 "created_at":1,"updated_at":1,"member_count":3}""",
             )
-        assertEquals(3L, group.memberCount)
+        assertEquals(3, group.memberCount)
     }
 
     @Test

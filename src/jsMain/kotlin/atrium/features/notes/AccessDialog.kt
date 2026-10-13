@@ -348,5 +348,5 @@ private data class AccessEntryCandidate(
 private fun groupPrincipal(g: NoteGroup): Principal =
     Principal(
         g.name,
-        g.memberCount?.let { if (it == 1L) "Group · 1 member" else "Group · $it members" } ?: "Group",
+        if (g.memberCount == 1) "Group · 1 member" else "Group · ${g.memberCount} members",
     )

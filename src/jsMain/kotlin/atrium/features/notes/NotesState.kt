@@ -2,6 +2,7 @@ package atrium.features.notes
 
 import atrium.core.api.ApiError
 import atrium.core.i18n.t
+import atrium.core.js.Downloads
 import atrium.core.js.browser
 import atrium.core.state.AppScope
 import atrium.core.state.Store
@@ -36,19 +37,7 @@ object PendingAttachment : Store<Note?>(null) {
 fun downloadText(
     fileName: String,
     text: String,
-) {
-    val document = browser.document
-    val blob = js("new Blob([text], { type: 'text/markdown;charset=utf-8' })")
-    val url = browser.URL.createObjectURL(blob)
-    val a = document.createElement("a")
-    a.href = url
-    a.download = fileName
-    a.style.display = "none"
-    document.body.appendChild(a)
-    a.click()
-    a.remove()
-    browser.setTimeout({ browser.URL.revokeObjectURL(url) }, 1000)
-}
+) = Downloads.text(fileName, text, "text/markdown;charset=utf-8")
 
 external interface RenameDialogProps : Props {
     /** The note to rename; null keeps the dialog closed. */

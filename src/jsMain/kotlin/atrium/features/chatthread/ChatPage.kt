@@ -389,8 +389,11 @@ private val Thread =
             }
             div {
                 className = cx("chat-layout-dock")
+                // Keyed: the jump button and the notice come and go above the composer, which must not mount again
+                // (it would take the focus back from a reader moving through the thread with the keyboard).
                 if (!atBottom) {
                     div {
+                        key = react.Key("jump")
                         className = cx("chat-thread-jump")
                         IconButton {
                             icon = IconName.Down
@@ -406,6 +409,7 @@ private val Thread =
                 }
                 if (props.extras.direct && state.isStreaming) {
                     div {
+                        key = react.Key("direct")
                         className = cx("chat-thread-direct")
                         asDynamic()["data-testid"] = "direct-notice"
                         role = atrium.core.ui.role("status")
@@ -413,6 +417,7 @@ private val Thread =
                     }
                 }
                 div {
+                    key = react.Key("composer")
                     className = cx("chat-layout-slot")
                     +props.composer
                 }

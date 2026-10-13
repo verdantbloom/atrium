@@ -3,6 +3,7 @@ package atrium.features.share
 import atrium.core.api.ApiError
 import atrium.core.api.ApiJson
 import atrium.core.api.Chat
+import atrium.core.api.PeoplePage
 import atrium.core.api.SessionUser
 import atrium.core.api.jsonObject
 import kotlinx.serialization.builtins.ListSerializer
@@ -58,7 +59,7 @@ class ShareModelsTest {
         val json =
             """{"users":[{"status_emoji":null,"id":"u3","name":"Other","email":"other@example.com","role":"user","bio":null,
             "groups":[],"is_active":false}],"total":1}"""
-        val list = ApiJson.decodeFromString(ShareUserList.serializer(), json)
+        val list = ApiJson.decodeFromString(PeoplePage.serializer(), json)
         assertEquals("Other", list.users.single().name)
         assertEquals(1, list.total)
     }

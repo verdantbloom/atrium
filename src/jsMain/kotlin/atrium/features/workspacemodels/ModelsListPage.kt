@@ -20,6 +20,7 @@ import atrium.core.ui.Chip
 import atrium.core.ui.ConfirmDialog
 import atrium.core.ui.EmptyState
 import atrium.core.ui.IconName
+import atrium.core.ui.LoadFailed
 import atrium.core.ui.MenuButton
 import atrium.core.ui.MenuEntry
 import atrium.core.ui.MenuItem
@@ -333,9 +334,9 @@ val ModelsListPage =
             }
             when {
                 error != null -> {
-                    Notice {
-                        kind = NoticeKind.Error
-                        +t("workspace-models.load-failed", "Couldn't load models: {error}", "error" to error)
+                    LoadFailed {
+                        message = t("workspace-models.load-failed", "Couldn't load models: {error}", "error" to error)
+                        onRetry = { setVersion { it + 1 } }
                     }
                 }
 
