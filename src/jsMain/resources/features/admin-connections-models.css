@@ -1,2 +1,136 @@
-/* Feature "admin-connections-models": styles for atrium.features.adminconnectionsmodels. Owned by the admin-connections-models task.
-   Prefix every class with "admin-connections-models-" and use the tokens from css/tokens.css. */
+/* Feature "admin-connections-models": Admin → Connections and Admin → Models. Owned by the admin-connections-models task.
+   Every class is prefixed "admin-connections-models-"; colours and spacing come from css/tokens.css. */
+
+/* ---- shared bits ---- */
+.admin-connections-models-hint { margin: 0; color: var(--muted); font-size: var(--fs-sm); line-height: var(--lh); overflow-wrap: anywhere; }
+.admin-connections-models-muted { color: var(--muted); }
+.admin-connections-models-card {
+  background: var(--panel-solid); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; min-width: 0;
+}
+p.admin-connections-models-card { margin: 0; }
+
+/* the kit's empty-state icon size must not reach a button inside it */
+.admin-connections-models-page .ui-empty .ui-btn .ui-icon { width: 16px; height: 16px; color: currentColor; stroke-width: 1.6; }
+
+/* ---- page ---- */
+.admin-connections-models-head { justify-content: space-between; align-items: flex-start; }
+.admin-connections-models-heading { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1 1 280px; }
+.admin-connections-models-heading .ui-page-title,
+.admin-connections-models-heading .ui-page-sub { margin: 0; overflow-wrap: anywhere; }
+
+.admin-connections-models-section { margin: 0 0 var(--sp-8); min-width: 0; display: flex; flex-direction: column; gap: var(--sp-3); }
+.admin-connections-models-section-head { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--sp-3); min-width: 0; }
+.admin-connections-models-section-text { flex: 1 1 280px; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.admin-connections-models-section-title {
+  margin: 0; font-size: var(--fs-xs); font-weight: 600; letter-spacing: .1em; text-transform: uppercase; color: var(--accent);
+}
+.admin-connections-models-section-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); min-width: 0; }
+.admin-connections-models-section-actions .ui-toggle { margin-right: 4px; }
+.admin-connections-models-section > .ui-empty { padding: 28px 16px; border: 1px dashed var(--line-2); border-radius: var(--radius); }
+
+/* ---- lists (connections, models, arena) ---- */
+.admin-connections-models-list {
+  list-style: none; margin: 0; padding: 0; min-width: 0;
+  border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel-solid); overflow: hidden;
+}
+.admin-connections-models-row {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); padding: 12px 14px; min-width: 0;
+  border-bottom: 1px solid var(--line);
+}
+.admin-connections-models-row:last-child { border-bottom: 0; }
+.admin-connections-models-row:hover { background: rgba(21, 29, 39, .55); }
+.admin-connections-models-row-main { flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.admin-connections-models-row-title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; color: var(--ink); }
+.admin-connections-models-row-name { min-width: 0; overflow-wrap: anywhere; }
+.admin-connections-models-row-title .ui-tag { flex: none; }
+.admin-connections-models-row-meta {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--muted); font-size: var(--fs-xs); min-width: 0;
+}
+.admin-connections-models-row-meta > span { overflow-wrap: anywhere; min-width: 0; }
+.admin-connections-models-row-desc {
+  margin: 0; color: var(--ink-2); font-size: var(--fs-sm); overflow: hidden; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+}
+.admin-connections-models-row-actions { display: flex; align-items: center; gap: 4px; margin-left: auto; flex: none; }
+.admin-connections-models-row-actions .ui-toggle { margin-right: 6px; }
+.admin-connections-models-row--off .admin-connections-models-row-name { color: var(--muted); }
+.admin-connections-models-row-check { flex: 1 1 100%; min-width: 0; }
+
+/* check result */
+.admin-connections-models-check { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
+.admin-connections-models-check-models {
+  list-style: none; margin: 0; padding: 8px 10px; display: flex; flex-wrap: wrap; gap: 4px 14px; min-width: 0;
+  border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--raise); max-height: 160px; overflow-y: auto;
+  font-size: var(--fs-sm); color: var(--ink-2);
+}
+.admin-connections-models-check-models li { overflow-wrap: anywhere; min-width: 0; }
+
+/* options */
+.admin-connections-models-options { display: flex; flex-direction: column; gap: var(--sp-4); }
+.admin-connections-models-switch-row { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.admin-connections-models-switch-hint { padding-left: 46px; }
+
+/* ---- forms (dialogs) ---- */
+.admin-connections-models-form { display: flex; flex-direction: column; gap: var(--sp-4); min-width: 0; padding-top: 4px; }
+.admin-connections-models-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-4); min-width: 0; }
+.admin-connections-models-form .ui-field-hint { overflow-wrap: anywhere; }
+.admin-connections-models-form .ui-textarea { font-family: var(--font); line-height: var(--lh); resize: vertical; }
+.admin-connections-models-field-switch { display: flex; flex-direction: column; gap: 6px; min-width: 0; align-self: center; }
+.admin-connections-models-model-id { color: var(--ink-2); }
+.admin-connections-models-dialog-foot { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--sp-2); }
+
+/* access */
+.admin-connections-models-access {
+  display: flex; flex-direction: column; gap: var(--sp-3); margin: 0; padding: 14px; min-width: 0;
+  border: 1px solid var(--line); border-radius: var(--radius); background: rgba(14, 20, 27, .5);
+}
+.admin-connections-models-access legend { padding: 0 6px; margin-left: -6px; }
+.admin-connections-models-access-list,
+.admin-connections-models-access-results { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.admin-connections-models-access-results { padding: 4px; border: 1px solid var(--line-2); border-radius: var(--radius); background: var(--raise); }
+.admin-connections-models-access-row {
+  display: flex; align-items: center; gap: 10px; padding: 6px 8px; min-width: 0;
+  border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel-solid);
+}
+.admin-connections-models-access-row > .ui-icon { flex: none; color: var(--ink-2); }
+.admin-connections-models-access-name { flex: 1 1 auto; min-width: 0; font-size: var(--fs-md); color: var(--ink); }
+.admin-connections-models-access-row .admin-connections-models-hint { flex: 0 1 auto; min-width: 0; }
+.admin-connections-models-access-row .ui-btn, .admin-connections-models-access-row .ui-icon-btn { flex: none; }
+
+/* arena model checkboxes */
+.admin-connections-models-checks {
+  list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 6px 14px;
+  min-width: 0; max-height: 220px; overflow-y: auto;
+}
+.admin-connections-models-checks li { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: var(--fs-md); color: var(--ink-2); }
+.admin-connections-models-checks input { flex: none; width: 16px; height: 16px; accent-color: var(--accent); }
+
+/* ---- models page ---- */
+.admin-connections-models-toolbar { display: flex; flex-wrap: wrap; gap: var(--sp-2); min-width: 0; }
+.admin-connections-models-search { flex: 1 1 260px; min-width: 0; }
+.admin-connections-models-filter { flex: 0 1 220px; min-width: 0; }
+.admin-connections-models-count { margin: 0; color: var(--muted); font-size: var(--fs-sm); }
+
+.admin-connections-models-defaults { display: flex; flex-direction: column; gap: var(--sp-3); }
+.admin-connections-models-chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.admin-connections-models-chips li { display: inline-flex; min-width: 0; max-width: 100%; }
+.admin-connections-models-defaults-add { max-width: 360px; min-width: 0; }
+
+/* order dialog */
+.admin-connections-models-order-tools { display: flex; gap: var(--sp-2); margin: var(--sp-3) 0; }
+.admin-connections-models-order-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.admin-connections-models-order-row {
+  display: flex; align-items: center; gap: 8px; padding: 6px 8px; min-width: 0;
+  border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel-solid);
+}
+.admin-connections-models-order-pos { flex: none; width: 24px; text-align: right; color: var(--muted); font-size: var(--fs-sm); }
+.admin-connections-models-order-name { flex: 1; min-width: 0; display: flex; flex-direction: column; color: var(--ink); font-size: var(--fs-md); }
+.admin-connections-models-order-row .ui-icon-btn { flex: none; }
+
+@media (max-width: 760px) {
+  .admin-connections-models-grid { grid-template-columns: minmax(0, 1fr); }
+  .admin-connections-models-row { padding: 12px; }
+  .admin-connections-models-row-actions { margin-left: 0; }
+  .admin-connections-models-filter { flex: 1 1 160px; }
+  .admin-connections-models-access-row .admin-connections-models-hint { display: none; }
+}

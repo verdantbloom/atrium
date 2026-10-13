@@ -5,20 +5,20 @@ import atrium.app.Feature
 import atrium.app.SidebarEntry
 import atrium.app.SidebarSection
 import atrium.core.ui.IconName
-import atrium.features.comingSoon
 
 /**
- * Feature `admin-connections-models`: Admin: OpenAI/Ollama connections and the model list (enable, order, defaults).
- *
- * STUB written by the foundation. The `admin-connections-models` task replaces this body (and adds files in this package).
+ * Feature `admin-connections-models`: Admin → Connections (OpenAI-compatible and Ollama connections, connection
+ * options) and Admin → Models (every connection model: on/off, name, visibility, access, reset; the picker's order,
+ * default models for new chats, arena models). Every change reloads the app's model list, so the model pickers show
+ * it at once.
  */
 object AdminConnectionsModelsFeature : Feature {
     override val id = "admin-connections-models"
 
     override val adminTabs =
         listOf(
-            AdminTab("connections", "Connections", IconName.Link, comingSoon("Connections"), order = 30),
-            AdminTab("models", "Models", IconName.Bot, comingSoon("Admin models"), order = 40),
+            AdminTab("connections", "Connections", IconName.Link, ConnectionsPage, order = 30),
+            AdminTab("models", "Models", IconName.Bot, ModelsPage, order = 40),
         )
 
     override val sidebarEntries =
