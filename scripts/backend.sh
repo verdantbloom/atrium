@@ -17,6 +17,7 @@
 #   OWC              owc binary (default: harness/target/release/owc)
 #   ATRIUM_ADMIN_EMAIL / ATRIUM_ADMIN_PASSWORD / ATRIUM_ADMIN_NAME   seeded admin (admin@atrium.test / atrium-admin / Admin)
 #   MOCK_LLM_ARGS    extra `owc mock-llm` flags (e.g. "--latency-ms 5")
+#   ATRIUM_SECURITY_HEADERS=0   don't send the headers of scripts/security-headers.env (CSP, frame-ancestors, ...)
 #   Any other server env var (ENABLE_SIGNUP=true, DEFAULT_USER_ROLE=user, ...) is passed through.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -67,6 +68,13 @@ launch() {
 	fi
 	rm -rf "$STATE_DIR"
 	mkdir -p "$STATE_DIR/data"
+	# The production security headers (CSP, frame-ancestors, nosniff, ...), unless ATRIUM_SECURITY_HEADERS=0.
+	if [ "${ATRIUM_SECURITY_HEADERS:-1}" != 0 ]; then
+		set -a
+		# shellcheck source=security-headers.env
+		. "$HERE/security-headers.env"
+		set +a
+	fi
 	# shellcheck disable=SC2086
 	"$OWC" mock-llm --port "$MOCK_PORT" ${MOCK_LLM_ARGS:-} >"$STATE_DIR/mock.log" 2>&1 &
 	echo $! >"$STATE_DIR/mock.pid"

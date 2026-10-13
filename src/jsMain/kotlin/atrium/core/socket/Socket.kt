@@ -3,7 +3,9 @@ package atrium.core.socket
 import atrium.core.api.ApiJson
 import atrium.core.api.dynamicToJson
 import atrium.core.api.toDynamic
+import atrium.core.auth.Session
 import atrium.core.js.IoSocket
+import atrium.core.js.browser
 import atrium.core.js.clearInterval
 import atrium.core.js.io
 import atrium.core.js.setInterval
@@ -47,6 +49,18 @@ object Socket : Store<SocketStatus>(SocketStatus.Offline) {
     private var heartbeat: Int? = null
     private val eventHandlers = mutableListOf<(ServerEventCall) -> Unit>()
     private val rawHandlers = mutableMapOf<String, MutableList<(JsonElement) -> Unit>>()
+    private var token: String? = null
+
+    init {
+        // The back/forward cache freezes a page with its connection open (the browser then cuts it and logs an
+        // error). Close it cleanly when the page goes in, and reopen it on the way back if the session is the same
+        // one (otherwise the session store starts the page over).
+        browser.addEventListener("pagehide", { e: dynamic -> if (e.persisted == true) socket?.disconnect() })
+        browser.addEventListener("pageshow", { e: dynamic ->
+            val s = socket
+            if (e.persisted == true && s != null && !s.connected && token != null && Session.token == token) s.connect()
+        })
+    }
 
     /** The socket.io session id (`session_id` of chat completions), or null while disconnected. */
     val id: String? get() = socket?.id?.takeIf { socket?.connected == true }
@@ -57,6 +71,7 @@ object Socket : Store<SocketStatus>(SocketStatus.Offline) {
         heartbeatSeconds: Int = 30,
     ) {
         disconnect()
+        this.token = token
         set(SocketStatus.Connecting)
         val opts =
             json(
@@ -90,6 +105,7 @@ object Socket : Store<SocketStatus>(SocketStatus.Offline) {
         heartbeat = null
         socket?.disconnect()
         socket = null
+        token = null
         set(SocketStatus.Offline)
     }
 

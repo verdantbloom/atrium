@@ -181,12 +181,17 @@ private data class PanelState(
     val opener: String,
 )
 
-/** Clicks inside rendered markdown: code buttons and citation markers (the HTML is not React's). */
+/** Clicks inside rendered markdown: code buttons, citation markers, images from other sites (the HTML is not React's). */
 private fun onBodyClick(
     target: dynamic,
     openSource: (Int) -> Unit,
 ) {
     if (target == null || target.closest == undefined) return
+    val remote = target.closest("[data-mr-image]")
+    if (remote != null) {
+        (remote.getAttribute("data-mr-image") as String?)?.let { RemoteImages.allow(it) }
+        return
+    }
     val cite = target.closest("[data-mr-cite]")
     if (cite != null) {
         (cite.getAttribute("data-mr-cite") as String?)?.toIntOrNull()?.let(openSource)
@@ -242,12 +247,13 @@ external interface MarkdownViewProps : Props {
 val MarkdownView =
     FC<MarkdownViewProps>("MarkdownView") { props ->
         val libs = useStore(RenderLibs)
+        val images = useStore(RemoteImages)
         val titles = props.citationTitles.orEmpty()
         val titlesKey = titles.joinToString("\u0000")
         val caret = props.caret == true
         val rendered =
-            useMemo(props.source, titlesKey, caret, libs.hljs, libs.katex) {
-                Markdown.render(props.source, titles, caret, libs.hljs, libs.katex)
+            useMemo(props.source, titlesKey, caret, libs.hljs, libs.katex, images) {
+                Markdown.render(props.source, titles, caret, libs.hljs, libs.katex, images)
             }
         useEffect(rendered.usesCode, rendered.usesMath) {
             if (rendered.usesCode) RenderLibs.wantHighlight()
@@ -327,14 +333,22 @@ private fun isImage(f: kotlinx.serialization.json.JsonObject): Boolean =
 private fun fileUrl(f: kotlinx.serialization.json.JsonObject): String? {
     f["url"].str?.let { return safeImageUrl(it) }
     val id = f["id"].str ?: return null
-    return "/api/v1/files/$id/content"
+    return "/api/v1/files/${encodeURIComponent(id)}/content"
 }
 
-/** An image URL we load: a same-origin path, an inline `data:image/…`, or http(s). Anything else is dropped. */
+/**
+ * Same-origin images a message may show: a stored file's content or a generated image in the server's cache. Not any
+ * path: "Open" puts the URL in a new tab, and some server paths render HTML on this origin (`/content/html`).
+ */
+private val OWN_IMAGE = Regex("""^/(api/v1/files/[^/?#\\]+/content|cache/image/[^?#\\]+)([?#][^\\]*)?$""")
+
+/** An image URL we load: one of our own image paths, an inline `data:image/…`, or http(s). Anything else is dropped. */
 fun safeImageUrl(url: String): String? {
-    val ok = (url.startsWith("/") && !url.startsWith("//")) || url.startsWith("data:image/") || Citations.isWebLink(url)
+    val ok = (OWN_IMAGE.matches(url) && ".." !in url) || url.startsWith("data:image/") || Citations.isWebLink(url)
     return url.takeIf { ok }
 }
+
+private external fun encodeURIComponent(s: String): String
 
 /** Embedded HTML from tools and actions, in a sandboxed frame (scripts run, but in an opaque origin). */
 private val Embeds =

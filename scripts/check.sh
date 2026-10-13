@@ -15,4 +15,14 @@ if [ -n "$hits" ]; then
 	echo "$hits" >&2
 	exit 1
 fi
+# The page's <meta> CSP and the header form in security-headers.env must be the same policy (the header adds
+# frame-ancestors, which a <meta> policy can't carry).
+meta_csp="$(sed -n 's/.*http-equiv="Content-Security-Policy" content="\([^"]*\)".*/\1/p' "$ATRIUM/src/jsMain/resources/index.html")"
+header_csp="$(sed -n 's/^CONTENT_SECURITY_POLICY="\(.*\)"$/\1/p' "$ATRIUM/scripts/security-headers.env")"
+if [ -z "$meta_csp" ] || [ "$meta_csp; frame-ancestors 'none'" != "$header_csp" ]; then
+	echo "check.sh: the CSP in index.html and scripts/security-headers.env differ:" >&2
+	echo "  meta:   $meta_csp" >&2
+	echo "  header: $header_csp" >&2
+	exit 1
+fi
 echo "check.sh: ok" >&2

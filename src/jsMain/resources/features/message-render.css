@@ -33,6 +33,17 @@
   overflow-wrap: anywhere;
 }
 .message-render-md img { max-width: 100%; height: auto; border-radius: var(--radius-sm); border: 1px solid var(--line); }
+/* An image from another site, until the user asks for it (RemoteImages.kt). */
+.message-render-remote-image {
+  display: inline-flex; align-items: center; gap: 8px; max-width: 100%; min-width: 0; margin: 2px 0; padding: 6px 10px;
+  font: inherit; font-size: var(--fs-sm); color: var(--ink-2); background: var(--raise); border: 1px dashed var(--line-2);
+  border-radius: var(--radius-sm); cursor: pointer; text-align: left;
+}
+.message-render-remote-image:hover { background: var(--hover); color: var(--ink); }
+.message-render-remote-image .ui-icon { flex: none; width: 15px; height: 15px; }
+.message-render-remote-image-text { min-width: 0; overflow-wrap: anywhere; }
+/* Math can be sized and shifted far (\raisebox, \rlap): keep it from painting over other messages or controls. */
+.message-render-md { overflow: clip; overflow-clip-margin: 4px; }
 
 /* streaming caret (also used alone while the first token is on its way) */
 .message-render .message-render-caret {

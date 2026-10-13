@@ -3,6 +3,7 @@ package atrium.features.authscreens
 import atrium.core.api.ApiError
 import atrium.core.api.AppConfig
 import atrium.core.api.Banner
+import atrium.core.nav.safeAppPath
 
 /** An OAuth/OIDC provider button: sign-in starts at `/oauth/<id>/login`. */
 data class Provider(
@@ -88,11 +89,10 @@ fun providerLabel(
 
 /**
  * An in-app path that is safe to send the user to after sign-in: same site (`/...` but not `//host`), not the
- * sign-in screen itself, no backslashes (browsers read `/\host` as another origin). Null otherwise.
+ * sign-in screen itself; [safeAppPath] lists the other-origin spellings it rejects. Null otherwise.
  */
 fun safeRedirect(target: String?): String? {
-    val t = target?.trim() ?: return null
-    if (!t.startsWith("/") || t.startsWith("//") || '\\' in t) return null
+    val t = safeAppPath(target?.trim()) ?: return null
     if (t == "/auth" || t.startsWith("/auth?") || t.startsWith("/auth/") || t.startsWith("/auth#")) return null
     return t
 }

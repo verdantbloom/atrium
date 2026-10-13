@@ -9,6 +9,7 @@ import atrium.core.auth.SessionStatus
 import atrium.core.js.browser
 import atrium.core.nav.Location
 import atrium.core.nav.Nav
+import atrium.core.nav.safeAppPath
 import atrium.core.state.useStore
 import atrium.core.ui.ToastHost
 import atrium.core.ui.cx
@@ -64,7 +65,7 @@ fun decideScreen(
 
         Access.Guest -> {
             if (signedIn) {
-                val target = location.query("redirect")?.takeIf { it.startsWith("/") && !it.startsWith("//") && !it.startsWith("/auth") }
+                val target = safeAppPath(location.query("redirect"))?.takeIf { !it.startsWith("/auth") }
                 Screen.Redirect(target ?: "/")
             } else {
                 Screen.Page(route, params)

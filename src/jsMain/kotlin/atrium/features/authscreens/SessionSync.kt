@@ -42,6 +42,11 @@ object SessionSync {
             }
         }
         browser.addEventListener("storage", { e: dynamic -> onStorage(e.key as String?, e.newValue as String?) })
+        // Back after signing out can restore the signed-in page from the back/forward cache, with the old session's
+        // data on screen and the storage events it missed while frozen. If the session changed since, start over.
+        browser.addEventListener("pageshow", { e: dynamic ->
+            if (e.persisted == true && localStorage.getItem(TOKEN_KEY) != Session.user?.token) browser.location.reload()
+        })
     }
 
     /** A `storage` event from another tab (`key` null = the storage was cleared). */

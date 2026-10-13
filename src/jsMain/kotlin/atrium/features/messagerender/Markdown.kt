@@ -1,7 +1,6 @@
 package atrium.features.messagerender
 
 import atrium.core.i18n.t
-import atrium.core.js.DomPurify
 import atrium.core.js.Hljs
 import atrium.core.js.Katex
 import atrium.core.js.MarkdownIt
@@ -25,8 +24,10 @@ data class Rendered(
  * - **citations**: `[1]`, `[1, 2]` become buttons that open the source, but only for numbers that exist.
  * - **code blocks**: a header with the language, copy and download buttons; highlighted when highlight.js is loaded.
  * - **tables** scroll inside their own box; images load lazily; raw HTML in the source is shown as text.
+ * - **images from other sites** are a button until the user asks for them ([RemoteImages]): a reply (or a page it
+ *   read) could otherwise send the conversation to any server just by naming an image URL.
  * - **caret**: while streaming, a caret is placed at the end of the last block.
- * Everything goes through DOMPurify (links get `target="_blank" rel="noopener noreferrer"`).
+ * Everything goes through the kit's strict DOMPurify config (links get `target="_blank" rel="noopener noreferrer"`).
  */
 object Markdown {
     /** The HTML class of the streaming caret. */
@@ -43,8 +44,10 @@ object Markdown {
         caret: Boolean = false,
         hljs: Hljs? = null,
         katex: Katex? = null,
+        allowedImages: Set<String> = emptySet(),
     ): Rendered {
         val env: dynamic = js("({})")
+        env.mrImages = allowedImages.toTypedArray()
         env.mrTitles = citationTitles.toTypedArray()
         env.mrHljs = hljs
         env.mrKatex = katex
@@ -63,19 +66,8 @@ object Markdown {
         return if (m == null) trimmed + caret else trimmed.substring(0, m.range.first) + caret + m.value
     }
 
-    private var purifyReady = false
-
-    /** DOMPurify with the kit's link hook, plus the MathML wrappers KaTeX emits. */
-    fun sanitize(html: String): String {
-        if (!purifyReady) {
-            purifyReady = true
-            sanitizeHtml("") // installs the kit's link hook (target/rel on links) once
-        }
-        return DomPurify.sanitize(
-            html,
-            json("ADD_ATTR" to arrayOf("target"), "ADD_TAGS" to arrayOf("semantics", "annotation")),
-        )
-    }
+    /** The kit's strict DOMPurify config, plus what KaTeX emits (style attributes, MathML wrappers). */
+    fun sanitize(html: String): String = sanitizeHtml(html, allowStyle = true, extraTags = arrayOf("semantics", "annotation"))
 
     fun escape(s: String): String =
         s
@@ -122,8 +114,9 @@ object Markdown {
             val nums = tokens[idx].meta.unsafeCast<Array<Int>>()
             val titles = env.mrTitles.unsafeCast<Array<String>>()
             nums.joinToString("", "<span class=\"message-render-cites\">", "</span>") { n ->
-                val title = escape(titles.getOrNull(n - 1) ?: "")
-                val label = escape(t("message-render.cite.label", "Source {n}: {title}", "n" to n, "title" to title))
+                val raw = titles.getOrNull(n - 1) ?: ""
+                val title = escape(raw)
+                val label = escape(t("message-render.cite.label", "Source {n}: {title}", "n" to n, "title" to raw))
                 "<button type=\"button\" class=\"message-render-cite\" data-mr-cite=\"$n\" " +
                     "aria-label=\"$label\" title=\"$title\" data-testid=\"mr-cite\">$n</button>"
             }
@@ -135,8 +128,15 @@ object Markdown {
         rules.table_close = { _: dynamic, _: Int, _: dynamic, _: dynamic, _: dynamic -> "</table></div>\n" }
         val image = rules.image
         rules.image = { tokens: dynamic, idx: Int, options: dynamic, env: dynamic, self: dynamic ->
-            tokens[idx].attrSet("loading", "lazy")
-            image(tokens, idx, options, env, self)
+            val token = tokens[idx]
+            val src = (token.attrGet("src") as String?) ?: ""
+            val allowed = env.mrImages.unsafeCast<Array<String>?>()
+            if (RemoteImages.isRemote(src) && allowed?.contains(src) != true) {
+                remoteImage(src, self.renderInlineAsText(token.children, options, env) as String)
+            } else {
+                token.attrSet("loading", "lazy")
+                image(tokens, idx, options, env, self)
+            }
         }
         return m
     }
@@ -181,6 +181,19 @@ object Markdown {
     }
 
     private const val MAX_HIGHLIGHT = 100_000
+
+    /** The stand-in for an image from another site: a button naming the site (the full URL in its tooltip). */
+    private fun remoteImage(
+        src: String,
+        alt: String,
+    ): String {
+        val host = RemoteImages.host(src)
+        val text = t("message-render.image.remote", "Show image from {host}", "host" to host)
+        val label = if (alt.isBlank()) text else t("message-render.image.remote-label", "{text}: {alt}", "text" to text, "alt" to alt)
+        return "<button type=\"button\" class=\"message-render-remote-image\" data-mr-image=\"${escape(src)}\" " +
+            "title=\"${escape(src)}\" aria-label=\"${escape(label)}\" data-testid=\"mr-remote-image\">" +
+            iconSvg(IconName.Image) + "<span class=\"message-render-remote-image-text\">${escape(text)}</span></button>"
+    }
 
     private fun math(
         tex: String,

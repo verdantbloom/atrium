@@ -47,6 +47,18 @@ object Nav : Store<Location>(currentLocation()) {
     fun sync() = set(currentLocation())
 }
 
+/**
+ * [target] if it is a path inside this app (`/c/1?x=2#y`), else null. Use it for every path that comes from a URL or
+ * storage (`?redirect=`). Rejects other origins in every spelling a browser accepts: `//host`, `/\host` (a backslash
+ * counts as a slash), and tabs, newlines or other control characters, which URL parsing drops (`/<TAB>/host`).
+ */
+fun safeAppPath(target: String?): String? {
+    val t = target ?: return null
+    if (!t.startsWith("/") || t.startsWith("//")) return null
+    if (t.any { it == '\\' || it.code < 0x20 || it.code == 0x7f }) return null
+    return t
+}
+
 private fun currentLocation(): Location {
     val l = browser.location
     return Location(l.pathname.unsafeCast<String>(), l.search.unsafeCast<String>(), l.hash.unsafeCast<String>())

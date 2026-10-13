@@ -2,6 +2,10 @@
 <html lang="en">
 <head>
     <meta charset="utf-8">
+    <!-- Content Security Policy (see reports/security-atrium.md). No inline scripts, no eval. Inline styles are allowed:
+         the bundle injects its CSS (fonts, KaTeX) as <style> elements and KaTeX output has style attributes.
+         frame-ancestors only works as a header: scripts/security-headers.env has the header form. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self'; media-src 'self' data: blob:; frame-src 'self' https:; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#080b10">
     <meta name="color-scheme" content="dark">

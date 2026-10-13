@@ -75,10 +75,28 @@ error, page error, failed request, unexpected HTTP >= 400, socket chat error, se
 overflow). To run one file by hand against a running backend: `node atrium/e2e/foundation/foundation.mjs
 http://127.0.0.1:21200`.
 
+## Security headers in production
+
+Atrium's `index.html` carries a Content-Security-Policy `<meta>` (no inline scripts, no `eval`). Serve it with the
+headers in [`scripts/security-headers.env`](scripts/security-headers.env) as well: the same CSP plus
+`frame-ancestors 'none'` (clickjacking; a `<meta>` policy can't say it), `X-Frame-Options`, `nosniff`, a referrer
+policy, a permissions policy and `Cross-Origin-Opener-Policy`. Either export that file into the Kotlin server's
+environment (`set -a; . atrium/scripts/security-headers.env; set +a`; `backend.sh` does this unless
+`ATRIUM_SECURITY_HEADERS=0`) or send the same headers from the reverse proxy. Also add, at the proxy:
+
+- `Content-Security-Policy: sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'` on
+  `/api/v1/files/*/content/html` (that endpoint renders admin-uploaded HTML on the app's origin);
+- `Content-Disposition: attachment` on `/cache/*.svg`;
+- `Strict-Transport-Security` (or the server's `HSTS`) and `WEBUI_AUTH_COOKIE_SECURE=true` behind HTTPS;
+- `CORS_ALLOW_ORIGIN=<your origin>` instead of the default `*`.
+
+`reports/security-atrium.md` explains each of these.
+
 ## Checks
 
 ```sh
-atrium/scripts/check.sh      # the UI must not name the server's origin project outside the licences data
+atrium/scripts/check.sh      # the UI must not name the server's origin project outside the licences data;
+                             # the <meta> CSP and scripts/security-headers.env must agree
 node atrium/scripts/licences.mjs   # regenerate src/jsMain/resources/licences/third-party.txt after dependency changes
 ```
 

@@ -73,8 +73,15 @@ fun paletteItems(): List<PaletteItem> {
             if (seen.add(href)) items += PaletteItem("go:$href", "Admin: ${t.label}", t.icon, listOf("admin"), null) { Nav.go(href) }
         }
     }
+    // Pages whose sidebar entry is hidden for this user (a feature turned off, a missing permission) stay out too.
+    val hidden =
+        Registry.features
+            .flatMap { it.sidebarEntries }
+            .filter { !it.visible(user) }
+            .map { it.href }
+            .toSet()
     for (r in Registry.routes) {
-        if (!r.inPalette || ':' in r.path || '*' in r.path) continue
+        if (!r.inPalette || ':' in r.path || '*' in r.path || r.path in hidden) continue
         if (r.access == Access.Admin && !user.isAdmin) continue
         if (r.access == Access.Guest) continue
         if (seen.add(r.path)) items += PaletteItem("go:${r.path}", "Go to ${r.title}", null, emptyList(), null) { Nav.go(r.path) }
