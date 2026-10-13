@@ -1,5 +1,7 @@
 package atrium.features.messagerender
 
+import atrium.core.js.Clipboard
+import atrium.core.js.Downloads
 import atrium.core.js.browser
 import atrium.core.js.setTimeout
 import kotlinx.coroutines.await
@@ -74,47 +76,11 @@ object CodeFiles {
     }
 
     /** Copy [text] to the clipboard; false when the browser refused. */
-    suspend fun copy(text: String): Boolean {
-        val clipboard = browser.navigator.clipboard
-        if (clipboard != null) {
-            try {
-                clipboard.writeText(text).unsafeCast<Promise<Any?>>().await()
-                return true
-            } catch (_: Throwable) {
-                // fall back below
-            }
-        }
-        return try {
-            val doc = browser.document
-            val area = doc.createElement("textarea")
-            area.value = text
-            area.setAttribute("readonly", "")
-            area.style.position = "fixed"
-            area.style.opacity = "0"
-            doc.body.appendChild(area)
-            area.select()
-            val ok = doc.execCommand("copy") == true
-            doc.body.removeChild(area)
-            ok
-        } catch (_: Throwable) {
-            false
-        }
-    }
+    suspend fun copy(text: String): Boolean = Clipboard.copy(text)
 
     /** Save [text] as a file named [name]. */
     fun download(
         text: String,
         name: String,
-    ) {
-        val blob = js("new Blob([text], {type: 'text/plain;charset=utf-8'})")
-        val url = browser.URL.createObjectURL(blob)
-        val a = browser.document.createElement("a")
-        a.href = url
-        a.download = name
-        a.style.display = "none"
-        browser.document.body.appendChild(a)
-        a.click()
-        browser.document.body.removeChild(a)
-        setTimeout({ browser.URL.revokeObjectURL(url) }, 1000)
-    }
+    ) = Downloads.text(name, text)
 }

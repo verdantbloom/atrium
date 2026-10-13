@@ -32,17 +32,6 @@ internal suspend fun refreshAppModels(config: Boolean = false) {
     if (config) runCatching { Config.load() }
 }
 
-/**
- * Focus the input [inputId] once a dialog has opened. The kit's `Modal` focuses its first control (the close button)
- * when it opens, and React's `autoFocus` leaves no attribute for it to find, so the dialog's main field asks again.
- */
-internal fun useFocusOnOpen(inputId: String) {
-    useEffectOnce {
-        delay(60)
-        document.getElementById(ElementId(inputId))?.asDynamic()?.focus()
-    }
-}
-
 /** The server answers non-admins with 401/403 on every endpoint here. */
 internal fun isDenied(e: ApiError) = e.status == 401 || e.status == 403
 

@@ -2,11 +2,15 @@ package atrium.features.share
 
 import atrium.core.api.Api
 import atrium.core.api.Chat
+import atrium.core.api.PeopleApi
+import atrium.core.api.Person
 import atrium.core.api.jsonObject
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+
+typealias ShareUser = Person
 
 // Shapes from contract/fixtures/chats-rest/{share,shared_list,clone_shared,access,unshare_all}.json and
 // contract/fixtures/users/all.json.
@@ -29,21 +33,6 @@ data class AccessGrant(
     @SerialName("principal_type") val principalType: String,
     @SerialName("principal_id") val principalId: String,
     val permission: String = "read",
-)
-
-/** A user from `GET /api/v1/users/search` or `/api/v1/users/{id}/info`. */
-@Serializable
-data class ShareUser(
-    val id: String,
-    val name: String = "",
-    val email: String = "",
-    val role: String? = null,
-)
-
-@Serializable
-data class ShareUserList(
-    val users: List<ShareUser> = emptyList(),
-    val total: Int = 0,
 )
 
 /** Sort keys of the shared list (`order_by`). */
@@ -99,10 +88,9 @@ object ShareApi {
         grants: List<AccessGrant>,
     ): Chat = Api.post("/api/v1/chats/shared/$chatId/access/update", jsonObject("access_grants" to grantsJson(grants)))
 
-    suspend fun searchUsers(query: String): List<ShareUser> =
-        Api.get<ShareUserList>("/api/v1/users/search", mapOf("query" to query.trim(), "order_by" to "name", "direction" to "asc")).users
+    suspend fun searchUsers(query: String): List<ShareUser> = PeopleApi.search(query).users
 
-    suspend fun userInfo(id: String): ShareUser = Api.get("/api/v1/users/$id/info")
+    suspend fun userInfo(id: String): ShareUser = PeopleApi.info(id)
 
     private fun grantsJson(grants: List<AccessGrant>): JsonElement =
         JsonArray(

@@ -1,5 +1,6 @@
 package atrium.features.sidebar
 
+import atrium.app.Seams
 import atrium.core.api.ApiError
 import atrium.core.api.ChatListItem
 import atrium.core.api.ChatsApi
@@ -319,7 +320,11 @@ object SidebarStore : Store<SidebarState>(SidebarState(sort = ChatSort.parse(loc
         val t = title.trim()
         if (t.isEmpty() || t == chat.title) return
         everywhere { SidebarLogic.retitled(it, chat.id, t).orEmpty() }
-        act({ SidebarApi.rename(chat.id, t) })
+        act({
+            SidebarApi.rename(chat.id, t)
+            // The open chat names itself in its header and the tab title: keep it in step.
+            Seams.chatStore.state.update { if (it.chatId == chat.id) it.copy(title = t) else it }
+        })
     }
 
     fun archive(chat: ChatListItem) {

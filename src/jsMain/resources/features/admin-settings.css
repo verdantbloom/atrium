@@ -45,7 +45,7 @@
 }
 .admin-settings-savebar--dirty {
   position: sticky; bottom: var(--sp-3); z-index: 2; padding: var(--sp-3) var(--sp-4);
-  background: var(--panel-solid); border-color: var(--accent-line); box-shadow: 0 8px 24px rgba(0, 0, 0, .45);
+  background: var(--panel-solid); border-color: var(--accent-line); box-shadow: var(--shadow-raise);
 }
 .admin-settings-savebar-text { margin-right: auto; font-size: var(--fs-sm); color: var(--muted); }
 .admin-settings-savebar--dirty .admin-settings-savebar-text { color: var(--ink-2); }
@@ -93,4 +93,3 @@
 }
 
 /* the kit's select has no error slot; ours sits right under it */
-.admin-settings-select-error { display: block; margin-top: calc(-1 * var(--sp-2)); }

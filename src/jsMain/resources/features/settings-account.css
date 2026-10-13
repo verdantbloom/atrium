@@ -30,7 +30,7 @@
   background: var(--panel-solid); border: 1px solid var(--line); border-radius: var(--radius); padding: var(--sp-4);
 }
 .settings-account-panel .settings-account-section { background: var(--raise); }
-.settings-account-section--danger { border-color: rgba(239, 107, 107, .28); }
+.settings-account-section--danger { border-color: var(--danger-line); }
 .settings-account-section-head { display: flex; flex-direction: column; gap: 2px; }
 .settings-account-section-title { font-size: var(--fs-base); font-weight: 600; color: var(--ink); }
 .settings-account-section-desc, .settings-account-text { font-size: var(--fs-sm); color: var(--muted); overflow-wrap: anywhere; }

@@ -60,6 +60,9 @@ object Shortcuts {
             }
         }
 
+    /** A combo as inline text: `Mod+Enter` → `Ctrl+Enter` (`⌘+Enter` on macOS). */
+    fun label(keys: String): String = caps(keys).joinToString("+")
+
     /** Handle a keydown; returns true when a shortcut ran (the caller prevents the default). */
     fun dispatch(
         e: dynamic,
@@ -72,6 +75,7 @@ object Shortcuts {
         for (s in all) {
             val combo = KeyCombo.parse(s.keys)
             if (typing && !combo.mod && !combo.alt) continue
+            if (!s.active()) continue
             if (combo.matches(key, e.ctrlKey == true, e.metaKey == true, e.shiftKey == true, e.altKey == true, isMac)) {
                 s.run()
                 return true

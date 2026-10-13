@@ -220,5 +220,7 @@ data class Shortcut(
     val id: String,
     val keys: String,
     val label: String,
+    /** Whether the keys do something right now; when not, the key press is left to the page (not prevented). */
+    val active: () -> Boolean = { true },
     val run: () -> Unit,
 )

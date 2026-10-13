@@ -190,7 +190,8 @@ try {
     if (!(await toggleState(s, 'Send with Enter'))) throw new Error('Enter should send by default');
     await flipToggle(s, 'Send with Enter');
     await expectToast(s, /Saved/);
-    await expectText(s, /Ctrl\+Enter \(⌘\+Enter on a Mac\) sends/);
+    // The hint names the platform's key (Ctrl here; ⌘ on macOS).
+    await expectText(s, /Off: Ctrl\+Enter sends, Enter starts a new line/);
     if ((await settingsOf(token)).ctrlEnterToSend !== true) throw new Error('ctrlEnterToSend not stored');
     await page.keyboard.press('Escape');
     await page.click('#composer-input');

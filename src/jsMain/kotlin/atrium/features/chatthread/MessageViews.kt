@@ -6,6 +6,7 @@ import atrium.core.api.obj
 import atrium.core.api.str
 import atrium.core.config.Models
 import atrium.core.i18n.t
+import atrium.core.js.Clipboard
 import atrium.core.js.browser
 import atrium.core.state.useStore
 import atrium.core.ui.Button
@@ -193,7 +194,11 @@ private val AssistantMessage =
                                 size = ButtonSize.Sm
                                 disabled = props.busy
                                 testId = "message-regenerate"
-                                onClick = { ThreadStore.instance.regenerate(m.id) }
+                                onClick = {
+                                    ThreadStore.instance.regenerate(m.id)
+                                    // This button goes with the old answer: keep the focus in reach of Stop.
+                                    FocusAfter.composer()
+                                }
                             }
                         }
                         if (props.canDelete) {
@@ -239,12 +244,43 @@ private val ModelActions =
         }
     }
 
+/** Where the focus goes when the control that had it goes away with the message it belonged to. */
+private object FocusAfter {
+    /** The message whose version controls take the focus when they mount (its id), and which of the two. */
+    var sibling: Pair<String, String>? = null
+
+    /** The composer's text field (the only text field in this feature's dock). */
+    fun composer() {
+        val el: dynamic = browser.document.querySelector(".chat-layout-dock textarea")
+        el?.focus()
+    }
+}
+
 private val SiblingNav =
     FC<MessageRowProps>("ChatThreadSiblings") { props ->
+        val group = useRef<web.html.HTMLDivElement>(null)
+        // Switching shows another message (another row): its controls take over the focus from the old ones.
+        useEffect(props.message.id, props.siblingCount) {
+            val (id, testId) = FocusAfter.sibling ?: return@useEffect
+            if (id != props.message.id) return@useEffect
+            FocusAfter.sibling = null
+            val el: dynamic = group.current?.asDynamic()?.querySelector("[data-testid=\"$testId\"]")
+            el?.focus()
+        }
         if (props.siblingCount < 2) return@FC
         val store = ThreadStore.instance
         val what = if (props.message.isUser) "version" else "answer"
+
+        fun go(delta: Int) {
+            val target = siblingAt(props, delta) ?: return
+            val index = props.siblingIndex + delta
+            // The same button, unless the new version is the first or the last (then that button is disabled).
+            val keep = if (delta < 0) index > 0 else index < props.siblingCount - 1
+            FocusAfter.sibling = target to if ((delta < 0) == keep) "sibling-prev" else "sibling-next"
+            store.switchBranch(target)
+        }
         div {
+            this.ref = group
             className = cx("chat-thread-siblings")
             role = atrium.core.ui.role("group")
             ariaLabel = if (props.message.isUser) "Versions of this message" else "Answers to this message"
@@ -255,7 +291,7 @@ private val SiblingNav =
                 size = ButtonSize.Sm
                 disabled = props.busy || props.siblingIndex == 0
                 testId = "sibling-prev"
-                onClick = { siblingAt(props, -1)?.let { store.switchBranch(it) } }
+                onClick = { go(-1) }
             }
             span {
                 className = cx("chat-thread-sibling-pos")
@@ -268,7 +304,7 @@ private val SiblingNav =
                 size = ButtonSize.Sm
                 disabled = props.busy || props.siblingIndex >= props.siblingCount - 1
                 testId = "sibling-next"
-                onClick = { siblingAt(props, 1)?.let { store.switchBranch(it) } }
+                onClick = { go(1) }
             }
         }
     }
@@ -300,7 +336,14 @@ private val Attachments =
                 span {
                     key = react.Key("$i")
                     className = cx("ui-chip", "ui-chip--sm")
-                    atrium.core.ui.Icon { name = if (f["type"].str == "image") IconName.Image else IconName.Clip }
+                    atrium.core.ui.Icon {
+                        name =
+                            when (f["type"].str) {
+                                "image" -> IconName.Image
+                                "collection" -> IconName.Book
+                                else -> IconName.Clip
+                            }
+                    }
                     span {
                         className = cx("truncate")
                         +fileName
@@ -338,31 +381,7 @@ private val CopyButton =
     }
 
 /** Copy with the Clipboard API, falling back to a hidden textarea where it is unavailable. */
-suspend fun copyText(text: String): Boolean {
-    val clipboard = browser.navigator.clipboard
-    if (clipboard != null && clipboard != undefined) {
-        try {
-            clipboard.writeText(text).unsafeCast<Promise<Any?>>().await()
-            return true
-        } catch (_: Throwable) {
-        }
-    }
-    return try {
-        val doc = browser.document
-        val area = doc.createElement("textarea")
-        area.value = text
-        area.setAttribute("readonly", "")
-        area.style.position = "fixed"
-        area.style.opacity = "0"
-        doc.body.appendChild(area)
-        area.select()
-        val ok = doc.execCommand("copy") == true
-        doc.body.removeChild(area)
-        ok
-    } catch (_: Throwable) {
-        false
-    }
-}
+suspend fun copyText(text: String): Boolean = Clipboard.copy(text)
 
 external interface EditFormProps : Props {
     var message: ChatMessage

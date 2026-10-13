@@ -337,7 +337,7 @@ val PromptsPage =
 
         ConfirmDialog {
             open = deleting != null
-            title = "Delete prompt"
+            title = "Delete prompt?"
             message = "/${deleting?.command} and all its versions will be deleted for everyone it's shared with."
             confirmLabel = "Delete"
             danger = true

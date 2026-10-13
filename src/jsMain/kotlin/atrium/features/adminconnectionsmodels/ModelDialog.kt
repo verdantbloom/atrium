@@ -60,8 +60,6 @@ internal val ModelDialog =
                 }
             }
         }
-
-        useFocusOnOpen("$P-model-name")
         Modal {
             open = true
             title = t("$P.model.title", "Model settings")
@@ -183,7 +181,7 @@ internal val AccessPicker =
         val unknown = props.principals.filter { it.type == "user" && it.id !in people }.map { it.id }
         useEffect(unknown.joinToString(",")) {
             for (id in unknown) {
-                val u = runCatching { AdminModelsApi.userInfo(id) }.getOrNull() ?: UserRow(id, id)
+                val u = runCatching { AdminModelsApi.userInfo(id) }.getOrNull() ?: UserRow(id, "Unknown person")
                 setPeople { it + (id to u) }
             }
         }
@@ -212,12 +210,10 @@ internal val AccessPicker =
                     Triple(
                         Principal("group", it.id),
                         it.name,
-                        it.memberCount?.let { n ->
-                            plural(n, "member", "members")
-                        },
+                        plural(it.memberCount, "member", "members"),
                     )
                 } +
-                    hits.map { Triple(Principal("user", it.id), it.name.ifBlank { it.email ?: it.id }, it.email) }
+                    hits.map { Triple(Principal("user", it.id), it.name.ifBlank { it.email.ifBlank { it.id } }, it.email) }
             }.filter { it.first !in listed }.take(8)
 
         fieldset {
@@ -317,7 +313,7 @@ internal val AccessPicker =
                                         className = cx("$P-access-name", "truncate")
                                         +who
                                     }
-                                    sub?.let {
+                                    sub.takeIf { it.isNotBlank() }?.let {
                                         span {
                                             className = cx("$P-hint", "truncate")
                                             +it

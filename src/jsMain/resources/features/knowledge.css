@@ -108,7 +108,7 @@ a.knowledge-card:hover .knowledge-card-title { color: var(--accent); }
 
 .knowledge-drop {
   position: absolute; inset: 0; z-index: 2; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--sp-2);
-  border: 2px dashed var(--accent-line); border-radius: var(--radius); background: rgba(8, 11, 16, .86); color: var(--ink); pointer-events: none;
+  border: 2px dashed var(--accent-line); border-radius: var(--radius); background: var(--scrim); color: var(--ink); pointer-events: none;
 }
 .knowledge-drop .ui-icon { width: 28px; height: 28px; color: var(--accent); }
 
@@ -134,14 +134,14 @@ a.knowledge-card:hover .knowledge-card-title { color: var(--accent); }
 .knowledge-options legend { padding: 0; margin-bottom: 6px; }
 .knowledge-option {
   display: flex; align-items: flex-start; gap: 10px; padding: 9px 12px; min-width: 0; cursor: pointer;
-  border: 1px solid var(--line); border-radius: var(--radius); background: rgba(14, 20, 27, .5);
+  border: 1px solid var(--line); border-radius: var(--radius); background: var(--card);
   transition: border-color var(--dur) var(--ease), background var(--dur) var(--ease);
 }
 .knowledge-option:hover { background: var(--hover); }
 .knowledge-option:has(input:checked) { border-color: var(--accent-line); background: var(--accent-soft); }
 .knowledge-option:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
 .knowledge-option[data-disabled="true"] { cursor: not-allowed; }
-.knowledge-option[data-disabled="true"]:hover { background: rgba(14, 20, 27, .5); }
+.knowledge-option[data-disabled="true"]:hover { background: var(--card); }
 .knowledge-option[data-disabled="true"] .knowledge-option-label { color: var(--muted); }
 .knowledge-option input { margin: 3px 0 0; accent-color: var(--accent); flex: none; }
 .knowledge-option > .ui-icon { color: var(--muted); flex: none; margin-top: 1px; }

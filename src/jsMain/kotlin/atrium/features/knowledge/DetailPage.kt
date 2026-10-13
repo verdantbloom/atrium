@@ -30,6 +30,7 @@ import atrium.core.ui.toast
 import kotlinx.coroutines.launch
 import react.FC
 import react.dom.html.ReactHTML.div
+import react.dom.html.ReactHTML.h1
 import react.dom.html.ReactHTML.h2
 import react.dom.html.ReactHTML.input
 import react.dom.html.ReactHTML.p
@@ -163,7 +164,7 @@ val KnowledgeDetailPage =
                         className = cx("knowledge-detail-head")
                         div {
                             className = cx("knowledge-detail-title")
-                            h2 {
+                            h1 {
                                 className = cx("ui-page-title")
                                 asDynamic()["data-testid"] = "knowledge-name"
                                 +kb.name.ifBlank { t("knowledge.untitled", "Untitled") }

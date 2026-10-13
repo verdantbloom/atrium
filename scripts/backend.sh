@@ -18,6 +18,8 @@
 #   ATRIUM_ADMIN_EMAIL / ATRIUM_ADMIN_PASSWORD / ATRIUM_ADMIN_NAME   seeded admin (admin@atrium.test / atrium-admin / Admin)
 #   MOCK_LLM_ARGS    extra `owc mock-llm` flags (e.g. "--latency-ms 5")
 #   ATRIUM_SECURITY_HEADERS=0   don't send the headers of scripts/security-headers.env (CSP, frame-ancestors, ...)
+#   ATRIUM_DATABASE_URL  use this database instead of a fresh SQLite file (e.g. postgresql://postgres@127.0.0.1:P/owui)
+#   ATRIUM_DB_RESET      a shell command run before each start to empty that database (see scripts/pg-fresh.sh)
 #   Any other server env var (ENABLE_SIGNUP=true, DEFAULT_USER_ROLE=user, ...) is passed through.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -75,6 +77,9 @@ launch() {
 		. "$HERE/security-headers.env"
 		set +a
 	fi
+	if [ -n "${ATRIUM_DB_RESET:-}" ]; then
+		sh -c "$ATRIUM_DB_RESET" >"$STATE_DIR/db-reset.log" 2>&1 || { echo "backend.sh: database reset failed:" >&2; tail -5 "$STATE_DIR/db-reset.log" >&2; exit 1; }
+	fi
 	# shellcheck disable=SC2086
 	"$OWC" mock-llm --port "$MOCK_PORT" ${MOCK_LLM_ARGS:-} >"$STATE_DIR/mock.log" 2>&1 &
 	echo $! >"$STATE_DIR/mock.pid"
@@ -84,7 +89,7 @@ launch() {
 		kill -0 "$(cat "$STATE_DIR/mock.pid")" 2>/dev/null || { echo "backend.sh: owc mock-llm exited:" >&2; tail -5 "$STATE_DIR/mock.log" >&2; stop_pids; exit 1; }
 		sleep 0.1
 	done
-	env PORT="$PORT" HOST=127.0.0.1 DATA_DIR="$STATE_DIR/data" DATABASE_URL="sqlite:///$STATE_DIR/data/webui.db" \
+	env PORT="$PORT" HOST=127.0.0.1 DATA_DIR="$STATE_DIR/data" DATABASE_URL="${ATRIUM_DATABASE_URL:-sqlite:///$STATE_DIR/data/webui.db}" \
 		WEBUI_SECRET_KEY="${WEBUI_SECRET_KEY:-atrium-test-secret}" GLOBAL_LOG_LEVEL="${GLOBAL_LOG_LEVEL:-WARNING}" \
 		FRONTEND_BUILD_DIR="$DIST" \
 		OPENAI_API_BASE_URLS="http://127.0.0.1:$MOCK_PORT/v1" OPENAI_API_KEYS=mock ENABLE_OLLAMA_API=false \

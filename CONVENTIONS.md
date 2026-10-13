@@ -44,7 +44,7 @@ src/jsMain/kotlin/atrium/
     ChatLayout.kt         the chat page layout (centred composer when empty, docked under a thread)
     Palette.kt            command palette (Ctrl+/) and the shortcuts dialog
     Shortcuts.kt RouteMatch.kt UiState.kt ErrorBoundary.kt Builtins.kt
-    chat/DefaultChatView.kt   the default chat page (built from the seams only)
+    chat/BasicModelPicker.kt  the fallback model menu (when no feature provides `modelPicker`)
     pages/                settings/admin frames, workspace index, dev kit, licences, 404, boot/pending screens
   core/                   shared services (foundation)
     api/                  HTTP client (Api), models, endpoint objects (AuthApi, ChatsApi, ...), Json helpers
@@ -152,8 +152,8 @@ working default, so every task can build and test alone. A feature provides its 
   fields). Extensions call `controller.toggleFeature("image_generation")`, `controller.append(transcript)`,
   `controller.addFile(...)`, `controller.updateOptions { ... }`. `onSend` receives a `ComposerSubmission`.
 - `ChatListSignal.bump()` tells the sidebar to reload its lists (after creating, renaming, moving or deleting chats).
-- The default chat page is `app/chat/DefaultChatView.kt` (routes `/` and `/c/:id`, owned by `chat-thread`). It shows
-  how the seams fit together; `chat-thread` replaces it with its own view.
+- The chat page (routes `/` and `/c/:id`) is `chat-thread`'s `ChatPage`; the temporary-chat switch in its top bar is
+  chat-thread's too (temporary state lives in the URL, `/?temporary=1`).
 - Streaming: `core/streaming` already reduces every socket event type of `contract/socket.md` onto a `ChatMessage`
   (`MessageEvents.apply`, `MessageEvents.isTerminal`, `OutputItems.text/reasoning/ofType`), parses SSE
   (`SseParser`, `readSse`, `applyCompletionChunk`) and builds the completion body (`CompletionRequest`). Reuse them;
@@ -175,6 +175,12 @@ working default, so every task can build and test alone. A feature provides its 
 - **No sideways scrolling** from 320 to 1440 px: give flex/grid children `min-width: 0`, let long text wrap
   (`overflow-wrap: anywhere`) or truncate (`truncate` class), and scroll wide things (tables, code) inside their own
   `overflow-x: auto` box. Phones are ≤ 760 px (the sidebar becomes a drawer).
+- **Shared helpers** (use these instead of a feature-local copy): `PeopleApi` + `Person`/`GroupSummary` (user search,
+  `users/{id}/info`, shareable groups) in `core/api/People.kt`; `Clipboard.copy` and `Downloads.text/blob` in
+  `core/js/BrowserIo.kt`; `LoadFailed` (error + "Try again") and `EmptyState { heading = 1 }` in the kit;
+  `useSyncEffect` (`core/state`) for effects whose cleanup must run at once; `Shortcuts.label("Mod+Enter")` for key
+  hints (⌘ on macOS); colour tokens `--card`, `--row-hover`, `--bubble`, `--scrim`, `--*-line`, `--shadow-raise`.
+- **Headings**: the top bar's title is a label, not a heading; every page renders its own `h1`.
 - **Accessibility**: every control has a visible label or an accessible name; keyboard works everywhere (the kit's
   menus, tabs and dialogs already do arrow keys, Escape, focus trap and focus return); visible focus comes from the
   base styles, don't remove outlines. The e2e axe check must show no serious or critical violations.

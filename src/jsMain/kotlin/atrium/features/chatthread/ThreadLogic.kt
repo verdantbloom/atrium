@@ -340,4 +340,32 @@ object ThreadLogic {
 
     /** Model output kept as JSON (`output` items) for the files of a user message to send back. */
     fun fileRecords(files: JsonArray?): List<JsonObject> = files?.mapNotNull { it as? JsonObject }.orEmpty()
+
+    /**
+     * The prompt suggestions a new chat offers: the model's own (`meta.suggestion_prompts`), else the server's
+     * (`default_prompt_suggestions`). Each is `{title: [line, line] | "line", content}`; ones without content are dropped.
+     */
+    fun suggestions(
+        model: List<JsonObject>?,
+        server: JsonElement?,
+        max: Int = 4,
+    ): List<PromptSuggestion> {
+        fun parse(items: List<JsonElement>) =
+            items.mapNotNull { it.obj }.mapNotNull { o ->
+                val content = o["content"].str?.trim().orEmpty()
+                if (content.isEmpty()) return@mapNotNull null
+                val lines = o["title"].arr?.mapNotNull { it.str?.trim() }
+                val title = lines?.filter { it.isNotEmpty() } ?: listOfNotNull(o["title"].str?.trim())
+                PromptSuggestion(title.getOrNull(0) ?: content.lineSequence().first().take(60), title.getOrNull(1), content)
+            }
+        val own = parse(model.orEmpty())
+        return (own.ifEmpty { parse(server.arr.orEmpty()) }).take(max)
+    }
 }
+
+/** A suggestion card under the centred composer: a title, an optional second line, and the prompt it fills in. */
+data class PromptSuggestion(
+    val title: String,
+    val detail: String?,
+    val content: String,
+)

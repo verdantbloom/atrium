@@ -467,10 +467,11 @@ try {
   await s.step('temporary chat: the switch keeps the chat out of the history', async () => {
     const before = await api(base, token, 'GET', '/api/v1/chats/');
     await s.goto('/', { waitFor: INPUT });
-    await page.waitForSelector('[data-testid="composer-temporary"]', { visible: true });
-    if ((await attr('[data-testid="composer-temporary"]', 'aria-pressed')) !== 'false') throw new Error('temporary on by default');
-    await page.click('[data-testid="composer-temporary"]');
-    if ((await attr('[data-testid="composer-temporary"]', 'aria-pressed')) !== 'true') throw new Error('temporary did not switch on');
+    await page.waitForSelector('[data-testid="temporary-toggle"]', { visible: true });
+    if ((await attr('[data-testid="temporary-toggle"]', 'aria-pressed')) !== 'false') throw new Error('temporary on by default');
+    await page.click('[data-testid="temporary-toggle"]');
+    await page.waitForFunction(() => document.querySelector('[data-testid="temporary-toggle"]')?.getAttribute('aria-pressed') === 'true');
+    await page.waitForSelector(INPUT, { visible: true });
     completions.length = 0;
     await typeIn('This one is not saved');
     await page.keyboard.press('Enter');
@@ -478,8 +479,8 @@ try {
     await streamingDone();
     if (!String(completions[0]?.chat_id || '').startsWith('temporary')) throw new Error(`chat_id ${completions[0]?.chat_id}`);
     if (pathOf(s) !== '/') throw new Error(`a temporary chat moved to ${pathOf(s)}`);
-    // Locked during the chat.
-    if (!(await page.$eval('[data-testid="composer-temporary"]', (b) => b.disabled))) throw new Error('switch not locked mid-chat');
+    // Still marked during the chat (switching it off asks first: the messages would be gone).
+    if ((await attr('[data-testid="temporary-toggle"]', 'aria-pressed')) !== 'true') throw new Error('switch not on mid-chat');
     const after = await api(base, token, 'GET', '/api/v1/chats/');
     if (after.length !== before.length) throw new Error('the temporary chat was saved');
   });
@@ -519,7 +520,7 @@ try {
     await signIn(s, { email: 'robin@atrium.test', password: 'robin-pass-1' });
     await s.goto('/', { waitFor: INPUT });
     await s.idle();
-    for (const sel of ['[data-testid="composer-attach"]', '[data-testid="composer-temporary"]', '[data-testid="composer-chip-code_interpreter"]']) {
+    for (const sel of ['[data-testid="composer-attach"]', '[data-testid="temporary-toggle"]', '[data-testid="composer-chip-code_interpreter"]']) {
       if (await page.$(sel)) throw new Error(`${sel} shown without the permission`);
     }
     // Connection models are private to users until shared: the picker says so.

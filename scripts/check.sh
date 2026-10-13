@@ -5,7 +5,7 @@
 #   atrium/scripts/check.sh
 set -euo pipefail
 ATRIUM="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-pattern='open[ -]?web[ -]?ui'
+pattern='open[ _-]?web[ _-]?ui'
 hits="$(grep -rniE "$pattern" "$ATRIUM" \
 	--exclude-dir=build --exclude-dir=node_modules --exclude-dir=.gradle --exclude-dir=.kotlin --exclude-dir=design \
 	--exclude-dir=kotlin-js-store \

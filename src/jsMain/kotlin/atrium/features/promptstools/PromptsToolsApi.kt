@@ -1,6 +1,9 @@
 package atrium.features.promptstools
 
 import atrium.core.api.Api
+import atrium.core.api.GroupSummary
+import atrium.core.api.PeopleApi
+import atrium.core.api.Person
 import atrium.core.api.arr
 import atrium.core.api.jsonObject
 import atrium.core.api.obj
@@ -10,6 +13,9 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+
+typealias OwnerInfo = Person
+typealias ShareGroup = GroupSummary
 
 // Endpoints and models of Workspace → Prompts, Skills and Tools, shaped from contract/fixtures/{prompts,skills,
 // tools-registry,mcp}/ and contract/fixtures/configs/{tool_servers,tool_servers_verify}.json.
@@ -21,15 +27,6 @@ data class Grant(
     @SerialName("principal_type") val principalType: String,
     @SerialName("principal_id") val principalId: String,
     val permission: String = "read",
-)
-
-/** The owner attached to list rows (`user`). */
-@Serializable
-data class OwnerInfo(
-    val id: String = "",
-    val name: String = "",
-    val email: String = "",
-    val role: String? = null,
 )
 
 /** `{items, total}` of the paged `/list` endpoints (30 per page). */
@@ -133,28 +130,13 @@ data class StoredTool(
     val description: String? get() = meta?.get("description").str?.takeIf { it.isNotBlank() }
 }
 
-/** A group someone can share with (`GET /api/v1/groups/?share=true`). */
-@Serializable
-data class ShareGroup(
-    val id: String,
-    val name: String = "",
-    val description: String? = null,
-    @SerialName("member_count") val memberCount: Int? = null,
-)
-
-@Serializable
-data class PersonList(
-    val users: List<OwnerInfo> = emptyList(),
-    val total: Int = 0,
-)
-
 /** Which rows a list shows (`view_option`). */
 enum class ViewOption(
     val key: String?,
     val label: String,
 ) {
     All(null, "All"),
-    Mine("created", "Made by me"),
+    Mine("created", "Created by me"),
     Shared("shared", "Shared with me"),
 }
 
@@ -362,12 +344,11 @@ object ToolsApi {
 }
 
 object PeopleApi {
-    suspend fun groups(): List<ShareGroup> = Api.get("/api/v1/groups/", mapOf("share" to true))
+    suspend fun groups(): List<ShareGroup> = PeopleApi.shareableGroups()
 
-    suspend fun search(query: String): List<OwnerInfo> =
-        Api.get<PersonList>("/api/v1/users/search", mapOf("query" to query.trim(), "order_by" to "name", "direction" to "asc")).users
+    suspend fun search(query: String): List<OwnerInfo> = PeopleApi.search(query).users
 
-    suspend fun info(id: String): OwnerInfo = Api.get("/api/v1/users/$id/info")
+    suspend fun info(id: String): OwnerInfo = PeopleApi.info(id)
 }
 
 private external fun encodeURIComponent(s: String): String

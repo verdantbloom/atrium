@@ -13,6 +13,7 @@ import atrium.core.ui.ButtonVariant
 import atrium.core.ui.EmptyState
 import atrium.core.ui.Icon
 import atrium.core.ui.IconName
+import atrium.core.ui.LoadFailed
 import atrium.core.ui.Modal
 import atrium.core.ui.Notice
 import atrium.core.ui.NoticeKind
@@ -163,9 +164,9 @@ private val GroupsList =
             }
             when {
                 error != null -> {
-                    Notice {
-                        kind = NoticeKind.Error
-                        +t("admin-users-groups.groups-failed", "Couldn't load groups: {error}", "error" to error)
+                    LoadFailed {
+                        message = t("admin-users-groups.groups-failed", "Couldn't load groups: {error}", "error" to error)
+                        onRetry = { setVersion { it + 1 } }
                     }
                 }
 

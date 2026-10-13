@@ -106,7 +106,6 @@ internal val ConnectionDialog =
                 openai -> t("$P.conn.add-openai", "Add an OpenAI-compatible connection")
                 else -> t("$P.conn.add-ollama", "Add an Ollama connection")
             }
-        useFocusOnOpen("$P-conn-url")
         Modal {
             open = true
             this.title = title

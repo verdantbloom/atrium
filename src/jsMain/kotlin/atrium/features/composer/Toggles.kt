@@ -1,18 +1,13 @@
 package atrium.features.composer
 
-import atrium.app.Seams
-import atrium.app.TopBarItemProps
-import atrium.core.auth.Session
 import atrium.core.seams.ComposerController
 import atrium.core.state.useStore
-import atrium.core.state.useStoreSelect
 import atrium.core.ui.Icon
 import atrium.core.ui.IconName
 import atrium.core.ui.Placement
 import atrium.core.ui.Popover
 import atrium.core.ui.Spinner
 import atrium.core.ui.Toggle
-import atrium.core.ui.ariaPressed
 import atrium.core.ui.cx
 import atrium.core.ui.role
 import react.FC
@@ -167,40 +162,4 @@ fun iconFor(feature: String): IconName =
         ComposerLogic.WEB_SEARCH -> IconName.Globe
         ComposerLogic.CODE_INTERPRETER -> IconName.Code
         else -> IconName.Spark
-    }
-
-/**
- * The top bar's "Temporary" switch (new chats only): a temporary chat is never saved. Hidden without the
- * `chat.temporary` permission; always on (and locked) when the server enforces it.
- */
-val TemporaryToggle =
-    FC<TopBarItemProps>("TemporaryToggle") {
-        val store = Seams.chatStore
-        val chat = useStore(store.state)
-        val user = useStoreSelect(Session) { it.user }
-        val prefs = useStore(ComposerPrefs)
-        val allowed = user?.can("chat", "temporary") == true
-        val enforced = user != null && !user.isAdmin && user.can("chat", "temporary_enforced")
-        val fresh = chat.chatId == null && chat.isEmpty
-        useEffect(fresh, enforced, prefs.temporaryByDefault) {
-            if (fresh && (enforced || prefs.temporaryByDefault) && !store.state.value.temporary) store.setTemporary(true)
-        }
-        if (!allowed && !enforced) return@FC
-        if (chat.chatId != null) return@FC
-        val on = chat.temporary
-        button {
-            type = "button".unsafeCast<ButtonType>()
-            className = cx("composer-temp")
-            ariaPressed = ariaPressed(on)
-            disabled = enforced || !chat.isEmpty
-            title = if (on) "Temporary chat: not saved" else "Start a temporary chat (not saved)"
-            ariaLabel = "Temporary chat"
-            asDynamic()["data-testid"] = "composer-temporary"
-            onClick = { store.setTemporary(!on) }
-            Icon { name = IconName.Clock }
-            span {
-                className = cx("composer-temp-label")
-                +"Temporary"
-            }
-        }
     }

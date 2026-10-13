@@ -23,6 +23,10 @@ export const ADMIN = {
 };
 export const DESKTOP = { width: 1440, height: 900 };
 export const PHONE = { width: 390, height: 844, isMobile: true, hasTouch: true, deviceScaleFactor: 2 };
+export const TABLET = { width: 768, height: 1024 };
+/** Screenshot sizes for `shots(..., { sizes })`: the default pair, and the three the integration journeys use. */
+export const SIZES_2 = [['1440', DESKTOP], ['390', PHONE]];
+export const SIZES_3 = [['1440', DESKTOP], ['768', TABLET], ['390', PHONE]];
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -287,12 +291,13 @@ export async function signOut(s) {
 }
 
 /**
- * Screenshots of the current screen at 1440×900 and 390×844 into `dir` as `<name>-1440.png` / `<name>-390.png`.
- * Restores the desktop viewport afterwards. `prepare(size)` runs after each resize (e.g. to open the drawer).
+ * Screenshots of the current screen at 1440×900 and 390×844 into `dir` as `<name>-1440.png` / `<name>-390.png`
+ * (`sizes: SIZES_3` adds 768×1024 as `<name>-768.png`). Restores the desktop viewport afterwards. `prepare(size)` runs
+ * after each resize (e.g. to open the drawer). Switching to or from the phone (touch) viewport reloads the page.
  */
-export async function shots(s, dir, name, { prepare } = {}) {
+export async function shots(s, dir, name, { prepare, sizes = SIZES_2 } = {}) {
   fs.mkdirSync(dir, { recursive: true });
-  for (const [label, vp] of [['1440', DESKTOP], ['390', PHONE]]) {
+  for (const [label, vp] of sizes) {
     await s.page.setViewport(vp);
     await sleep(250);
     if (prepare) await prepare(label);

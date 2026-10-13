@@ -9,6 +9,7 @@
   border-radius: var(--radius-sm); color: var(--muted); border: 1px solid transparent;
 }
 .sidebar-search:focus-within { background: var(--raise); border-color: var(--line-2); }
+.sidebar-search:has(input:focus-visible) { border-color: var(--accent-line); box-shadow: 0 0 0 1px var(--accent-line); }
 .sidebar-search input { flex: 1; min-width: 0; background: none; border: 0; outline: 0; font-size: var(--fs-md); color: var(--ink); }
 .sidebar-search input::placeholder { color: var(--muted); }
 .sidebar-search input::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }

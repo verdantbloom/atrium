@@ -1,5 +1,6 @@
 package atrium.features.workspacemodels
 
+import atrium.core.js.Downloads
 import atrium.core.js.browser
 import kotlinx.coroutines.await
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -13,19 +14,7 @@ import kotlin.js.Promise
 fun downloadJson(
     fileName: String,
     text: String,
-) {
-    val document = browser.document
-    val blob = js("new Blob([text], { type: 'application/json' })")
-    val url = browser.URL.createObjectURL(blob)
-    val a = document.createElement("a")
-    a.href = url
-    a.download = fileName
-    a.style.display = "none"
-    document.body.appendChild(a)
-    a.click()
-    a.remove()
-    browser.setTimeout({ browser.URL.revokeObjectURL(url) }, 1000)
-}
+) = Downloads.text(fileName, text, "application/json")
 
 /** The text of a picked `File`. */
 suspend fun readFileText(file: dynamic): String = file.text().unsafeCast<Promise<String>>().await()

@@ -19,7 +19,7 @@
 .share-saving { display: inline-flex; }
 .share-option {
   display: flex; align-items: flex-start; gap: 10px; padding: 9px 12px; min-width: 0;
-  border: 1px solid var(--line); border-radius: var(--radius); background: rgba(14, 20, 27, .5); cursor: pointer;
+  border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); cursor: pointer;
   transition: border-color var(--dur) var(--ease), background var(--dur) var(--ease);
 }
 .share-option:hover { background: var(--hover); }
@@ -27,7 +27,7 @@
 .share-option:has(input:checked) .share-option-hint { color: var(--ink-2); }
 .share-option:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
 .share-option[data-disabled="true"] { cursor: not-allowed; }
-.share-option[data-disabled="true"]:hover { background: rgba(14, 20, 27, .5); }
+.share-option[data-disabled="true"]:hover { background: var(--card); }
 .share-option[data-disabled="true"] .share-option-label { color: var(--muted); }
 .share-option input { margin: 3px 0 0; accent-color: var(--accent); flex: none; }
 .share-option-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
@@ -87,7 +87,7 @@
 .share-thread { display: flex; flex-direction: column; min-width: 0; }
 .share-msg-user {
   margin: 22px 0 14px; padding: 10px 14px; border: 1px solid var(--line-2); border-radius: var(--radius);
-  background: rgba(18, 25, 34, .72); color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere;
+  background: var(--bubble); color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere;
 }
 .share-msg-ai { min-width: 0; padding: 0 2px; color: var(--ink); }
 .share-msg-meta { margin-top: 6px; color: var(--muted); font-size: 11px; }

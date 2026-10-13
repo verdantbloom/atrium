@@ -61,6 +61,8 @@ data class ParamDef(
     val min: Double? = null,
     val max: Double? = null,
     val hint: String? = null,
+    /** For a [ParamKind.Text] parameter that takes one of a few words: those words (anything else is an error). */
+    val choices: List<String>? = null,
 )
 
 val PARAMS =
@@ -74,6 +76,13 @@ val PARAMS =
         ParamDef("seed", "Seed", ParamKind.Integer, null, null, "Same seed, same answer (where supported)."),
         ParamDef("stop", "Stop sequences", ParamKind.Words, hint = "Separate with commas."),
         ParamDef("reasoning_effort", "Reasoning effort", ParamKind.Text, hint = "For reasoning models: low, medium or high."),
+        ParamDef(
+            "function_calling",
+            "Function calling",
+            ParamKind.Text,
+            hint = "native (default): it searches knowledge with tools. legacy: knowledge is searched before each answer.",
+            choices = listOf("native", "legacy"),
+        ),
     )
 
 /** Meta keys the server derives on reads; never sent back. */
@@ -356,7 +365,12 @@ fun parseParam(
     if (t.isEmpty()) return ParamValue.Ok(null)
     return when (def.kind) {
         ParamKind.Text -> {
-            ParamValue.Ok(JsonPrimitive(t))
+            val choices = def.choices
+            when {
+                choices == null -> ParamValue.Ok(JsonPrimitive(t))
+                t.lowercase() in choices -> ParamValue.Ok(JsonPrimitive(t.lowercase()))
+                else -> ParamValue.Invalid("Use ${choices.joinToString(" or ")}.")
+            }
         }
 
         ParamKind.Words -> {

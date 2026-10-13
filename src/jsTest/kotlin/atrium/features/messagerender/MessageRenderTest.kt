@@ -200,7 +200,7 @@ class BlocksTest {
                 """{"id": "a", "role": "assistant", "content": "", "output": [
                     {"type": "function_call", "id": "c_fail", "call_id": "c_fail", "name": "failing", "arguments": "{}", "status": "completed"},
                     {"type": "function_call_output", "call_id": "c_fail", "output": [{"type": "input_text", "text": "boom"}], "status": "failed"},
-                    {"type": "open_webui:code_interpreter", "id": "ci_1", "status": "completed", "attributes": {"type": "code", "lang": "python"},
+                    {"type": "srv:code_interpreter", "id": "ci_1", "status": "completed", "attributes": {"type": "code", "lang": "python"},
                      "lang": "python", "code": "\nprint(1)\n", "output": {"stdout": "1\n", "stderr": "", "result": null}, "duration": 2}]}""",
             )
         val blocks = Blocks.of(m, streaming = false)

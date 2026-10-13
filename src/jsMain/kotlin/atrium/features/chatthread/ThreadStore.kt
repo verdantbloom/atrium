@@ -228,13 +228,14 @@ class ThreadStore : ChatStore {
                 content = submission.text,
                 timestamp = nowSeconds(),
                 models = s.models.ifEmpty { Models.defaultIds() },
+                // The knowledge picked with `#` belongs to the question like its files: it is shown on it, stored
+                // with it, and sent again on a regenerate or an edit.
                 files =
-                    submission.files
-                        .mapNotNull { it.record }
+                    (submission.files.mapNotNull { it.record } + submission.options.knowledge)
                         .takeIf { it.isNotEmpty() }
                         ?.let { JsonArray(it) },
             )
-        submit(user, submission.options, newUserMessage = true)
+        submit(user, submission.options.copy(knowledge = emptyList()), newUserMessage = true)
     }
 
     override fun regenerate(assistantId: String) {

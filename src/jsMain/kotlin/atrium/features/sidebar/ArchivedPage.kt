@@ -16,6 +16,7 @@ import atrium.core.ui.ConfirmDialog
 import atrium.core.ui.EmptyState
 import atrium.core.ui.IconButton
 import atrium.core.ui.IconName
+import atrium.core.ui.LoadFailed
 import atrium.core.ui.Notice
 import atrium.core.ui.NoticeKind
 import atrium.core.ui.SelectField
@@ -29,6 +30,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import react.FC
 import react.dom.html.ReactHTML.div
+import react.dom.html.ReactHTML.h1
 import react.dom.html.ReactHTML.h2
 import react.dom.html.ReactHTML.li
 import react.dom.html.ReactHTML.span
@@ -108,7 +110,7 @@ val ArchivedPage =
                 className = cx("ui-page-head")
                 div {
                     className = cx("sidebar-archived-head")
-                    h2 {
+                    h1 {
                         className = cx("ui-page-title")
                         +t("sidebar.archived-title", "Archived chats")
                     }
@@ -159,9 +161,9 @@ val ArchivedPage =
             }
             when {
                 error != null -> {
-                    Notice {
-                        kind = NoticeKind.Error
-                        +t("sidebar.archived-failed", "Couldn't load archived chats: {error}", "error" to error)
+                    LoadFailed {
+                        message = t("sidebar.archived-failed", "Couldn't load archived chats: {error}", "error" to error)
+                        onRetry = { setVersion { it + 1 } }
                     }
                 }
 
@@ -232,7 +234,7 @@ val ArchivedPage =
                                 variant = ButtonVariant.Ghost
                                 loading = loadingMore
                                 onClick = { loadMore() }
-                                +t("sidebar.load-more", "Load more")
+                                +t("sidebar.show-more", "Show more")
                             }
                         }
                     }

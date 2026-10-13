@@ -15,6 +15,7 @@ import atrium.core.ui.ButtonVariant
 import atrium.core.ui.EmptyState
 import atrium.core.ui.Icon
 import atrium.core.ui.IconName
+import atrium.core.ui.LoadFailed
 import atrium.core.ui.Notice
 import atrium.core.ui.NoticeKind
 import atrium.core.ui.SelectField
@@ -31,8 +32,8 @@ import kotlinx.coroutines.launch
 import react.FC
 import react.Props
 import react.dom.html.ReactHTML.div
+import react.dom.html.ReactHTML.h1
 import react.dom.html.ReactHTML.h2
-import react.dom.html.ReactHTML.h3
 import react.dom.html.ReactHTML.li
 import react.dom.html.ReactHTML.p
 import react.dom.html.ReactHTML.span
@@ -111,7 +112,7 @@ val KnowledgeListPage =
                 className = cx("ui-page-head")
                 div {
                     className = cx("knowledge-head-text")
-                    h2 {
+                    h1 {
                         className = cx("ui-page-title")
                         +t("knowledge.title", "Knowledge")
                     }
@@ -202,9 +203,9 @@ val KnowledgeListPage =
             }
             when {
                 error != null -> {
-                    Notice {
-                        kind = NoticeKind.Error
-                        +t("knowledge.list-failed", "Couldn't load knowledge bases: {error}", "error" to error)
+                    LoadFailed {
+                        message = t("knowledge.list-failed", "Couldn't load knowledge bases: {error}", "error" to error)
+                        onRetry = { setVersion { it + 1 } }
                     }
                 }
 
@@ -352,7 +353,7 @@ private val KnowledgeCard =
             div {
                 className = cx("knowledge-card-head")
                 Icon { name = if (kb.isExternal) IconName.Plug else IconName.Book }
-                h3 {
+                h2 {
                     className = cx("knowledge-card-title")
                     +kb.name.ifBlank { t("knowledge.untitled", "Untitled") }
                 }

@@ -5,6 +5,7 @@ import atrium.app.RouteProps
 import atrium.app.Seams
 import atrium.core.auth.Session
 import atrium.core.chat.MessageTree
+import atrium.core.config.Config
 import atrium.core.config.Models
 import atrium.core.i18n.t
 import atrium.core.js.browser
@@ -13,6 +14,7 @@ import atrium.core.seams.ChatState
 import atrium.core.seams.ComposerController
 import atrium.core.seams.ComposerPlacement
 import atrium.core.state.useStore
+import atrium.core.state.useSyncEffect
 import atrium.core.ui.Button
 import atrium.core.ui.ButtonSize
 import atrium.core.ui.ButtonVariant
@@ -29,6 +31,7 @@ import react.FC
 import react.Props
 import react.ReactNode
 import react.create
+import react.dom.html.ReactHTML.button
 import react.dom.html.ReactHTML.div
 import react.dom.html.ReactHTML.h1
 import react.dom.html.ReactHTML.p
@@ -82,10 +85,10 @@ val ChatPage =
         // title again whenever it re-renders, so keep ours while this page is open. The observer must go the moment
         // the title changes or the page closes (a plain React cleanup): the coroutine effects' cleanup runs a task
         // later, and two observers keeping different titles re-trigger each other in microtasks forever.
-        ReactHooks.useEffect({
+        useSyncEffect(pageTitle) {
             val wanted = pageTitle?.let { "$it · Atrium" }
             if (wanted == null) {
-                undefined
+                null
             } else {
                 val doc = browser.document
                 if (doc.title != wanted) doc.title = wanted
@@ -95,9 +98,12 @@ val ChatPage =
                 val disconnect: () -> Unit = { observer.disconnect() }
                 disconnect
             }
-        }, arrayOf(pageTitle))
+        }
 
         val noModels = models.none { !it.isHidden }
+        val config = useStore(Config)
+        val suggestionModel = Models.byId(state.models.firstOrNull() ?: Models.defaultIds().firstOrNull())
+        val promptSuggestions = ThreadLogic.suggestions(suggestionModel?.info?.meta?.suggestionPrompts, config?.defaultPromptSuggestions)
         val composer =
             Seams.composer.create {
                 this.controller = controller
@@ -161,6 +167,11 @@ val ChatPage =
                     temporary = state.temporary
                     this.noModels = noModels
                     this.composer = composer
+                    suggestions = promptSuggestions
+                    onSuggestion = { sg ->
+                        controller.setText(sg.content)
+                        browser.document.getElementById("composer-input")?.focus()
+                    }
                 }
             }
 
@@ -178,6 +189,8 @@ external interface EmptyChatProps : Props {
     var temporary: Boolean
     var noModels: Boolean
     var composer: ReactNode
+    var suggestions: List<PromptSuggestion>
+    var onSuggestion: (PromptSuggestion) -> Unit
 }
 
 private val EmptyChat =
@@ -228,6 +241,33 @@ private val EmptyChat =
                 div {
                     className = cx("chat-layout-slot")
                     +props.composer
+                }
+                if (props.suggestions.isNotEmpty() && !props.noModels) {
+                    div {
+                        className = cx("chat-thread-suggestions")
+                        role = atrium.core.ui.role("group")
+                        ariaLabel = t("chat-thread.suggestions", "Suggestions")
+                        asDynamic()["data-testid"] = "chat-suggestions"
+                        for ((i, sg) in props.suggestions.withIndex()) {
+                            button {
+                                key = react.Key("s$i")
+                                type = "button".unsafeCast<web.html.ButtonType>()
+                                className = cx("chat-thread-suggestion")
+                                asDynamic()["data-testid"] = "chat-suggestion"
+                                onClick = { props.onSuggestion(sg) }
+                                span {
+                                    className = cx("chat-thread-suggestion-title")
+                                    +sg.title
+                                }
+                                sg.detail?.let {
+                                    span {
+                                        className = cx("chat-thread-suggestion-detail")
+                                        +it
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -388,8 +428,11 @@ private val Thread =
             }
             div {
                 className = cx("chat-layout-dock")
+                // Keyed: the jump button and the notice come and go above the composer, which must not mount again
+                // (it would take the focus back from a reader moving through the thread with the keyboard).
                 if (!atBottom) {
                     div {
+                        key = react.Key("jump")
                         className = cx("chat-thread-jump")
                         IconButton {
                             icon = IconName.Down
@@ -405,6 +448,7 @@ private val Thread =
                 }
                 if (props.extras.direct && state.isStreaming) {
                     div {
+                        key = react.Key("direct")
                         className = cx("chat-thread-direct")
                         asDynamic()["data-testid"] = "direct-notice"
                         role = atrium.core.ui.role("status")
@@ -412,6 +456,7 @@ private val Thread =
                     }
                 }
                 div {
+                    key = react.Key("composer")
                     className = cx("chat-layout-slot")
                     +props.composer
                 }
@@ -458,13 +503,3 @@ private val ThreadHead =
             }
         }
     }
-
-/** React's own hooks, for an effect whose cleanup must run synchronously (see the title observer above). */
-@JsModule("react")
-@JsNonModule
-private external object ReactHooks {
-    fun useEffect(
-        effect: () -> (() -> Unit)?,
-        deps: Array<Any?>,
-    )
-}

@@ -43,7 +43,7 @@
   border-bottom: 1px solid var(--line);
 }
 .prompts-tools-row:last-child { border-bottom: 0; }
-.prompts-tools-row:hover { background: rgba(21, 29, 39, .55); }
+.prompts-tools-row:hover { background: var(--row-hover); }
 .prompts-tools-row-icon { display: inline-grid; place-items: center; width: 30px; height: 30px; flex: none; border: 1px solid var(--line-2); border-radius: var(--radius-sm); color: var(--ink-2); }
 .prompts-tools-row-main { flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .prompts-tools-row-title {
@@ -93,7 +93,7 @@ a.prompts-tools-row-title:hover .prompts-tools-row-name { text-decoration: under
 /* access */
 .prompts-tools-access {
   display: flex; flex-direction: column; gap: var(--sp-3); margin: 0; padding: 14px; min-width: 0;
-  border: 1px solid var(--line); border-radius: var(--radius); background: rgba(14, 20, 27, .5);
+  border: 1px solid var(--line); border-radius: var(--radius); background: var(--card);
 }
 .prompts-tools-access legend { padding: 0 6px; margin-left: -6px; }
 .prompts-tools-access-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; min-width: 0; }

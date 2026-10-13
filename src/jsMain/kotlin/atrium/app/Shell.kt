@@ -326,9 +326,9 @@ private val TopBar =
                     location = props.location
                 }
             } else {
-                react.dom.html.ReactHTML.h1 {
+                // A label, not a heading: every page has its own h1.
+                div {
                     className = cx("shell-topbar-title")
-                    asDynamic().style = js("({fontSize: '14px'})")
                     +props.route.title
                 }
             }

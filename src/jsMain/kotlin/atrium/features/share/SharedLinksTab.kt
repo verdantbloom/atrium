@@ -228,7 +228,7 @@ val SharedLinksTab =
 
         ConfirmDialog {
             open = deleting != null
-            title = "Delete link"
+            title = "Delete link?"
             message =
                 "People with the link to \"${ShareLogic.titleOf(deleting?.title)}\" will no longer be able to open it. " +
                 "The chat itself stays."

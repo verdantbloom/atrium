@@ -328,7 +328,7 @@ val AccessDialog =
                                 "group",
                                 it.id,
                                 it.name,
-                                it.memberCount?.let { n ->
+                                it.memberCount.let { n ->
                                     if (n ==
                                         1
                                     ) {

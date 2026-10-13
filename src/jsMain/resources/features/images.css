@@ -30,7 +30,7 @@
 
 .images-source {
   display: flex; align-items: center; gap: var(--sp-3); min-width: 0; padding: var(--sp-3);
-  border: 1px dashed var(--line-2); border-radius: var(--radius); background: rgba(14, 20, 27, .5);
+  border: 1px dashed var(--line-2); border-radius: var(--radius); background: var(--card);
 }
 .images-source-img {
   width: 72px; height: 72px; flex: none; object-fit: cover; border-radius: var(--radius-sm);

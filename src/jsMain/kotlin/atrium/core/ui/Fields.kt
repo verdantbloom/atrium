@@ -62,6 +62,8 @@ val TextField =
                 required = props.required == true
                 disabled = props.disabled == true
                 autoFocus = props.autoFocus == true
+                // React's autoFocus renders no attribute; this one is what Modal looks for when it opens.
+                if (props.autoFocus == true) asDynamic()["data-autofocus"] = "true"
                 if (props.error != null) ariaInvalid = "true".unsafeCast<react.dom.aria.AriaInvalid>()
                 if (describedBy.isNotEmpty()) asDynamic()["aria-describedby"] = describedBy.joinToString(" ")
                 onChange = { e -> props.onChange(e.target.value) }
@@ -144,14 +146,20 @@ external interface SelectFieldProps : Props {
     var options: List<SelectOption>
     var onChange: (String) -> Unit
     var hint: String?
+    var error: String?
     var disabled: Boolean?
     var hideLabel: Boolean?
+
+    /** The select's DOM id (default: generated). */
+    var inputId: String?
 }
 
 /** A native `<select>` in our style (native = keyboard and screen-reader support for free). */
 val SelectField =
     FC<SelectFieldProps>("SelectField") { props ->
-        val fieldId = "f" + useId()
+        val generated = useId()
+        val fieldId = props.inputId ?: "f$generated"
+        val describedBy = listOfNotNull("$fieldId-hint".takeIf { props.hint != null }, "$fieldId-err".takeIf { props.error != null })
         div {
             className = cx("ui-field")
             label {
@@ -164,6 +172,8 @@ val SelectField =
                 className = cx("ui-select")
                 value = props.value
                 disabled = props.disabled == true
+                if (props.error != null) ariaInvalid = "true".unsafeCast<react.dom.aria.AriaInvalid>()
+                if (describedBy.isNotEmpty()) asDynamic()["aria-describedby"] = describedBy.joinToString(" ")
                 onChange = { e -> props.onChange(e.target.value) }
                 for (o in props.options) {
                     option {
@@ -175,7 +185,15 @@ val SelectField =
             }
             props.hint?.let {
                 span {
+                    id = id("$fieldId-hint")
                     className = cx("ui-field-hint")
+                    +it
+                }
+            }
+            props.error?.let {
+                span {
+                    id = id("$fieldId-err")
+                    className = cx("ui-field-error")
                     +it
                 }
             }

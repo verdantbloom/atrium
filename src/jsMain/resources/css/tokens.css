@@ -12,6 +12,10 @@
   --hover: #151d27;
   --overlay: rgba(4, 6, 9, .62);
   --field: rgba(14, 20, 27, .82);
+  --card: rgba(14, 20, 27, .5);        /* option cards, drop zones */
+  --row-hover: rgba(21, 29, 39, .55);  /* hover on list/table rows */
+  --bubble: rgba(18, 25, 34, .72);     /* a quoted message */
+  --scrim: rgba(8, 11, 16, .86);       /* over content while dragging files onto it */
 
   /* lines */
   --line: #1c2530;
@@ -29,6 +33,7 @@
   --accent-ink: #06171b;
   --accent-soft: rgba(70, 199, 220, .12);
   --accent-line: rgba(70, 199, 220, .55);
+  --accent-soft-2: rgba(70, 199, 220, .2);
 
   /* status */
   --ok: #4cc38a;
@@ -37,6 +42,10 @@
   --warn-soft: rgba(224, 176, 74, .12);
   --danger: #ef6b6b;
   --danger-soft: rgba(239, 107, 107, .12);
+  /* status borders (a danger zone, a failed file, a warning banner) */
+  --ok-line: rgba(76, 195, 138, .45);
+  --warn-line: rgba(224, 176, 74, .45);
+  --danger-line: rgba(239, 107, 107, .4);
 
   /* shape */
   --radius: 10px;
@@ -44,6 +53,7 @@
   --radius-lg: 16px;
   --radius-pill: 999px;
   --shadow-pop: 0 20px 50px rgba(0, 0, 0, .5);
+  --shadow-raise: 0 8px 24px rgba(0, 0, 0, .45);
 
   /* layout */
   --side-w: 276px;

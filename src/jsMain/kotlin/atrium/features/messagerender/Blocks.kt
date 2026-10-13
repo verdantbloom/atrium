@@ -56,7 +56,7 @@ sealed class Block {
         val result: ToolResult?,
     ) : Block()
 
-    /** A code-interpreter run (`open_webui:code_interpreter` items and `code_execution` events). */
+    /** A code-interpreter run (the server's `<namespace>:code_interpreter` items and `code_execution` events). */
     data class CodeRun(
         override val key: String,
         val lang: String,
@@ -73,14 +73,17 @@ sealed class Block {
  * (`<think>…</think>` and the other default pairs) become a reasoning block.
  */
 object Blocks {
-    const val CODE_INTERPRETER = "open_webui:code_interpreter"
+    /** The server namespaces its code-interpreter output items (`<server>:code_interpreter`); match on the name. */
+    private const val CODE_INTERPRETER_SUFFIX = ":code_interpreter"
+
+    fun isCodeInterpreter(type: String?): Boolean = type?.endsWith(CODE_INTERPRETER_SUFFIX) == true
 
     fun of(
         message: ChatMessage,
         streaming: Boolean,
     ): List<Block> {
         val items = message.output.orEmpty().mapNotNull { it.obj }
-        val known = items.filter { it["type"].str in setOf("message", "reasoning", "function_call", CODE_INTERPRETER) }
+        val known = items.filter { it["type"].str.let { t -> t in setOf("message", "reasoning", "function_call") || isCodeInterpreter(t) } }
         val blocks = if (known.isEmpty()) fromContent(message.content, streaming) else fromOutput(items, message.content, streaming)
         val runs = codeExecutions(message.codeExecutions, streaming)
         return blocks + runs
@@ -99,8 +102,9 @@ object Blocks {
         val out = mutableListOf<Block>()
         items.forEachIndexed { i, item ->
             val key = item["id"].str ?: item["call_id"].str ?: "item-$i"
-            when (item["type"].str) {
-                "message" -> {
+            val type = item["type"].str
+            when {
+                type == "message" -> {
                     if (edited) {
                         if (!textShown) out += Block.Text(key, content)
                         textShown = true
@@ -110,13 +114,13 @@ object Blocks {
                     }
                 }
 
-                "reasoning" -> {
+                type == "reasoning" -> {
                     val text = partsText(item["content"]).ifEmpty { partsText(item["summary"]) }
                     val done = item["status"].str == "completed" || item["ended_at"] != null || !streaming
                     out += Block.Reasoning(key, text, done, if (done) seconds(item) else null)
                 }
 
-                "function_call" -> {
+                type == "function_call" -> {
                     val callId = item["call_id"].str
                     out +=
                         Block.ToolCall(
@@ -128,7 +132,7 @@ object Blocks {
                         )
                 }
 
-                CODE_INTERPRETER -> {
+                isCodeInterpreter(type) -> {
                     val done = item["status"].str == "completed" || !streaming
                     out +=
                         Block.CodeRun(
