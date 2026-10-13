@@ -12,7 +12,8 @@
 # Screenshots: $ATRIUM_SHOTS if set, else reports/atrium-<name>/ (the suites decide the file names).
 # Prints the time of every file and suite and a summary per run; the server log of a failed file is kept in
 # $E2E_LOGS (default ${TMPDIR:-/tmp}/atrium-e2e-logs-<port>/).
-# Env: SKIP_BUILD=1 reuses the current build; everything backend.sh reads (ATRIUM_BACKEND, OWC, ...).
+# Env: SKIP_BUILD=1 reuses the current build; ONLY=<glob> runs only the suite's files whose name matches (e.g.
+# ONLY='1-*'); everything backend.sh reads (ATRIUM_BACKEND, ATRIUM_DIST, OWC, ...).
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ATRIUM="$(dirname "$HERE")"
@@ -54,7 +55,7 @@ for n in $(seq 1 "$RUNS"); do
 	summary=()
 	for suite in "${suites[@]}"; do
 		shopt -s nullglob
-		files=("$ATRIUM/e2e/$suite"/*.mjs)
+		files=("$ATRIUM/e2e/$suite"/${ONLY:-*}.mjs)
 		shopt -u nullglob
 		[ ${#files[@]} -gt 0 ] || { echo "[e2e] no tests in e2e/$suite" >&2; run_failed=1; summary+=("FAIL  -      $suite (no tests)"); continue; }
 		suite_t0=$(now_ms)

@@ -312,8 +312,6 @@ private val ArenaDialog =
                 }
             }
         }
-
-        useFocusOnOpen("$P-arena-name")
         Modal {
             open = true
             title =

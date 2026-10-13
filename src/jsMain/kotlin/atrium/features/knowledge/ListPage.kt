@@ -31,6 +31,7 @@ import kotlinx.coroutines.launch
 import react.FC
 import react.Props
 import react.dom.html.ReactHTML.div
+import react.dom.html.ReactHTML.h1
 import react.dom.html.ReactHTML.h2
 import react.dom.html.ReactHTML.h3
 import react.dom.html.ReactHTML.li
@@ -111,7 +112,7 @@ val KnowledgeListPage =
                 className = cx("ui-page-head")
                 div {
                     className = cx("knowledge-head-text")
-                    h2 {
+                    h1 {
                         className = cx("ui-page-title")
                         +t("knowledge.title", "Knowledge")
                     }

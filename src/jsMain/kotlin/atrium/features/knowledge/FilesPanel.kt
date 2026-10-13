@@ -260,7 +260,7 @@ val FilesPanel =
                     options =
                         listOf(
                             SelectOption(KbSort.Name.id, "Name A–Z"),
-                            SelectOption(KbSort.Updated.id, "Recently updated"),
+                            SelectOption(KbSort.Updated.id, "Last updated"),
                             SelectOption(KbSort.Created.id, "Newest first"),
                         )
                     onChange = { setSort(KbSort.parse(it)) }

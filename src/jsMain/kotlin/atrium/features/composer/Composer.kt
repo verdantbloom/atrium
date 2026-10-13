@@ -1,6 +1,7 @@
 package atrium.features.composer
 
 import atrium.app.Seams
+import atrium.app.Shortcuts
 import atrium.core.api.str
 import atrium.core.auth.Session
 import atrium.core.config.Config
@@ -258,7 +259,7 @@ val Composer: ComposerComponent =
         val touch = mediaMatches("(pointer: coarse)")
         val hint =
             when {
-                prefs.ctrlEnterToSend -> "Ctrl+Enter to send, Enter for a new line."
+                prefs.ctrlEnterToSend -> "${Shortcuts.label("Mod+Enter")} to send, Enter for a new line."
                 touch -> "Use the send button to send."
                 else -> "Enter to send, Shift+Enter for a new line."
             } + " Type / for prompts, # for knowledge and files."

@@ -192,15 +192,9 @@ fun ChildrenBuilder.selectInput(
         this.value = value
         this.options = all
         this.hint = hint
+        inputId = form.fieldId(p)
+        error = form.error(p)
         onChange = { form.setText(p, it) }
-    }
-    // The kit's select has no error slot: the message goes right under it.
-    form.error(p)?.let {
-        span {
-            className = cx("ui-field-error", "admin-settings-select-error")
-            asDynamic()["data-testid"] = "${form.fieldId(p)}-error"
-            +it
-        }
     }
 }
 

@@ -243,7 +243,7 @@ enum class KbSort(
     val orderBy: String,
     val direction: String,
 ) {
-    Updated("updated", "Recently updated", "updated_at", "desc"),
+    Updated("updated", "Last updated", "updated_at", "desc"),
     Created("created", "Newest first", "created_at", "desc"),
     Name("name", "Name A–Z", "name", "asc"),
     ;

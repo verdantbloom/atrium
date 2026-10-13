@@ -29,6 +29,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import react.FC
 import react.dom.html.ReactHTML.div
+import react.dom.html.ReactHTML.h1
 import react.dom.html.ReactHTML.h2
 import react.dom.html.ReactHTML.li
 import react.dom.html.ReactHTML.span
@@ -108,7 +109,7 @@ val ArchivedPage =
                 className = cx("ui-page-head")
                 div {
                     className = cx("sidebar-archived-head")
-                    h2 {
+                    h1 {
                         className = cx("ui-page-title")
                         +t("sidebar.archived-title", "Archived chats")
                     }
@@ -232,7 +233,7 @@ val ArchivedPage =
                                 variant = ButtonVariant.Ghost
                                 loading = loadingMore
                                 onClick = { loadMore() }
-                                +t("sidebar.load-more", "Load more")
+                                +t("sidebar.show-more", "Show more")
                             }
                         }
                     }

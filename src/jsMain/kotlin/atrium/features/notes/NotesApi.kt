@@ -85,7 +85,7 @@ enum class NoteScope(
     val viewOption: String?,
 ) {
     All("All", null),
-    Mine("Mine", "created"),
+    Mine("Created by me", "created"),
     Shared("Shared with me", "shared"),
 }
 

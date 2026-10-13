@@ -13,6 +13,7 @@ import atrium.core.seams.ChatState
 import atrium.core.seams.ComposerController
 import atrium.core.seams.ComposerPlacement
 import atrium.core.state.useStore
+import atrium.core.state.useSyncEffect
 import atrium.core.ui.Button
 import atrium.core.ui.ButtonSize
 import atrium.core.ui.ButtonVariant
@@ -82,10 +83,10 @@ val ChatPage =
         // title again whenever it re-renders, so keep ours while this page is open. The observer must go the moment
         // the title changes or the page closes (a plain React cleanup): the coroutine effects' cleanup runs a task
         // later, and two observers keeping different titles re-trigger each other in microtasks forever.
-        ReactHooks.useEffect({
+        useSyncEffect(pageTitle) {
             val wanted = pageTitle?.let { "$it · Atrium" }
             if (wanted == null) {
-                undefined
+                null
             } else {
                 val doc = browser.document
                 if (doc.title != wanted) doc.title = wanted
@@ -95,7 +96,7 @@ val ChatPage =
                 val disconnect: () -> Unit = { observer.disconnect() }
                 disconnect
             }
-        }, arrayOf(pageTitle))
+        }
 
         val noModels = models.none { !it.isHidden }
         val composer =
@@ -458,13 +459,3 @@ private val ThreadHead =
             }
         }
     }
-
-/** React's own hooks, for an effect whose cleanup must run synchronously (see the title observer above). */
-@JsModule("react")
-@JsNonModule
-private external object ReactHooks {
-    fun useEffect(
-        effect: () -> (() -> Unit)?,
-        deps: Array<Any?>,
-    )
-}

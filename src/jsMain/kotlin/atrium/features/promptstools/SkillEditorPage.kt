@@ -358,7 +358,7 @@ private val SkillEditor =
 
         ConfirmDialog {
             open = confirmDelete
-            title = "Delete skill"
+            title = "Delete skill?"
             message = "\"${skill?.name}\" will be deleted for everyone it's shared with."
             confirmLabel = "Delete"
             danger = true

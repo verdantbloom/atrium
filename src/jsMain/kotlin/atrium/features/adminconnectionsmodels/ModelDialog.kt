@@ -60,8 +60,6 @@ internal val ModelDialog =
                 }
             }
         }
-
-        useFocusOnOpen("$P-model-name")
         Modal {
             open = true
             title = t("$P.model.title", "Model settings")

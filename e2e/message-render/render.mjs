@@ -8,6 +8,10 @@ import path from 'node:path';
 import { launch, signIn, shots, axe, noSidewaysScroll, finish, apiToken, api, waitFor, sleep } from '../lib.mjs';
 
 const BASE = process.argv[2];
+// The server namespaces its code-interpreter output items; take the exact wire value from the recorded contract.
+const CODE_INTERPRETER = /"type": "([a-z_]+:code_interpreter)"/.exec(
+  fs.readFileSync(new URL('../../../contract/fixtures/pipeline-agentic/code-interpreter.json', import.meta.url), 'utf8'),
+)[1];
 const SHOTS = process.env.ATRIUM_SHOTS || new URL('../../../reports/atrium-message-render', import.meta.url).pathname;
 const s = await launch(BASE, { tag: 'message-render', out: SHOTS });
 const { page } = s;
@@ -149,7 +153,7 @@ const TOOLS = chatBody(
       { type: 'function_call', id: 'c_fail', call_id: 'c_fail', name: 'failing', arguments: '{}', status: 'completed' },
       { type: 'function_call_output', id: 'fco_2', call_id: 'c_fail', output: [{ type: 'input_text', text: 'boom' }], status: 'failed' },
       {
-        type: 'open_webui:code_interpreter',
+        type: CODE_INTERPRETER,
         id: 'ci_1',
         status: 'completed',
         start_tag: '<code_interpreter>',

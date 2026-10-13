@@ -17,8 +17,6 @@ data class ComposerPrefsState(
     val ctrlEnterToSend: Boolean = false,
     /** `ui.models`: the user's default model(s) for new chats. */
     val defaultModels: List<String> = emptyList(),
-    /** `ui.temporaryChatByDefault`. */
-    val temporaryByDefault: Boolean = false,
 )
 
 /**
@@ -42,7 +40,6 @@ object ComposerPrefs : Store<ComposerPrefsState>(ComposerPrefsState()) {
                 loaded = true,
                 ctrlEnterToSend = ui[UserSettings.CTRL_ENTER_TO_SEND].bool == true,
                 defaultModels = UserSettings.defaultModelsOf(ui),
-                temporaryByDefault = ui["temporaryChatByDefault"].bool == true,
             ),
         )
     }

@@ -105,7 +105,7 @@ enum class ModelView(
     val query: String?,
     val label: String,
 ) {
-    All(null, "All models"),
+    All(null, "All"),
     Mine("created", "Created by me"),
     Shared("shared", "Shared with me"),
 }

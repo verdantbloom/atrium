@@ -307,7 +307,7 @@ val SkillsPage =
 
         ConfirmDialog {
             open = deleting != null
-            title = "Delete skill"
+            title = "Delete skill?"
             message = "\"${deleting?.name}\" will be deleted for everyone it's shared with."
             confirmLabel = "Delete"
             danger = true

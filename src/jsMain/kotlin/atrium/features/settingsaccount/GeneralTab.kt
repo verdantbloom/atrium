@@ -1,6 +1,7 @@
 package atrium.features.settingsaccount
 
 import atrium.app.Seams
+import atrium.app.Shortcuts
 import atrium.core.api.ApiError
 import atrium.core.auth.Session
 import atrium.core.config.Config
@@ -112,7 +113,11 @@ val GeneralTab =
                     label = t("settings-account.general.enter", "Send with Enter")
                     description =
                         if (UserSettings.sendWithCtrlEnter) {
-                            t("settings-account.general.enter-off", "Off: Ctrl+Enter (⌘+Enter on a Mac) sends, Enter starts a new line.")
+                            t(
+                                "settings-account.general.enter-off",
+                                "Off: {keys} sends, Enter starts a new line.",
+                                "keys" to Shortcuts.label("Mod+Enter"),
+                            )
                         } else {
                             t("settings-account.general.enter-on", "On: Enter sends, Shift+Enter starts a new line.")
                         }

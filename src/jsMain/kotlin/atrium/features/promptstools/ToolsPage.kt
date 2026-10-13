@@ -519,7 +519,7 @@ val ToolsPage =
 
         ConfirmDialog {
             open = removing != null
-            title = "Remove tool server"
+            title = "Remove tool server?"
             message =
                 "\"${removing?.let { connections?.getOrNull(it) }?.let { ToolServerLogic.displayName(it) }}\" and its tools stop " +
                 "working in every chat and model that uses them."

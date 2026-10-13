@@ -154,7 +154,7 @@ enum class ViewOption(
     val label: String,
 ) {
     All(null, "All"),
-    Mine("created", "Made by me"),
+    Mine("created", "Created by me"),
     Shared("shared", "Shared with me"),
 }
 

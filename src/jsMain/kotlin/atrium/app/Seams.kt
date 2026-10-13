@@ -33,7 +33,7 @@ object Seams {
         Registry.features.firstNotNullOfOrNull { it.composer } ?: DefaultComposer
     }
 
-    /** The chat page's model picker (top bar); `DefaultModelPicker` renders it. */
+    /** The chat page's model picker (top bar): the `composer` feature's, else a plain menu. */
     val modelPicker: FC<RouteProps> by lazy {
         Registry.features.firstNotNullOfOrNull { it.modelPicker } ?: atrium.app.chat.BasicModelPicker
     }

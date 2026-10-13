@@ -1,6 +1,7 @@
 package atrium.features.images
 
 import atrium.app.RouteProps
+import atrium.app.Shortcuts
 import atrium.core.api.ApiError
 import atrium.core.auth.Session
 import atrium.core.config.Config
@@ -409,7 +410,7 @@ private val Workbench =
                     className = cx("images-form-actions")
                     span {
                         className = cx("images-hint", "images-hint--keys")
-                        +"Ctrl+Enter to start"
+                        +"${Shortcuts.label("Mod+Enter")} to start"
                     }
                     Button {
                         variant = ButtonVariant.Primary

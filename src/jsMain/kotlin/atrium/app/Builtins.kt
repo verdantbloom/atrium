@@ -38,6 +38,8 @@ object Builtins {
         listOf(
             Shortcut("shell.palette", "Mod+/", "Command palette") { ShellState.openPalette() },
             Shortcut("shell.toggle-sidebar", "Mod+Shift+S", "Toggle sidebar") { ShellState.toggleSidebar() },
-            Shortcut("shell.escape", "Escape", "Close the menu or drawer") { ShellState.closeDrawer() },
+            Shortcut("shell.escape", "Escape", "Close the menu or drawer", active = { ShellState.value.drawerOpen }) {
+                ShellState.closeDrawer()
+            },
         )
 }

@@ -21,12 +21,10 @@
 .seam-send:disabled { cursor: default; }
 
 /* default thread */
-.seam-msg-user { border: 1px solid var(--line-2); background: rgba(18, 25, 34, .72); border-radius: var(--radius); padding: 10px 14px; margin: 22px 0 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .seam-msg-ai { color: var(--ink); padding: 0 2px; }
 .seam-msg-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .seam-msg-status { color: var(--muted); font-size: var(--fs-sm); margin-bottom: 6px; }
 .seam-msg-error { margin-top: 8px; color: var(--danger); background: var(--danger-soft); border: 1px solid rgba(239, 107, 107, .35); border-radius: var(--radius-sm); padding: 8px 10px; font-size: var(--fs-md); }
-.seam-msg-meta { display: flex; gap: 10px; font-size: 11px; color: var(--muted); margin: 6px 0 0; }
 .seam-caret { display: inline-block; width: 7px; height: 15px; background: var(--accent); vertical-align: -2px; margin-left: 1px; animation: seam-blink 1s steps(2) infinite; }
 @keyframes seam-blink { 50% { opacity: 0; } }
 
