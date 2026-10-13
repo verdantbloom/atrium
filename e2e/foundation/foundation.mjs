@@ -86,7 +86,7 @@ try {
     ['/admin/groups', /Groups: coming soon/],
     ['/admin/connections', /Connections: coming soon/],
     ['/admin/models', /Admin models: coming soon/],
-    ['/admin/settings', /Admin settings: coming soon/],
+    ['/admin/settings', /These apply to everyone who uses this Atrium server/],
     // /s/<id> is the public shared page (no shell): covered by e2e/share.
     ['/licences', /JetBrains Mono/],
   ];
