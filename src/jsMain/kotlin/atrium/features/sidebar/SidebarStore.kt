@@ -1,5 +1,6 @@
 package atrium.features.sidebar
 
+import atrium.app.Seams
 import atrium.core.conversation.ConversationSignals
 import atrium.core.nav.Nav
 import atrium.core.realtime.Realtime
@@ -146,7 +147,7 @@ object SidebarStore : Store<SidebarState>(SidebarState(sort = ChatSort.parse(loc
         val projectsOn = SidebarApi.projectsAllowed()
         try {
             val pinned = readList(value.pinned) { c -> SidebarApi.page(c, sort, pinned = true) }
-            val chats = readList(value.chats) { c -> SidebarApi.page(c, sort, pinned = false, projectId = "none") }
+            val chats = readList(value.chats) { c -> SidebarApi.page(c, sort, pinned = false, projectId = chatsProjectFilter(projectsOn)) }
             val fetched = if (projectsOn) Server.projects.listProjects().items else emptyList()
             val open = fetched.filter { pendingExpanded[it.id] ?: it.expanded }
             val projectChats = mutableMapOf<String, ChatList>()
@@ -199,9 +200,15 @@ object SidebarStore : Store<SidebarState>(SidebarState(sort = ChatSort.parse(loc
 
     /** Infinite scroll: the next page of the Chats section. */
     fun loadMore() =
-        loadMoreIn({
-            it.chats
-        }, { s, l -> s.copy(chats = l) }) { c, sort -> SidebarApi.page(c, sort, pinned = false, projectId = "none") }
+        loadMoreIn({ it.chats }, { s, l -> s.copy(chats = l) }) { c, sort ->
+            SidebarApi.page(c, sort, pinned = false, projectId = chatsProjectFilter(value.projectsEnabled))
+        }
+
+    /**
+     * The Chats section holds chats outside projects; with projects off (feature or permission) there is no Projects
+     * section, so it holds every unpinned chat (chats keep their project, features/projects.md Rule 1).
+     */
+    private fun chatsProjectFilter(projectsOn: Boolean): String? = if (projectsOn) "none" else null
 
     /** The next page of pinned chats. */
     fun loadMorePinned() = loadMoreIn({ it.pinned }, { s, l -> s.copy(pinned = l) }) { c, sort -> SidebarApi.page(c, sort, pinned = true) }
@@ -260,7 +267,7 @@ object SidebarStore : Store<SidebarState>(SidebarState(sort = ChatSort.parse(loc
         update { s ->
             s.copy(
                 pinned = if (SidebarLogic.inPinned(chat)) s.pinned.copy(items = listOf(chat) + s.pinned.items) else s.pinned,
-                chats = if (SidebarLogic.inChats(chat)) s.chats.copy(items = listOf(chat) + s.chats.items) else s.chats,
+                chats = if (SidebarLogic.inChats(chat, s.projectsEnabled)) s.chats.copy(items = listOf(chat) + s.chats.items) else s.chats,
                 projectChats =
                     s.projectChats.mapValues { (pid, l) ->
                         if (SidebarLogic.inProject(chat, pid)) l.copy(items = listOf(chat) + l.items) else l
@@ -413,8 +420,15 @@ object SidebarStore : Store<SidebarState>(SidebarState(sort = ChatSort.parse(loc
 
     fun delete(chat: ChatSummary) {
         everywhere { list -> list.filterNot { it.id == chat.id } }
-        if (Nav.value.path == "/c/${chat.id}") Nav.go("/")
+        leaveIfOpen(chat.id)
         act({ Server.chats.deleteChat(chat.id) }, "Chat deleted")
+    }
+
+    /** The chat is going away: if it is open, start a new chat instead (the conversation first, then the address). */
+    fun leaveIfOpen(chatId: String) {
+        if (Nav.value.path != "/c/$chatId") return
+        Seams.conversationStore.open(null)
+        Nav.go("/")
     }
 
     /** Put a chat in a project ([projectId] null: take it out of its project). */
@@ -427,7 +441,12 @@ object SidebarStore : Store<SidebarState>(SidebarState(sort = ChatSort.parse(loc
         edit { s ->
             s.copy(
                 pinned = s.pinned.copy(items = s.pinned.items.map { if (it.id == chat.id) it.copy(projectId = projectId) else it }),
-                chats = if (projectId != null) s.chats.copy(items = s.chats.items.filterNot { it.id == chat.id }) else s.chats,
+                chats =
+                    if (projectId != null || !s.projectsEnabled) {
+                        s.chats.copy(items = s.chats.items.map { if (it.id == chat.id) it.copy(projectId = projectId) else it }.filter { SidebarLogic.inChats(it, s.projectsEnabled) })
+                    } else {
+                        s.chats
+                    },
                 projectChats = s.projectChats.mapValues { (_, l) -> l.copy(items = l.items.filterNot { it.id == chat.id }) },
             )
         }

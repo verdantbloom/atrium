@@ -104,8 +104,11 @@ object SidebarLogic {
 
     fun inPinned(c: ChatSummary): Boolean = !c.archived && c.pinned
 
-    /** The Chats section: neither pinned nor in a project. */
-    fun inChats(c: ChatSummary): Boolean = !c.archived && !c.pinned && c.projectId == null
+    /** The Chats section: neither pinned nor in a project (in no project only while projects are on). */
+    fun inChats(
+        c: ChatSummary,
+        projectsOn: Boolean = true,
+    ): Boolean = !c.archived && !c.pinned && (c.projectId == null || !projectsOn)
 
     /** A project's list: directly in it, pinned or not. */
     fun inProject(

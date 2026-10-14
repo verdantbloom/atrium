@@ -332,6 +332,7 @@ val ArchivedPage =
                 if (c != null) {
                     AppScope.launch {
                         try {
+                            SidebarStore.leaveIfOpen(c.id)
                             Server.chats.deleteChat(c.id)
                             removed(c.id)
                             toast(t("sidebar.deleted", "Chat deleted"), ToastKind.Ok)

@@ -230,6 +230,16 @@ val ChatRow =
                                     ),
                                 )
                             }
+                            if (!projectsOn && c.projectId != null) {
+                                add(
+                                    MenuItem(
+                                        t("sidebar.leave-project", "Remove from project"),
+                                        { SidebarStore.moveChat(c, null) },
+                                        IconName.Folder,
+                                        testId = "sidebar-action-leave-project",
+                                    ),
+                                )
+                            }
                             add(
                                 MenuItem(
                                     t("sidebar.copy", "Make a copy"),
