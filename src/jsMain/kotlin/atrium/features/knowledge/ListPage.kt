@@ -1,12 +1,16 @@
 package atrium.features.knowledge
 
 import atrium.app.RouteProps
-import atrium.core.api.ApiError
-import atrium.core.auth.Session
 import atrium.core.format.Format
 import atrium.core.i18n.t
 import atrium.core.nav.Link
 import atrium.core.nav.Nav
+import atrium.core.server.ApiProblem
+import atrium.core.server.KnowledgeBase
+import atrium.core.server.KnowledgeBaseAudience
+import atrium.core.server.MyAccess
+import atrium.core.server.Server
+import atrium.core.session.Auth
 import atrium.core.state.AppScope
 import atrium.core.state.useStoreSelect
 import atrium.core.ui.Button
@@ -41,34 +45,47 @@ import react.dom.html.ReactHTML.ul
 import react.useEffect
 import react.useState
 
-/** Which bases the list shows (`view_option`). */
-private enum class KbView(
+/** Which bases the list shows (`ownership`). */
+private enum class Ownership(
     val id: String,
     val label: String,
-    val param: String?,
 ) {
-    All("all", "All", null),
-    Mine("mine", "Created by me", "created"),
-    Shared("shared", "Shared with me", "shared"),
+    All("all", "All"),
+    Mine("mine", "Created by me"),
+    Shared("shared", "Shared with me"),
 }
 
-/** `/workspace/knowledge`: every base the user can read, searchable, with create (and external sources for admins). */
+/** The list's sorts (`sort`). */
+private enum class BaseSort(
+    val id: String,
+    val label: String,
+) {
+    Updated("-updatedAt", "Last updated"),
+    Created("-createdAt", "Newest"),
+    Name("name", "Name"),
+}
+
+private const val PAGE = 30
+
+/** `/workspace/knowledge`: every base the user can read; search, filter, sort, paging; create (and external bases for admins). */
 val KnowledgeListPage =
     FC<RouteProps>("KnowledgeListPage") { props ->
-        val user = useStoreSelect(Session) { it.user }
-        val canCreate = KnowledgeLogic.canCreate(user)
+        val me = useStoreSelect(Auth) { it.me }
+        val canCreate = me != null && Auth.can("workspace.knowledge")
+        val isAdmin = Auth.isAdmin
         val (query, setQuery) = useState("")
-        val (view, setView) = useState(KbView.All)
-        val (sort, setSort) = useState(KbSort.Updated)
+        val (ownership, setOwnership) = useState(Ownership.All)
+        val (sort, setSort) = useState(BaseSort.Updated)
         val (rows, setRows) = useState<List<KnowledgeBase>?>(null)
         val (total, setTotal) = useState(0)
-        val (page, setPage) = useState(1)
+        val (cursor, setCursor) = useState<String?>(null)
         val (error, setError) = useState<String?>(null)
         val (loadingMore, setLoadingMore) = useState(false)
         val (version, setVersion) = useState(0)
         val wantsNew = props.location.query("new") == "1"
         val (creating, setCreating) = useState(false)
         val (external, setExternal) = useState(false)
+        val q = KnowledgeLogic.searchable(query)
 
         // `?new=1` (command palette) opens the create dialog once.
         useEffect(wantsNew, canCreate) {
@@ -76,29 +93,37 @@ val KnowledgeListPage =
             if (wantsNew) Nav.go("/workspace/knowledge", replace = true)
         }
 
-        useEffect(query, view, sort, version) {
-            if (query.isNotBlank()) delay(250)
+        useEffect(q, ownership, sort, version) {
+            if (q != null) delay(250)
             try {
-                val first = KnowledgeApi.search(query, view.param, null, sort, 1)
-                setRows(first.items)
-                setTotal(first.total)
-                setPage(1)
+                val page = Server.knowledge.listKnowledgeBases(limit = PAGE, q = q, ownership = ownership.id, sort = sort.id)
+                setRows(page.items)
+                setTotal(page.total)
+                setCursor(page.nextCursor)
                 setError(null)
-            } catch (e: ApiError) {
+            } catch (e: ApiProblem) {
                 setError(KnowledgeLogic.message(e))
                 setRows(emptyList())
             }
         }
 
         fun loadMore() {
+            val c = cursor ?: return
             setLoadingMore(true)
             AppScope.launch {
                 try {
-                    val next = KnowledgeApi.search(query, view.param, null, sort, page + 1)
+                    val next =
+                        Server.knowledge.listKnowledgeBases(
+                            cursor = c,
+                            limit = PAGE,
+                            q = q,
+                            ownership = ownership.id,
+                            sort = sort.id,
+                        )
                     setRows { old -> (old.orEmpty() + next.items).distinctBy { it.id } }
                     setTotal(next.total)
-                    setPage(page + 1)
-                } catch (e: ApiError) {
+                    setCursor(next.nextCursor)
+                } catch (e: ApiProblem) {
                     toast(KnowledgeLogic.message(e), ToastKind.Error)
                 }
                 setLoadingMore(false)
@@ -109,7 +134,7 @@ val KnowledgeListPage =
             className = cx("ui-page", "knowledge-page")
             asDynamic()["data-testid"] = "knowledge-list-page"
             div {
-                className = cx("ui-page-head")
+                className = cx("ui-page-head", "knowledge-head")
                 div {
                     className = cx("knowledge-head-text")
                     h1 {
@@ -120,27 +145,34 @@ val KnowledgeListPage =
                         className = cx("ui-page-sub")
                         asDynamic()["data-testid"] = "knowledge-count"
                         +(
-                            if (rows == null) {
+                            if (rows ==
+                                null
+                            ) {
                                 ""
-                            } else if (total == 1) {
+                            } else if (total ==
+                                1
+                            ) {
                                 t("knowledge.count-one", "1 knowledge base")
                             } else {
-                                t("knowledge.count", "{n} knowledge bases", "n" to total)
+                                t(
+                                    "knowledge.count",
+                                    "{n} knowledge bases",
+                                    "n" to total,
+                                )
                             }
                         )
                     }
                 }
-                span { className = cx("spacer") }
                 div {
                     className = cx("knowledge-head-actions")
-                    if (user?.isAdmin == true) {
+                    if (isAdmin) {
                         Button {
                             variant = ButtonVariant.Secondary
                             size = ButtonSize.Sm
                             icon = IconName.Plug
                             testId = "knowledge-external-new"
                             onClick = { setExternal(true) }
-                            +t("knowledge.external-new", "External source")
+                            +t("knowledge.external-new", "External base")
                         }
                     }
                     if (canCreate) {
@@ -159,16 +191,19 @@ val KnowledgeListPage =
                 className = cx("knowledge-lede")
                 +t(
                     "knowledge.lede",
-                    "Collections of documents a model can read from. Attach one to a chat with # in the composer.",
+                    "Collections of documents a model can search. Attach one to a chat with # in the composer, or open it and choose “Chat with it”.",
                 )
             }
-            if (user != null && !canCreate) {
+            if (me != null && !canCreate) {
                 Notice {
                     kind = NoticeKind.Info
-                    +t(
-                        "knowledge.no-create",
-                        "You can use the knowledge bases others share with you. Creating your own needs permission from an admin.",
-                    )
+                    span {
+                        asDynamic()["data-testid"] = "knowledge-no-create"
+                        +t(
+                            "knowledge.no-create",
+                            "You can use the knowledge bases others share with you. Creating your own needs permission from an admin.",
+                        )
+                    }
                 }
             }
             div {
@@ -189,16 +224,18 @@ val KnowledgeListPage =
                 SelectField {
                     label = t("knowledge.show", "Show")
                     hideLabel = true
-                    value = view.id
-                    options = KbView.entries.map { SelectOption(it.id, it.label) }
-                    onChange = { v -> setView(KbView.entries.first { it.id == v }) }
+                    value = ownership.id
+                    inputId = "knowledge-ownership"
+                    options = Ownership.entries.map { SelectOption(it.id, it.label) }
+                    onChange = { v -> setOwnership(Ownership.entries.first { it.id == v }) }
                 }
                 SelectField {
                     label = t("knowledge.sort", "Sort by")
                     hideLabel = true
                     value = sort.id
-                    options = KbSort.entries.map { SelectOption(it.id, it.label) }
-                    onChange = { setSort(KbSort.parse(it)) }
+                    inputId = "knowledge-sort"
+                    options = BaseSort.entries.map { SelectOption(it.id, it.label) }
+                    onChange = { v -> setSort(BaseSort.entries.first { it.id == v }) }
                 }
             }
             when {
@@ -222,64 +259,42 @@ val KnowledgeListPage =
                     }
                 }
 
-                rows.isEmpty() && query.isBlank() && view == KbView.All -> {
-                    EmptyState {
-                        icon = IconName.Book
-                        title = t("knowledge.empty", "No knowledge bases yet")
-                        body =
-                            if (canCreate) {
-                                t("knowledge.empty-body", "Create one, add documents to it, and attach it to a chat to answer from them.")
-                            } else {
-                                t("knowledge.empty-body-user", "When someone shares a knowledge base with you, it shows up here.")
-                            }
-                        if (canCreate) {
-                            Button {
-                                variant = ButtonVariant.Primary
-                                icon = IconName.Plus
-                                testId = "knowledge-empty-new"
-                                onClick = { setCreating(true) }
-                                +t("knowledge.new", "New knowledge base")
-                            }
-                        }
-                    }
-                }
-
-                rows.isEmpty() && query.isBlank() && view == KbView.Mine -> {
-                    EmptyState {
-                        icon = IconName.Book
-                        title = t("knowledge.mine-empty", "You haven't created a knowledge base yet")
-                        body =
-                            if (canCreate) {
-                                t(
-                                    "knowledge.empty-body",
-                                    "Create one, add documents to it, and attach it to a chat to answer from them.",
-                                )
-                            } else {
-                                null
-                            }
-                        if (canCreate) {
-                            Button {
-                                variant = ButtonVariant.Primary
-                                icon = IconName.Plus
-                                testId = "knowledge-empty-new"
-                                onClick = { setCreating(true) }
-                                +t("knowledge.new", "New knowledge base")
-                            }
-                        }
-                    }
-                }
-
-                rows.isEmpty() && query.isBlank() -> {
-                    EmptyState {
-                        icon = IconName.Users
-                        title = t("knowledge.shared-empty", "Nothing is shared with you yet")
-                    }
-                }
-
                 rows.isEmpty() -> {
                     EmptyState {
-                        icon = IconName.Search
-                        title = t("knowledge.no-match", "No knowledge base matches “{q}”", "q" to query.trim())
+                        icon = if (q != null) IconName.Search else IconName.Book
+                        title =
+                            when {
+                                q != null -> t("knowledge.no-match", "No knowledge base matches “{q}”", "q" to q)
+                                ownership == Ownership.Shared -> t("knowledge.shared-empty", "Nothing is shared with you yet")
+                                ownership == Ownership.Mine -> t("knowledge.mine-empty", "You haven't created a knowledge base yet")
+                                else -> t("knowledge.empty", "No knowledge bases yet")
+                            }
+                        body =
+                            when {
+                                q != null -> {
+                                    null
+                                }
+
+                                canCreate -> {
+                                    t(
+                                        "knowledge.empty-body",
+                                        "Create one, add documents to it, and attach it to a chat to answer from them.",
+                                    )
+                                }
+
+                                else -> {
+                                    t("knowledge.empty-body-user", "When someone shares a knowledge base with you, it shows up here.")
+                                }
+                            }
+                        if (canCreate && q == null && ownership != Ownership.Shared) {
+                            Button {
+                                variant = ButtonVariant.Primary
+                                icon = IconName.Plus
+                                testId = "knowledge-empty-new"
+                                onClick = { setCreating(true) }
+                                +t("knowledge.new", "New knowledge base")
+                            }
+                        }
                     }
                 }
 
@@ -292,12 +307,12 @@ val KnowledgeListPage =
                                 key = react.Key(kb.id)
                                 KnowledgeCard {
                                     this.kb = kb
-                                    this.meId = user?.id
+                                    this.meId = me?.id
                                 }
                             }
                         }
                     }
-                    if (rows.size < total) {
+                    if (cursor != null) {
                         div {
                             className = cx("knowledge-more")
                             Button {
@@ -324,8 +339,8 @@ val KnowledgeListPage =
                 Nav.go("/workspace/knowledge/${kb.id}")
             }
         }
-        if (user?.isAdmin == true) {
-            ExternalSourceDialog {
+        if (isAdmin) {
+            ExternalBaseDialog {
                 open = external
                 onClose = { setExternal(false) }
                 onSaved = { kb ->
@@ -342,17 +357,18 @@ private external interface KnowledgeCardProps : Props {
     var meId: String?
 }
 
-/** One base in the grid: a link to it with its description, size, owner and audience. */
+/** One base in the grid: a link to it with its description, files, owner, audience and access. */
 private val KnowledgeCard =
     FC<KnowledgeCardProps>("KnowledgeCard") { props ->
         val kb = props.kb
+        val external = KnowledgeLogic.isExternal(kb)
         Link {
             to = "/workspace/knowledge/${kb.id}"
             className = cx("knowledge-card")
             testId = "knowledge-card"
             div {
                 className = cx("knowledge-card-head")
-                Icon { name = if (kb.isExternal) IconName.Plug else IconName.Book }
+                Icon { name = if (external) IconName.Plug else IconName.Book }
                 h2 {
                     className = cx("knowledge-card-title")
                     +kb.name.ifBlank { t("knowledge.untitled", "Untitled") }
@@ -360,51 +376,57 @@ private val KnowledgeCard =
             }
             p {
                 className = cx("knowledge-card-desc")
-                +kb.description.orEmpty().ifBlank { t("knowledge.no-description", "No description") }
+                +kb.description.ifBlank { t("knowledge.no-description", "No description") }
             }
             div {
                 className = cx("knowledge-card-tags")
-                if (kb.isExternal) {
+                if (external) {
                     Tag {
                         icon = IconName.Plug
                         +t("knowledge.external", "External")
                     }
                 }
-                AudienceTag { grants = kb.accessGrants }
-                if (kb.writeAccess == false) {
+                AudienceTag { audience = kb.audience }
+                if (kb.myAccess == MyAccess.Read) {
                     Tag {
                         tone = TagTone.Muted
                         icon = IconName.Eye
                         +t("knowledge.read-only", "Read only")
                     }
                 }
+                if (kb.needsReindex) {
+                    Tag {
+                        tone = TagTone.Warn
+                        icon = IconName.Alert
+                        +t("knowledge.needs-reindex-tag", "Needs reindex")
+                    }
+                }
             }
             div {
                 className = cx("knowledge-card-meta")
-                if (!kb.isExternal) span { +KnowledgeLogic.files(kb.fileCount ?: 0) }
-                val owner = kb.user
-                if (owner != null && owner.id != props.meId) {
+                kb.fileCount?.let { span { +KnowledgeLogic.files(it) } }
+                if (kb.owner.id != props.meId) {
                     span {
                         className = cx("truncate")
-                        +t("knowledge.by", "by {name}", "name" to owner.name)
+                        +t("knowledge.by", "by {name}", "name" to kb.owner.name)
                     }
                 }
                 span {
-                    title = Format.dateTime(kb.updatedAt)
-                    +t("knowledge.updated", "updated {age}", "age" to Format.age(kb.updatedAt))
+                    title = Format.dateTime(Format.epochSeconds(kb.updatedAt))
+                    +t("knowledge.updated", "updated {age}", "age" to Format.age(Format.epochSeconds(kb.updatedAt)))
                 }
             }
         }
     }
 
 external interface AudienceTagProps : Props {
-    var grants: List<AccessGrant>
+    var audience: KnowledgeBaseAudience
 }
 
-/** Private / Everyone / Shared with N, as a tag. */
+/** Private / Everyone / Shared · N, as a tag. */
 val AudienceTag =
     FC<AudienceTagProps>("KnowledgeAudienceTag") { props ->
-        when (val a = KnowledgeLogic.audienceOf(props.grants)) {
+        when (val a = KnowledgeLogic.audienceOf(props.audience)) {
             Audience.Private -> {
                 Tag {
                     tone = TagTone.Muted

@@ -5,25 +5,26 @@ import atrium.app.Feature
 import atrium.app.RouteDef
 import atrium.app.SidebarEntry
 import atrium.app.SidebarSection
-import atrium.core.api.SessionUser
-import atrium.core.api.jsonObject
-import atrium.core.api.str
+import atrium.core.conversation.DraftExtension
+import atrium.core.conversation.DraftExtensionProps
 import atrium.core.nav.Nav
-import atrium.core.seams.ComposerExtension
-import atrium.core.seams.ComposerExtensionProps
 import atrium.core.seams.ComposerSlot
+import atrium.core.server.KnowledgeAttachment
+import atrium.core.server.KnowledgeBase
+import atrium.core.server.Me
 import atrium.core.ui.IconName
-import kotlinx.serialization.json.JsonObject
 import react.FC
 import react.useEffect
 
 /**
- * Feature `knowledge`: knowledge bases under Workspace (list, search, create, edit, share, delete), their files and
- * folders (upload, drag and drop, folder upload, folder sync, processing status, extracted text), external sources
- * (admins), and the hand-off that opens a chat with a base attached.
+ * Feature `knowledge` (Workspace › Knowledge) on Atrium API v1: knowledge bases (list, search, create, edit, access,
+ * delete), their folders and files (uploads with progress, folder uploads, drag and drop, processing status over
+ * realtime, rename, move, remove, reindex, search), sync with a local folder, "Try a search", external bases (admins),
+ * and "Chat with it" (the base attached to the next composer).
  */
 object KnowledgeFeature : Feature {
     override val id = "knowledge"
+    override val usesServerApi = true
 
     override val routes =
         listOf(
@@ -42,18 +43,18 @@ object KnowledgeFeature : Feature {
                 { Nav.go("/workspace/knowledge?new=1") },
                 IconName.Book,
                 keywords = listOf("knowledge", "documents", "files", "collection"),
-                visible = { KnowledgeLogic.canCreate(it) },
+                permission = "workspace.knowledge",
             ),
         )
 
-    override val composerExtensions =
-        listOf(ComposerExtension("knowledge-handoff", ComposerSlot.Leading, KnowledgeComposerHandoff, order = 900))
+    override val draftExtensions =
+        listOf(DraftExtension("knowledge-handoff", ComposerSlot.Leading, KnowledgeHandoffExtension, order = 900))
 
-    override fun onSessionStart(user: SessionUser) {
+    override fun onSignedIn(me: Me) {
         KnowledgeHandoff.pending = null
     }
 
-    override fun onSessionEnd() {
+    override fun onSignedOut() {
         KnowledgeHandoff.pending = null
         KnowledgeUploads.clear()
     }
@@ -61,32 +62,23 @@ object KnowledgeFeature : Feature {
 
 /** "Chat with it": the base to attach to the next composer that mounts. */
 object KnowledgeHandoff {
-    var pending: KnowledgeBase? = null
+    var pending: KnowledgeAttachment? = null
 
     fun chatWith(kb: KnowledgeBase) {
-        pending = kb
+        pending = KnowledgeAttachment(knowledgeBaseId = kb.id, name = kb.name)
         Nav.go("/")
     }
-
-    /** The composer's `files` entry for a whole base (the same shape its own `#` picker sends). */
-    fun record(kb: KnowledgeBase): JsonObject =
-        jsonObject(
-            "type" to "collection",
-            "id" to kb.id,
-            "name" to kb.name,
-            "description" to kb.description.orEmpty(),
-            "status" to "processed",
-        )
 }
 
-/** Renders nothing: attaches a handed-off base to the composer's knowledge once it mounts. */
-val KnowledgeComposerHandoff =
-    FC<ComposerExtensionProps>("KnowledgeComposerHandoff") { props ->
+/** Renders nothing: attaches a handed-off base to the composer's draft once the composer mounts. */
+val KnowledgeHandoffExtension =
+    FC<DraftExtensionProps>("KnowledgeHandoffExtension") { props ->
         useEffect(props.controller) {
-            val kb = KnowledgeHandoff.pending ?: return@useEffect
+            val att = KnowledgeHandoff.pending ?: return@useEffect
             KnowledgeHandoff.pending = null
-            props.controller.updateOptions { o ->
-                if (o.knowledge.any { it["id"].str == kb.id }) o else o.copy(knowledge = o.knowledge + KnowledgeHandoff.record(kb))
-            }
+            val already =
+                props.controller.value.attachments
+                    .any { (it.attachment as? KnowledgeAttachment)?.knowledgeBaseId == att.knowledgeBaseId }
+            if (!already) props.controller.attach(att, att.name ?: "Knowledge")
         }
     }

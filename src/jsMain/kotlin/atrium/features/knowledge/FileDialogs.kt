@@ -1,8 +1,12 @@
 package atrium.features.knowledge
 
-import atrium.core.api.ApiError
 import atrium.core.format.Format
 import atrium.core.i18n.t
+import atrium.core.server.ApiProblem
+import atrium.core.server.FileText
+import atrium.core.server.KnowledgeFile
+import atrium.core.server.KnowledgeFolder
+import atrium.core.server.Server
 import atrium.core.state.AppScope
 import atrium.core.ui.Button
 import atrium.core.ui.ButtonVariant
@@ -21,7 +25,6 @@ import react.dom.html.ReactHTML.a
 import react.dom.html.ReactHTML.button
 import react.dom.html.ReactHTML.div
 import react.dom.html.ReactHTML.li
-import react.dom.html.ReactHTML.nav
 import react.dom.html.ReactHTML.p
 import react.dom.html.ReactHTML.pre
 import react.dom.html.ReactHTML.span
@@ -31,28 +34,41 @@ import react.useState
 import web.html.ButtonType
 import web.html.button
 
-/** Longest text the viewer renders at once (very large extractions make the page slow). */
+/** Longest slice the viewer asks for (the server's maximum). */
 private const val VIEW_LIMIT = 200_000
 
 external interface FileViewerProps : Props {
-    var file: KbFile?
+    var file: KnowledgeFile?
     var onClose: () -> Unit
 }
 
-/** A side sheet with a file's details and the text the server extracted from it. */
+/** A side sheet with a file's details in this base and the text the server extracted from it. */
 val FileViewer =
     FC<FileViewerProps>("KnowledgeFileViewer") { props ->
         val file = props.file
-        val (text, setText) = useState<String?>(null)
+        val (text, setText) = useState<FileText?>(null)
         val (error, setError) = useState<String?>(null)
-        useEffect(file?.id) {
+        useEffect(file?.fileId) {
             setText(null)
             setError(null)
             if (file == null) return@useEffect
             try {
-                setText(KnowledgeApi.fileText(file.id).content.orEmpty())
-            } catch (e: ApiError) {
-                setError(KnowledgeLogic.message(e))
+                setText(Server.files.getFileText(file.fileId, maxChars = VIEW_LIMIT))
+            } catch (e: ApiProblem) {
+                setError(
+                    when (e.code) {
+                        "files.no_text" -> {
+                            t(
+                                "knowledge.no-text-yet",
+                                "There is no text yet (the file is still being read, or it has none).",
+                            )
+                        }
+
+                        else -> {
+                            KnowledgeLogic.message(e)
+                        }
+                    },
+                )
             }
         }
         Modal {
@@ -66,7 +82,7 @@ val FileViewer =
                     if (file != null) {
                         a {
                             className = cx("ui-btn", "ui-btn--ghost")
-                            href = KnowledgeApi.downloadUrl(file.id)
+                            href = Server.files.getFileContentUrl(file.fileId)
                             asDynamic().download = file.name
                             asDynamic()["data-testid"] = "knowledge-file-download"
                             Icon { name = IconName.Download }
@@ -85,12 +101,17 @@ val FileViewer =
                     div {
                         className = cx("knowledge-viewer-meta")
                         span { +KnowledgeLogic.kindOf(file.name) }
-                        file.size?.let { span { +Format.bytes(it) } }
-                        span { +t("knowledge.added", "added {age}", "age" to Format.age(file.createdAt)) }
-                        file.user
-                            ?.name
-                            ?.takeIf { it.isNotBlank() }
-                            ?.let { span { +t("knowledge.by", "by {name}", "name" to it) } }
+                        span { +Format.bytes(file.sizeBytes.toLong()) }
+                        span { +KnowledgeLogic.statusLabel(file.status) }
+                        if (file.chunkCount > 0) span { +t("knowledge.chunks", "{n} chunks", "n" to file.chunkCount) }
+                        span { +t("knowledge.added", "added {age}", "age" to Format.age(Format.epochSeconds(file.createdAt))) }
+                        span { +t("knowledge.by", "by {name}", "name" to (file.addedBy ?: file.uploader).name) }
+                    }
+                    file.error?.let {
+                        Notice {
+                            kind = NoticeKind.Error
+                            +it.message.ifBlank { it.code }
+                        }
                     }
                     div {
                         className = cx("ui-section-label", "knowledge-viewer-label")
@@ -98,8 +119,8 @@ val FileViewer =
                     }
                     when {
                         error != null -> {
-                            Notice {
-                                kind = NoticeKind.Error
+                            p {
+                                className = cx("knowledge-hint")
                                 +error
                             }
                         }
@@ -108,7 +129,7 @@ val FileViewer =
                             loadingRow(t("knowledge.reading", "Reading…"))
                         }
 
-                        text.isBlank() -> {
+                        text.text.isBlank() -> {
                             p {
                                 className = cx("knowledge-hint")
                                 +t("knowledge.no-text", "No text was found in this file.")
@@ -121,12 +142,17 @@ val FileViewer =
                                 tabIndex = 0
                                 asDynamic()["aria-label"] = t("knowledge.extracted-of", "Text of {name}", "name" to file.name)
                                 asDynamic()["data-testid"] = "knowledge-file-text"
-                                +text.take(VIEW_LIMIT)
+                                +text.text
                             }
-                            if (text.length > VIEW_LIMIT) {
+                            if (text.nextOffset != null) {
                                 p {
                                     className = cx("knowledge-hint")
-                                    +t("knowledge.truncated", "Showing the first {n} characters.", "n" to Format.count(VIEW_LIMIT.toLong()))
+                                    +t(
+                                        "knowledge.truncated",
+                                        "Showing the first {n} of {total} characters.",
+                                        "n" to Format.count(text.length.toLong()),
+                                        "total" to Format.count(text.totalLength.toLong()),
+                                    )
                                 }
                             }
                         }
@@ -138,53 +164,90 @@ val FileViewer =
 
 external interface MoveDialogProps : Props {
     var kbId: String
-    var file: KbFile?
+    var open: Boolean
 
-    /** The folder the file is in now (null = root; `"?"` = unknown, e.g. a search result). */
-    var fromDir: String?
+    /** The name of what moves (a file or a folder). */
+    var what: String
+
+    /** Moving a folder: it and its subfolders can't be the target. */
+    var movingFolder: KnowledgeFolder?
+
+    /** Where it is now (null = the root). */
+    var currentFolder: String?
     var onClose: () -> Unit
-    var onMoved: () -> Unit
+
+    /** Move to the folder (null = the root); return an error to show, or null when done. */
+    var onMove: suspend (String?) -> String?
 }
 
-/** Pick a folder of the base and move a file there. */
+/** "Move to…": every folder of the base as a tree (read when the dialog opens), the root first. */
 val MoveDialog =
     FC<MoveDialogProps>("KnowledgeMoveDialog") { props ->
-        val file = props.file
-        val (at, setAt) = useState<String?>(null)
-        val (page, setPage) = useState<KbFilePage?>(null)
+        val (tree, setTree) = useState<FolderTree?>(null)
+        val (target, setTarget) = useState<String?>(null)
         val (busy, setBusy) = useState(false)
         val (error, setError) = useState<String?>(null)
-        useEffect(file?.id) {
-            setAt(null)
+        useEffect(props.open) {
+            setTree(null)
             setError(null)
-        }
-        useEffect(file?.id, at) {
-            if (file == null) return@useEffect
-            setPage(null)
+            setBusy(false)
+            setTarget(props.currentFolder)
+            if (!props.open) return@useEffect
             try {
-                setPage(KnowledgeApi.files(props.kbId, at ?: "", "", KbSort.Name, 1))
-            } catch (e: ApiError) {
+                setTree(FolderTree(Server.knowledge.listKnowledgeFolders(props.kbId).items))
+            } catch (e: ApiProblem) {
                 setError(KnowledgeLogic.message(e))
             }
         }
+        val blocked = props.movingFolder?.let { m -> tree?.subtree(m.id) }.orEmpty()
 
         fun move() {
-            val f = file ?: return
             setBusy(true)
+            setError(null)
             AppScope.launch {
-                try {
-                    KnowledgeApi.moveFile(props.kbId, f.id, at)
-                    props.onMoved()
-                } catch (e: ApiError) {
-                    setError(KnowledgeLogic.message(e))
-                }
+                setError(props.onMove(target))
                 setBusy(false)
             }
         }
-        val here = page?.breadcrumbs?.lastOrNull()?.name ?: t("knowledge.all-files", "All files")
+
+        fun react.ChildrenBuilder.targetRow(
+            id: String?,
+            label: String,
+            depth: Int,
+        ) {
+            val disabled = id != null && id in blocked
+            val here = id == props.currentFolder
+            li {
+                key = react.Key(id ?: "root")
+                button {
+                    type = ButtonType.button
+                    className = cx("knowledge-move-dir", "knowledge-move-dir--on".takeIf { target == id && !disabled })
+                    asDynamic()["data-testid"] = "knowledge-move-target"
+                    asDynamic()["data-name"] = label
+                    asDynamic()["aria-pressed"] = (target == id).toString()
+                    asDynamic().style = js("({})")
+                    asDynamic().style.paddingLeft = "calc(var(--sp-2) + ${depth * 16}px)"
+                    this.disabled = disabled
+                    title = if (disabled) t("knowledge.cannot-into-itself", "A folder can't go into itself or its subfolders") else ""
+                    onClick = { setTarget(id) }
+                    Icon { name = if (id == null) IconName.Home else IconName.Folder }
+                    span {
+                        className = cx("truncate")
+                        +label
+                    }
+                    if (here) {
+                        span {
+                            className = cx("knowledge-hint")
+                            +t("knowledge.current", "current")
+                        }
+                    }
+                }
+            }
+        }
+
         Modal {
-            open = file != null
-            title = t("knowledge.move-title", "Move “{name}”", "name" to (file?.name ?: ""))
+            open = props.open
+            title = t("knowledge.move-title", "Move “{name}”", "name" to props.what)
             onClose = props.onClose
             testId = "knowledge-move-dialog"
             footer =
@@ -197,78 +260,31 @@ val MoveDialog =
                     Button {
                         variant = ButtonVariant.Primary
                         loading = busy
-                        disabled = props.fromDir != "?" && props.fromDir == at
+                        disabled = tree == null || target == props.currentFolder
                         testId = "knowledge-move-here"
                         onClick = { move() }
-                        +t("knowledge.move-here", "Move to {name}", "name" to here)
+                        +t("knowledge.move-here", "Move here")
                     }
                 }
             div {
                 className = cx("knowledge-move")
-                nav {
-                    className = cx("knowledge-crumbs")
-                    asDynamic()["aria-label"] = t("knowledge.move-path", "Folder to move to")
-                    button {
-                        type = ButtonType.button
-                        className = cx("knowledge-crumb")
-                        onClick = { setAt(null) }
-                        +t("knowledge.all-files", "All files")
-                    }
-                    for (b in page?.breadcrumbs.orEmpty()) {
-                        span {
-                            key = react.Key("sep-${b.id}")
-                            className = cx("knowledge-crumb-sep")
-                            ariaHidden = true
-                            +"/"
-                        }
-                        button {
-                            key = react.Key(b.id)
-                            type = ButtonType.button
-                            className = cx("knowledge-crumb")
-                            onClick = { setAt(b.id) }
-                            +b.name
-                        }
-                    }
-                }
-                when {
-                    page == null && error == null -> {
-                        loadingRow(t("knowledge.loading", "Loading…"))
-                    }
-
-                    page != null && page.directories.isEmpty() -> {
-                        p {
-                            className = cx("knowledge-hint")
-                            +t("knowledge.no-subfolders", "No folders here.")
-                        }
-                    }
-
-                    page != null -> {
-                        ul {
-                            className = cx("knowledge-move-list")
-                            for (d in page.directories) {
-                                li {
-                                    key = react.Key(d.id)
-                                    button {
-                                        type = ButtonType.button
-                                        className = cx("knowledge-move-dir")
-                                        asDynamic()["data-testid"] = "knowledge-move-dir"
-                                        onClick = { setAt(d.id) }
-                                        Icon { name = IconName.Folder }
-                                        span {
-                                            className = cx("truncate")
-                                            +d.name
-                                        }
-                                        Icon { name = IconName.Right }
-                                    }
-                                }
-                            }
-                        }
+                if (tree == null && error == null) {
+                    loadingRow(t("knowledge.loading", "Loading…"))
+                } else if (tree != null) {
+                    ul {
+                        className = cx("knowledge-move-list")
+                        asDynamic()["aria-label"] = t("knowledge.move-targets", "Folders")
+                        targetRow(null, t("knowledge.all-files", "All files"), 0)
+                        for ((f, depth) in tree.flatten()) targetRow(f.id, f.name, depth + 1)
                     }
                 }
                 error?.let {
                     Notice {
                         kind = NoticeKind.Error
-                        +it
+                        span {
+                            asDynamic()["data-testid"] = "knowledge-move-error"
+                            +it
+                        }
                     }
                 }
             }
@@ -276,33 +292,33 @@ val MoveDialog =
     }
 
 external interface DeleteFolderDialogProps : Props {
-    var dir: KbDirectory?
+    var folder: KnowledgeFolder?
     var onClose: () -> Unit
 
-    /** Delete; [moveFiles] keeps the files (moved up a level). Returns an error to show, or null. */
-    var onDelete: suspend (moveFiles: Boolean) -> String?
+    /** Delete with `mode` (`keep_files` or `delete_files`). Returns an error to show, or null. */
+    var onDelete: suspend (mode: String) -> String?
 }
 
-/** Delete a folder, keeping its files (moved up) or deleting them with it. */
+/** Delete a folder, keeping its files (moved up a level) or removing them from the base with it. */
 val DeleteFolderDialog =
     FC<DeleteFolderDialogProps>("KnowledgeDeleteFolderDialog") { props ->
-        val (busy, setBusy) = useState<Boolean?>(null)
+        val (busy, setBusy) = useState<String?>(null)
         val (error, setError) = useState<String?>(null)
-        useEffect(props.dir?.id) {
+        useEffect(props.folder?.id) {
             setBusy(null)
             setError(null)
         }
 
-        fun run(moveFiles: Boolean) {
-            setBusy(moveFiles)
+        fun run(mode: String) {
+            setBusy(mode)
             AppScope.launch {
-                setError(props.onDelete(moveFiles))
+                setError(props.onDelete(mode))
                 setBusy(null)
             }
         }
         Modal {
-            open = props.dir != null
-            title = t("knowledge.delete-folder-title", "Delete “{name}”?", "name" to (props.dir?.name ?: ""))
+            open = props.folder != null
+            title = t("knowledge.delete-folder-title", "Delete “{name}”?", "name" to (props.folder?.name ?: ""))
             onClose = props.onClose
             testId = "knowledge-delete-folder-dialog"
             footer =
@@ -314,18 +330,18 @@ val DeleteFolderDialog =
                     }
                     Button {
                         variant = ButtonVariant.Secondary
-                        loading = busy == true
-                        disabled = busy == false
+                        loading = busy == "keep_files"
+                        disabled = busy == "delete_files"
                         testId = "knowledge-delete-folder-keep"
-                        onClick = { run(true) }
+                        onClick = { run("keep_files") }
                         +t("knowledge.keep-files", "Keep files")
                     }
                     Button {
                         variant = ButtonVariant.Danger
-                        loading = busy == false
-                        disabled = busy == true
+                        loading = busy == "delete_files"
+                        disabled = busy == "keep_files"
                         testId = "knowledge-delete-folder-all"
-                        onClick = { run(false) }
+                        onClick = { run("delete_files") }
                         +t("knowledge.delete-all", "Delete with files")
                     }
                 }
@@ -343,288 +359,3 @@ val DeleteFolderDialog =
             }
         }
     }
-
-/** Where a folder sync is. */
-private sealed interface SyncPhase {
-    data class Reading(
-        val done: Int,
-        val total: Int,
-    ) : SyncPhase
-
-    data class Review(
-        val diff: SyncDiff,
-    ) : SyncPhase
-
-    data class Applying(
-        val step: String,
-    ) : SyncPhase
-
-    data class Done(
-        val summary: String,
-        val failed: Int,
-    ) : SyncPhase
-
-    data class Failed(
-        val error: String,
-    ) : SyncPhase
-}
-
-external interface SyncDialogProps : Props {
-    var kb: KnowledgeBase
-
-    /** The picked folder's files (null = closed). */
-    var files: List<LocalFile>?
-    var onClose: () -> Unit
-}
-
-/**
- * Make the base mirror a folder on this computer: new and changed files are uploaded, files and folders that are no
- * longer in the folder are removed. The server compares checksums, so unchanged files aren't sent again.
- */
-val SyncDialog =
-    FC<SyncDialogProps>("KnowledgeSyncDialog") { props ->
-        val files = props.files
-        val kbId = props.kb.id
-        val (phase, setPhase) = useState<SyncPhase?>(null)
-        val (local, setLocal) = useState<Map<Pair<String, String>, LocalFile>>(emptyMap())
-        val folder = files?.firstOrNull()?.relativePath?.substringBefore('/')
-
-        useEffect(files) {
-            if (files == null) {
-                setPhase(null)
-                return@useEffect
-            }
-            val wanted = files.filterNot { KnowledgeLogic.skipped(it.relativePath) }
-            setPhase(SyncPhase.Reading(0, wanted.size))
-            try {
-                val byKey = LinkedHashMap<Pair<String, String>, LocalFile>()
-                val manifest =
-                    wanted.mapIndexed { i, f ->
-                        val path = KnowledgeLogic.dirOf(f.relativePath, dropTop = true)
-                        byKey[path to f.name] = f
-                        val sum = FilePicking.sha256(f.file)
-                        setPhase(SyncPhase.Reading(i + 1, wanted.size))
-                        SyncManifestEntry(f.name, path, sum, f.size)
-                    }
-                setLocal(byKey)
-                setPhase(SyncPhase.Review(KnowledgeApi.syncDiff(kbId, manifest)))
-            } catch (e: ApiError) {
-                setPhase(SyncPhase.Failed(KnowledgeLogic.message(e)))
-            } catch (e: Throwable) {
-                setPhase(SyncPhase.Failed(e.message ?: t("knowledge.read-failed", "Couldn't read the folder.")))
-            }
-        }
-
-        fun apply(diff: SyncDiff) {
-            AppScope.launch {
-                try {
-                    setPhase(SyncPhase.Applying(t("knowledge.sync-folders", "Creating folders…")))
-                    val resolver = FolderResolver(kbId, null, diff.directoryMap)
-                    for (path in KnowledgeLogic.foldersNeeded(diff.mkdir)) resolver.resolve(path)
-                    val toSend = diff.added.map { it.path to it.filename } + diff.modified.map { it.path to it.filename }
-                    setPhase(SyncPhase.Applying(t("knowledge.sync-uploading", "Uploading {n}…", "n" to KnowledgeLogic.files(toSend.size))))
-                    val keyOf = HashMap<Pair<String, String>, String>()
-                    for ((path, list) in toSend.groupBy { it.first }) {
-                        val dirId = resolver.resolve(path)
-                        val picked = list.mapNotNull { k -> local[k]?.let { k to it } }
-                        val keys = KnowledgeUploads.enqueue(kbId, dirId, picked.map { (_, f) -> PickedFile(f.file, f.name, path, f.size) })
-                        picked.zip(keys).forEach { (p, key) -> keyOf[p.first] = key }
-                    }
-                    val results = KnowledgeUploads.await(keyOf.values.toList())
-                    val ok = keyOf.filterValues { results[it] == true }.keys
-                    setPhase(SyncPhase.Applying(t("knowledge.sync-cleaning", "Removing what's gone…")))
-                    val stale = diff.modified.filter { (it.path to it.filename) in ok }.map { it.staleFileId }
-                    val gone = diff.deleted.map { it.fileId }
-                    if (stale.isNotEmpty() || gone.isNotEmpty() || diff.rmdir.isNotEmpty()) {
-                        KnowledgeApi.syncCleanup(kbId, stale + gone, diff.rmdir)
-                    }
-                    KnowledgeChanges.bump()
-                    val added = diff.added.count { (it.path to it.filename) in ok }
-                    val failed = keyOf.size - ok.size
-                    setPhase(
-                        SyncPhase.Done(
-                            t(
-                                "knowledge.sync-done",
-                                "{added} added, {updated} updated, {removed} removed.",
-                                "added" to added,
-                                "updated" to stale.size,
-                                "removed" to gone.size,
-                            ),
-                            failed,
-                        ),
-                    )
-                } catch (e: ApiError) {
-                    KnowledgeChanges.bump()
-                    setPhase(SyncPhase.Failed(KnowledgeLogic.message(e)))
-                }
-            }
-        }
-
-        val ph = phase
-        Modal {
-            open = files != null
-            title = t("knowledge.sync-title", "Sync with “{name}”", "name" to (folder ?: ""))
-            onClose = props.onClose
-            locked = ph is SyncPhase.Applying
-            testId = "knowledge-sync-dialog"
-            footer =
-                Fragment.create {
-                    when (ph) {
-                        is SyncPhase.Review -> {
-                            if (KnowledgeLogic.syncIsNoop(ph.diff)) {
-                                Button {
-                                    variant = ButtonVariant.Secondary
-                                    testId = "knowledge-sync-close"
-                                    onClick = props.onClose
-                                    +t("knowledge.close", "Close")
-                                }
-                            } else {
-                                Button {
-                                    variant = ButtonVariant.Ghost
-                                    onClick = props.onClose
-                                    +t("knowledge.cancel", "Cancel")
-                                }
-                                Button {
-                                    variant = if (ph.diff.deleted.isEmpty()) ButtonVariant.Primary else ButtonVariant.Danger
-                                    testId = "knowledge-sync-apply"
-                                    onClick = { apply(ph.diff) }
-                                    +t("knowledge.sync-apply", "Sync")
-                                }
-                            }
-                        }
-
-                        is SyncPhase.Applying -> {
-                            Button {
-                                variant = ButtonVariant.Primary
-                                loading = true
-                                +t("knowledge.syncing", "Syncing")
-                            }
-                        }
-
-                        else -> {
-                            Button {
-                                variant = ButtonVariant.Secondary
-                                testId = "knowledge-sync-close"
-                                onClick = props.onClose
-                                +t("knowledge.close", "Close")
-                            }
-                        }
-                    }
-                }
-            div {
-                className = cx("knowledge-sync")
-                asDynamic()["data-testid"] = "knowledge-sync-body"
-                when (ph) {
-                    null -> {}
-
-                    is SyncPhase.Reading -> {
-                        loadingRow(
-                            t("knowledge.sync-reading", "Comparing {done} of {total} files…", "done" to ph.done, "total" to ph.total),
-                        )
-                    }
-
-                    is SyncPhase.Review -> {
-                        val d = ph.diff
-                        p {
-                            className = cx("knowledge-sync-summary")
-                            asDynamic()["data-testid"] = "knowledge-sync-summary"
-                            val noop = KnowledgeLogic.syncIsNoop(d)
-                            +(if (noop) t("knowledge.sync-noop", "Already in sync. Nothing to change.") else KnowledgeLogic.syncSummary(d))
-                        }
-                        syncList(
-                            t("knowledge.sync-new", "New"),
-                            d.added.map { KnowledgeLogic.joinPath(it.path, it.filename) },
-                            IconName.Plus,
-                        )
-                        syncList(
-                            t("knowledge.sync-changed", "Changed"),
-                            d.modified.map { KnowledgeLogic.joinPath(it.path, it.filename) },
-                            IconName.Refresh,
-                        )
-                        syncList(
-                            t("knowledge.sync-removed", "Removed from the knowledge base"),
-                            d.deleted.map { it.filename },
-                            IconName.Trash,
-                        )
-                        if (d.deleted.isNotEmpty() || d.rmdir.isNotEmpty()) {
-                            Notice {
-                                kind = NoticeKind.Warn
-                                +t(
-                                    "knowledge.sync-warn",
-                                    "Files and folders that aren't in “{name}” are removed from this knowledge base.",
-                                    "name" to (folder ?: ""),
-                                )
-                            }
-                        }
-                    }
-
-                    is SyncPhase.Applying -> {
-                        loadingRow(ph.step)
-                    }
-
-                    is SyncPhase.Done -> {
-                        Notice {
-                            kind = if (ph.failed > 0) NoticeKind.Warn else NoticeKind.Info
-                            span {
-                                asDynamic()["data-testid"] = "knowledge-sync-done"
-                                +t("knowledge.sync-finished", "Synced. {summary}", "summary" to ph.summary)
-                                if (ph.failed > 0) {
-                                    +" "
-                                    +t(
-                                        "knowledge.sync-failed-n",
-                                        "{n} couldn't be added; see the list below the files.",
-                                        "n" to KnowledgeLogic.files(ph.failed),
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    is SyncPhase.Failed -> {
-                        Notice {
-                            kind = NoticeKind.Error
-                            +ph.error
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-private fun react.ChildrenBuilder.syncList(
-    title: String,
-    names: List<String>,
-    icon: IconName,
-) {
-    if (names.isEmpty()) return
-    div {
-        className = cx("knowledge-sync-group")
-        div {
-            className = cx("ui-section-label")
-            +title
-            span {
-                className = cx("count")
-                +names.size.toString()
-            }
-        }
-        ul {
-            className = cx("knowledge-sync-list")
-            for (n in names.take(8)) {
-                li {
-                    key = react.Key(n)
-                    Icon { name = icon }
-                    span {
-                        className = cx("truncate")
-                        +n
-                    }
-                }
-            }
-            if (names.size > 8) {
-                li {
-                    className = cx("knowledge-hint")
-                    +t("knowledge.and-more", "and {n} more", "n" to (names.size - 8))
-                }
-            }
-        }
-    }
-}

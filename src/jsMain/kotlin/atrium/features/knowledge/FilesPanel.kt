@@ -1,13 +1,25 @@
 package atrium.features.knowledge
 
-import atrium.core.api.ApiError
 import atrium.core.format.Format
 import atrium.core.i18n.t
 import atrium.core.nav.Link
 import atrium.core.nav.Nav
+import atrium.core.realtime.Realtime
+import atrium.core.realtime.RealtimeEvents
+import atrium.core.server.ApiProblem
+import atrium.core.server.FileStatus
+import atrium.core.server.KnowledgeBase
+import atrium.core.server.KnowledgeFile
+import atrium.core.server.KnowledgeFileUpdate
+import atrium.core.server.KnowledgeFilesRemove
+import atrium.core.server.KnowledgeFolder
+import atrium.core.server.KnowledgeFolderCreate
+import atrium.core.server.KnowledgeFolderUpdate
+import atrium.core.server.Server
 import atrium.core.state.AppScope
 import atrium.core.state.useStore
 import atrium.core.state.useStoreSelect
+import atrium.core.state.useSyncEffect
 import atrium.core.ui.Button
 import atrium.core.ui.ButtonSize
 import atrium.core.ui.ButtonVariant
@@ -17,6 +29,7 @@ import atrium.core.ui.Icon
 import atrium.core.ui.IconButton
 import atrium.core.ui.IconName
 import atrium.core.ui.MenuButton
+import atrium.core.ui.MenuEntry
 import atrium.core.ui.MenuItem
 import atrium.core.ui.MenuSeparator
 import atrium.core.ui.Notice
@@ -25,6 +38,8 @@ import atrium.core.ui.SelectField
 import atrium.core.ui.SelectOption
 import atrium.core.ui.Skeleton
 import atrium.core.ui.Spinner
+import atrium.core.ui.Tag
+import atrium.core.ui.TagTone
 import atrium.core.ui.TextField
 import atrium.core.ui.ToastKind
 import atrium.core.ui.cx
@@ -48,114 +63,212 @@ import web.html.ButtonType
 import web.html.HTMLInputElement
 import web.html.InputType
 import web.html.button
+import web.html.checkbox
 import web.html.file
 
 external interface FilesPanelProps : Props {
     var kb: KnowledgeBase
     var writable: Boolean
 
-    /** The folder being viewed (`?dir=`), null = the root. */
-    var dirId: String?
+    /** The folder being viewed (`?folder=`), null = the root. */
+    var folderId: String?
 }
 
-/** Queue local files (possibly from a folder) under [baseDirId], creating the folders they came from. */
-suspend fun uploadLocal(
-    kbId: String,
-    baseDirId: String?,
-    files: List<LocalFile>,
-): Int {
-    val wanted = files.filterNot { KnowledgeLogic.skipped(it.relativePath) }
-    if (wanted.isEmpty()) return 0
-    val resolver = FolderResolver(kbId, baseDirId)
-    val byDir = wanted.groupBy { KnowledgeLogic.dirOf(it.relativePath) }
-    for (path in KnowledgeLogic.foldersNeeded(byDir.keys)) resolver.resolve(path)
-    if (byDir.keys.any { it.isNotEmpty() }) KnowledgeChanges.bump()
-    for ((dir, list) in byDir) {
-        KnowledgeUploads.enqueue(kbId, resolver.resolve(dir), list.map { PickedFile(it.file, it.name, dir, it.size) })
-    }
-    return wanted.size
+/** File sorts (`sort` of `GET …/files`). */
+private val FILE_SORTS =
+    listOf(SelectOption("name", "Name"), SelectOption("-updatedAt", "Last updated"), SelectOption("-createdAt", "Newest"))
+
+private const val FILE_PAGE = 100
+
+/** What a dialog of the panel works on. */
+private sealed interface Editing {
+    data object NewFolder : Editing
+
+    data class RenameFolder(
+        val folder: KnowledgeFolder,
+    ) : Editing
+
+    data class MoveFolder(
+        val folder: KnowledgeFolder,
+    ) : Editing
+
+    data class DeleteFolder(
+        val folder: KnowledgeFolder,
+    ) : Editing
+
+    data class RenameFile(
+        val file: KnowledgeFile,
+    ) : Editing
+
+    data class MoveFile(
+        val file: KnowledgeFile,
+    ) : Editing
+
+    data class RemoveFiles(
+        val files: List<KnowledgeFile>,
+    ) : Editing
+
+    data class ViewFile(
+        val file: KnowledgeFile,
+    ) : Editing
 }
 
-/** A base's files: folders and breadcrumbs, uploads with their status, search, and file and folder actions. */
+/**
+ * A base's files: folders and breadcrumbs, uploads (files, folders, drag and drop) with progress, the processing status
+ * of each file live over realtime (`knowledge.file_changed` on `knowledge:<id>`; `status=active` polled every 2 s only
+ * while uploads run), search across folders, and file and folder actions.
+ */
 val FilesPanel =
     FC<FilesPanelProps>("KnowledgeFilesPanel") { props ->
         val kb = props.kb
         val writable = props.writable
-        val dirId = props.dirId
-        val changes = useStore(KnowledgeChanges)
+        val folderId = props.folderId
         val uploads = useStoreSelect(KnowledgeUploads) { list -> list.filter { it.kbId == kb.id } }
+        val landed = useStore(KnowledgeUploads.landed)
+        val inFlight = uploads.count { it.state != UploadState.Failed }
         val (query, setQuery) = useState("")
-        val (sort, setSort) = useState(KbSort.Name)
-        val (page, setPage) = useState<KbFilePage?>(null)
-        val (items, setItems) = useState<List<KbFile>>(emptyList())
-        val (pageNo, setPageNo) = useState(1)
+        val (sort, setSort) = useState("name")
+        val (tree, setTree) = useState<FolderTree?>(null)
+        val (foldersVersion, setFoldersVersion) = useState(0)
+        val (rows, setRows) = useState<List<KnowledgeFile>?>(null)
+        val (total, setTotal) = useState(0)
+        val (cursor, setCursor) = useState<String?>(null)
         val (loadingMore, setLoadingMore) = useState(false)
         val (error, setError) = useState<String?>(null)
-        val (version, setVersion) = useState(0)
-        val (serverPending, setServerPending) = useState<List<KbFile>>(emptyList())
+        val (filesVersion, setFilesVersion) = useState(0)
+        val (selected, setSelected) = useState<Set<String>>(emptySet())
         val (dragging, setDragging) = useState(false)
-        val (newFolder, setNewFolder) = useState(false)
-        val (renaming, setRenaming) = useState<KbDirectory?>(null)
-        val (deletingDir, setDeletingDir) = useState<KbDirectory?>(null)
-        val (removing, setRemoving) = useState<KbFile?>(null)
-        val (removeBusy, setRemoveBusy) = useState(false)
-        val (viewing, setViewing) = useState<KbFile?>(null)
-        val (moving, setMoving) = useState<KbFile?>(null)
+        val (editing, setEditing) = useState<Editing?>(null)
+        val (busy, setBusy) = useState(false)
+        val (activeCount, setActiveCount) = useState(0)
+        val rowsRef = useRef<List<KnowledgeFile>>(null)
+        rowsRef.current = rows
         val fileInput = useRef<HTMLInputElement>(null)
         val folderInput = useRef<HTMLInputElement>(null)
-
-        // The hidden pickers are remounted after each pick (a fresh element), so picking again always fires `change`.
         val (pickerKey, setPickerKey) = useState(0)
-        val searching = query.isNotBlank()
+        val q = KnowledgeLogic.searchable(query)
+        val searching = q != null
+        val missingFolder = tree != null && folderId != null && tree[folderId] == null
 
-        fun reload() = setVersion(version + 1)
+        /** The folder the list shows (`""` = root) or null while searching every folder. */
+        val scope: String? = if (searching) null else (folderId ?: "")
+
+        fun refetchFiles() = setFilesVersion { it + 1 }
+
+        fun refetchFolders() = setFoldersVersion { it + 1 }
 
         useEffect(pickerKey, writable) {
             folderInput.current?.asDynamic()?.webkitdirectory = true
         }
 
-        useEffect(kb.id, dirId, query, sort, version, changes) {
-            if (searching) delay(250)
+        useEffect(kb.id, foldersVersion) {
+            if (foldersVersion > 0) delay(150)
             try {
-                val p = KnowledgeApi.files(kb.id, if (searching) null else (dirId ?: ""), query, sort, 1)
-                setPage(p)
-                setItems(p.items)
-                setPageNo(1)
-                setError(null)
-            } catch (e: ApiError) {
+                setTree(FolderTree(Server.knowledge.listKnowledgeFolders(kb.id).items))
+            } catch (e: ApiProblem) {
                 setError(KnowledgeLogic.message(e))
-                setPage(KbFilePage())
-                setItems(emptyList())
             }
         }
 
-        // Files still being processed for this base (also those uploaded from another tab, or before a reload).
-        useEffect(kb.id, changes, uploads.size) {
-            var seen = emptySet<String>()
+        useEffect(kb.id, folderId, q, sort, filesVersion, landed, tree == null, missingFolder) {
+            if (tree == null || missingFolder) return@useEffect
+            if (q != null) {
+                delay(250)
+            } else if (filesVersion > 0 || landed > 0) {
+                delay(150)
+            }
+            try {
+                val page =
+                    Server.knowledge.listKnowledgeFiles(
+                        kb.id,
+                        limit = FILE_PAGE,
+                        q = q,
+                        folderId = if (searching) null else (folderId ?: "root"),
+                        sort = sort,
+                    )
+                setRows(page.items)
+                setTotal(page.total)
+                setCursor(page.nextCursor)
+                setError(null)
+                setSelected { s -> s.filter { id -> page.items.any { it.fileId == id } }.toSet() }
+            } catch (e: ApiProblem) {
+                setError(KnowledgeLogic.message(e))
+                setRows(emptyList())
+            }
+        }
+
+        // Live status: file changes, folder and file-set changes; a reconnect refetches (events are not replayed).
+        useSyncEffect(kb.id, scope) {
+            val offs =
+                listOf(
+                    Realtime.subscribe("knowledge:${kb.id}") { e ->
+                        when (e.event) {
+                            RealtimeEvents.KnowledgeFileChanged.name -> {
+                                val ev = e.decode(RealtimeEvents.KnowledgeFileChanged)
+                                val current = rowsRef.current
+                                if (current != null) {
+                                    val r = KnowledgeLogic.applyFileChanged(current, ev, scope)
+                                    setRows(r.rows)
+                                    if (r.refetch) refetchFiles()
+                                }
+                            }
+
+                            RealtimeEvents.KnowledgeChanged.name -> {
+                                val change = e.decode(RealtimeEvents.KnowledgeChanged).change
+                                if (change == "folders" || change == "files") refetchFolders()
+                                if (change == "files" || change == "reindex") refetchFiles()
+                            }
+                        }
+                    },
+                    Realtime.onReconnect {
+                        refetchFolders()
+                        refetchFiles()
+                    },
+                )
+            ({ offs.forEach { it() } })
+        }
+
+        // While uploads run: poll the active files every 2 s (Rule 17) and merge their status.
+        useEffect(kb.id, inFlight > 0) {
+            if (inFlight == 0) return@useEffect
             while (true) {
-                val pending =
-                    try {
-                        KnowledgeApi.pending(kb.id)
-                    } catch (_: ApiError) {
-                        emptyList()
+                try {
+                    val active = Server.knowledge.listKnowledgeFiles(kb.id, limit = FILE_PAGE, status = "active")
+                    setActiveCount(active.total)
+                    val current = rowsRef.current
+                    if (current != null) {
+                        val r = KnowledgeLogic.applyActive(current, active.items)
+                        setRows(r.rows)
+                        if (r.refetch) refetchFiles()
                     }
-                setServerPending(pending)
-                val ids = pending.map { it.id }.toSet()
-                if ((seen - ids).isNotEmpty()) setVersion { it + 1 }
-                seen = ids
-                if (ids.isEmpty()) break
+                } catch (_: ApiProblem) {
+                    // The next poll (or a realtime event) catches up.
+                }
                 delay(2000)
             }
         }
+        useEffect(inFlight) {
+            if (inFlight == 0) setActiveCount(0)
+        }
 
         fun loadMore() {
+            val c = cursor ?: return
             setLoadingMore(true)
             AppScope.launch {
                 try {
-                    val next = KnowledgeApi.files(kb.id, if (searching) null else (dirId ?: ""), query, sort, pageNo + 1)
-                    setItems { old -> (old + next.items).distinctBy { it.id } }
-                    setPageNo(pageNo + 1)
-                } catch (e: ApiError) {
+                    val next =
+                        Server.knowledge.listKnowledgeFiles(
+                            kb.id,
+                            cursor = c,
+                            limit = FILE_PAGE,
+                            q = q,
+                            folderId = if (searching) null else (folderId ?: "root"),
+                            sort = sort,
+                        )
+                    setRows { old -> (old.orEmpty() + next.items).distinctBy { it.fileId } }
+                    setCursor(next.nextCursor)
+                    setTotal(next.total)
+                } catch (e: ApiProblem) {
                     toast(KnowledgeLogic.message(e), ToastKind.Error)
                 }
                 setLoadingMore(false)
@@ -164,43 +277,72 @@ val FilesPanel =
 
         fun addLocal(files: List<LocalFile>) {
             if (files.isEmpty()) return
+            val plan = KnowledgeLogic.planUpload(files.map { it.picked() })
+            if (plan.uploads.isEmpty()) {
+                toast(t("knowledge.nothing-to-add", "Nothing to add: hidden files are skipped."), ToastKind.Info)
+                return
+            }
             AppScope.launch {
                 try {
-                    val n = uploadLocal(kb.id, dirId, files)
-                    if (n == 0) toast(t("knowledge.nothing-to-add", "Nothing to add: hidden files are skipped."), ToastKind.Info)
-                } catch (e: ApiError) {
+                    val resolver = FolderResolver(kb.id, folderId, tree?.all.orEmpty())
+                    val ids = resolver.resolveAll(plan.folders)
+                    if (resolver.made > 0) refetchFolders()
+                    KnowledgeUploads.enqueue(
+                        kb.id,
+                        plan.uploads.map { u -> UploadRequest(files[u.index].blob, u.name, ids[u.folderPath] ?: folderId) },
+                    )
+                } catch (e: ApiProblem) {
                     toast(KnowledgeLogic.message(e), ToastKind.Error)
                 }
             }
         }
 
-        fun openDir(id: String?) {
+        fun openFolder(id: String?) {
             setQuery("")
-            Nav.go("/workspace/knowledge/${kb.id}" + (id?.let { "?dir=$it" } ?: ""))
+            setSelected(emptySet())
+            Nav.go("/workspace/knowledge/${kb.id}" + (id?.let { "?folder=$it" } ?: ""))
         }
 
-        fun removeFile(f: KbFile) {
-            setRemoveBusy(true)
+        fun reindexFile(f: KnowledgeFile) {
             AppScope.launch {
                 try {
-                    KnowledgeApi.removeFile(kb.id, f.id)
-                    toast(t("knowledge.file-removed", "Removed “{name}”", "name" to f.name), ToastKind.Ok)
-                    setItems { list -> list.filterNot { it.id == f.id } }
-                    reload()
-                } catch (e: ApiError) {
+                    val updated = Server.knowledge.reindexKnowledgeFile(kb.id, f.fileId)
+                    setRows { old -> old?.map { if (it.fileId == updated.fileId) updated else it } }
+                    toast(t("knowledge.file-reindexing", "Reading “{name}” again", "name" to f.name), ToastKind.Ok)
+                } catch (e: ApiProblem) {
                     toast(KnowledgeLogic.message(e), ToastKind.Error)
                 }
-                setRemoveBusy(false)
-                setRemoving(null)
             }
         }
 
-        val p = page
-        val dirs = if (searching) emptyList() else p?.directories.orEmpty()
-        val crumbs = p?.breadcrumbs.orEmpty()
-        val localIds = uploads.mapNotNull { it.fileId }.toSet()
-        val otherPending = serverPending.filter { it.id !in localIds && items.none { f -> f.id == it.id } }
-        val total = p?.total ?: 0
+        fun removeFiles(list: List<KnowledgeFile>) {
+            setBusy(true)
+            AppScope.launch {
+                try {
+                    if (list.size == 1) {
+                        Server.knowledge.removeKnowledgeFile(kb.id, list[0].fileId)
+                        toast(t("knowledge.file-removed", "Removed “{name}”", "name" to list[0].name), ToastKind.Ok)
+                    } else {
+                        val r = Server.knowledge.removeKnowledgeFiles(kb.id, KnowledgeFilesRemove(list.map { it.fileId }))
+                        toast(t("knowledge.files-removed", "Removed {n}", "n" to KnowledgeLogic.files(r.removed)), ToastKind.Ok)
+                    }
+                    val ids = list.map { it.fileId }.toSet()
+                    setRows { old -> old?.filterNot { it.fileId in ids } }
+                    setSelected(emptySet())
+                    setEditing(null)
+                    refetchFiles()
+                    refetchFolders()
+                } catch (e: ApiProblem) {
+                    toast(KnowledgeLogic.message(e), ToastKind.Error)
+                }
+                setBusy(false)
+            }
+        }
+
+        val shownRows = rows.orEmpty()
+        val folders = if (searching || tree == null) emptyList() else tree.children(folderId)
+        val crumbs = tree?.breadcrumb(folderId).orEmpty()
+        val selectedRows = shownRows.filter { it.fileId in selected }
 
         section {
             className = cx("knowledge-files", "knowledge-files--drop".takeIf { dragging })
@@ -231,7 +373,7 @@ val FilesPanel =
                         AppScope.launch {
                             try {
                                 addLocal(FilePicking.walk(entries))
-                            } catch (err: Throwable) {
+                            } catch (_: Throwable) {
                                 toast(t("knowledge.drop-failed", "Couldn't read what was dropped."), ToastKind.Error)
                             }
                         }
@@ -256,14 +398,10 @@ val FilesPanel =
                 SelectField {
                     label = t("knowledge.sort-files", "Sort files by")
                     hideLabel = true
-                    value = sort.id
-                    options =
-                        listOf(
-                            SelectOption(KbSort.Name.id, "Name A–Z"),
-                            SelectOption(KbSort.Updated.id, "Last updated"),
-                            SelectOption(KbSort.Created.id, "Newest first"),
-                        )
-                    onChange = { setSort(KbSort.parse(it)) }
+                    value = sort
+                    inputId = "knowledge-files-sort"
+                    options = FILE_SORTS
+                    onChange = { setSort(it) }
                 }
                 if (writable) {
                     div {
@@ -281,14 +419,17 @@ val FilesPanel =
                             icon = IconName.Plus
                             size = ButtonSize.Sm
                             testId = "knowledge-add-menu"
-                            this.items =
+                            items =
                                 listOf(
-                                    MenuItem(t("knowledge.upload-folder", "Upload a folder…"), {
-                                        folderInput.current?.asDynamic()?.click()
-                                    }, IconName.Upload, testId = "knowledge-add-folder"),
+                                    MenuItem(
+                                        t("knowledge.upload-folder", "Upload a folder…"),
+                                        { folderInput.current?.asDynamic()?.click() },
+                                        IconName.Upload,
+                                        testId = "knowledge-add-folder",
+                                    ),
                                     MenuItem(
                                         t("knowledge.new-folder", "New folder"),
-                                        { setNewFolder(true) },
+                                        { setEditing(Editing.NewFolder) },
                                         IconName.Folder,
                                         testId = "knowledge-new-folder",
                                     ),
@@ -307,8 +448,7 @@ val FilesPanel =
                         +t("knowledge.results", "Results in every folder")
                     }
                 } else {
-                    val atRoot = dirId == null
-                    if (atRoot) {
+                    if (folderId == null) {
                         span {
                             className = cx("knowledge-crumb-here")
                             asDynamic()["aria-current"] = "page"
@@ -327,7 +467,7 @@ val FilesPanel =
                             key = react.Key("sep-${b.id}")
                             className = cx("knowledge-crumb-sep")
                             ariaHidden = true
-                            +"/"
+                            +"›"
                         }
                         if (i == crumbs.lastIndex) {
                             span {
@@ -339,7 +479,7 @@ val FilesPanel =
                         } else {
                             Link {
                                 key = react.Key(b.id)
-                                to = "/workspace/knowledge/${kb.id}?dir=${b.id}"
+                                to = "/workspace/knowledge/${kb.id}?folder=${b.id}"
                                 className = cx("knowledge-crumb")
                                 +b.name
                             }
@@ -347,7 +487,7 @@ val FilesPanel =
                     }
                 }
                 span { className = cx("spacer") }
-                if (p != null) {
+                if (rows != null) {
                     span {
                         className = cx("knowledge-files-count")
                         asDynamic()["data-testid"] = "knowledge-files-count"
@@ -362,10 +502,6 @@ val FilesPanel =
                                 }
                             }
 
-                            dirs.isNotEmpty() -> {
-                                t("knowledge.files-here", "{files} here", "files" to KnowledgeLogic.files(total))
-                            }
-
                             else -> {
                                 KnowledgeLogic.files(total)
                             }
@@ -373,7 +509,16 @@ val FilesPanel =
                     }
                 }
             }
-            if (uploads.isNotEmpty() || otherPending.isNotEmpty()) {
+            if (activeCount > 0) {
+                div {
+                    className = cx("knowledge-active")
+                    asDynamic()["data-testid"] = "knowledge-active"
+                    asDynamic()["aria-live"] = "polite"
+                    Spinner { small = true }
+                    span { +t("knowledge.active", "{n} being read", "n" to KnowledgeLogic.files(activeCount)) }
+                }
+            }
+            if (uploads.isNotEmpty()) {
                 ul {
                     className = cx("knowledge-uploads")
                     asDynamic()["aria-label"] = t("knowledge.in-progress", "Uploads")
@@ -382,56 +527,74 @@ val FilesPanel =
                     for (u in uploads) {
                         li {
                             key = react.Key(u.key)
-                            UploadRow { item = u }
-                        }
-                    }
-                    for (f in otherPending) {
-                        li {
-                            key = react.Key(f.id)
-                            div {
-                                className = cx("knowledge-row", "knowledge-upload")
-                                asDynamic()["data-testid"] = "knowledge-upload"
-                                Spinner { small = true }
-                                span {
-                                    className = cx("knowledge-row-name", "truncate")
-                                    +f.name
-                                }
-                                span {
-                                    className = cx("knowledge-upload-state")
-                                    +t("knowledge.processing", "Reading the text…")
-                                }
+                            UploadRow {
+                                item = u
+                                folderPath = tree?.pathOf(u.folderId).orEmpty()
                             }
                         }
                     }
                 }
             }
+            if (selectedRows.isNotEmpty() && writable) {
+                div {
+                    className = cx("knowledge-selection")
+                    asDynamic()["data-testid"] = "knowledge-selection"
+                    span { +t("knowledge.n-selected", "{n} selected", "n" to selectedRows.size) }
+                    Button {
+                        variant = ButtonVariant.Danger
+                        size = ButtonSize.Sm
+                        icon = IconName.Trash
+                        testId = "knowledge-remove-selected"
+                        onClick = { setEditing(Editing.RemoveFiles(selectedRows)) }
+                        +t("knowledge.remove", "Remove")
+                    }
+                    Button {
+                        variant = ButtonVariant.Ghost
+                        size = ButtonSize.Sm
+                        onClick = { setSelected(emptySet()) }
+                        +t("knowledge.clear-selection", "Clear selection")
+                    }
+                }
+            }
             when {
-                error != null -> {
+                missingFolder -> {
+                    EmptyState {
+                        icon = IconName.Folder
+                        title = t("knowledge.folder-missing", "This folder no longer exists")
+                        Button {
+                            variant = ButtonVariant.Secondary
+                            onClick = { openFolder(null) }
+                            +t("knowledge.all-files", "All files")
+                        }
+                    }
+                }
+
+                error != null && rows.isNullOrEmpty() -> {
                     Notice {
                         kind = NoticeKind.Error
                         +t("knowledge.files-failed", "Couldn't load the files: {error}", "error" to error)
                     }
                 }
 
-                p == null -> {
+                rows == null -> {
                     Skeleton { lines = 5 }
                 }
 
-                dirs.isEmpty() && items.isEmpty() -> {
-                    if (uploads.isEmpty() && otherPending.isEmpty()) {
+                folders.isEmpty() && shownRows.isEmpty() -> {
+                    if (uploads.isEmpty()) {
                         EmptyState {
                             icon =
                                 if (searching) {
                                     IconName.Search
-                                } else if (dirId != null) {
+                                } else if (folderId != null) {
                                     IconName.Folder
                                 } else {
                                     IconName.Book
                                 }
                             title =
                                 when {
-                                    searching -> t("knowledge.files-no-match", "No file matches “{q}”", "q" to query.trim())
-                                    dirId != null -> t("knowledge.folder-empty", "This folder is empty")
+                                    searching -> t("knowledge.files-no-match", "No file matches “{q}”", "q" to q)
+                                    folderId != null -> t("knowledge.folder-empty", "This folder is empty")
                                     else -> t("knowledge.files-empty", "No files yet")
                                 }
                             body =
@@ -460,38 +623,54 @@ val FilesPanel =
                     ul {
                         className = cx("knowledge-list")
                         asDynamic()["data-testid"] = "knowledge-file-list"
-                        for (d in dirs) {
+                        for (d in folders) {
                             li {
                                 key = react.Key("d-${d.id}")
                                 div {
                                     className = cx("knowledge-row", "knowledge-row--dir")
                                     asDynamic()["data-testid"] = "knowledge-dir"
+                                    asDynamic()["data-name"] = d.name
                                     button {
                                         type = ButtonType.button
                                         className = cx("knowledge-row-main")
-                                        onClick = { openDir(d.id) }
+                                        onClick = { openFolder(d.id) }
                                         Icon { name = IconName.Folder }
                                         span {
                                             className = cx("knowledge-row-name", "truncate")
                                             +d.name
                                         }
                                     }
+                                    span {
+                                        className = cx("knowledge-row-meta")
+                                        val subs = tree?.children(d.id)?.size ?: 0
+                                        +listOfNotNull(
+                                            KnowledgeLogic.files(d.fileCount),
+                                            subs.takeIf { it > 0 }?.let { if (it == 1) "1 folder" else "$it folders" },
+                                        ).joinToString(" · ")
+                                    }
                                     if (writable) {
                                         MenuButton {
                                             label = t("knowledge.folder-actions", "Actions for {name}", "name" to d.name)
                                             size = ButtonSize.Sm
                                             testId = "knowledge-dir-menu"
-                                            this.items =
+                                            items =
                                                 listOf(
                                                     MenuItem(
                                                         t("knowledge.rename", "Rename"),
-                                                        { setRenaming(d) },
+                                                        { setEditing(Editing.RenameFolder(d)) },
                                                         IconName.Pencil,
                                                         testId = "knowledge-dir-rename",
                                                     ),
                                                     MenuItem(
+                                                        t("knowledge.move", "Move to…"),
+                                                        { setEditing(Editing.MoveFolder(d)) },
+                                                        IconName.Folder,
+                                                        testId = "knowledge-dir-move",
+                                                    ),
+                                                    MenuSeparator,
+                                                    MenuItem(
                                                         t("knowledge.delete", "Delete"),
-                                                        { setDeletingDir(d) },
+                                                        { setEditing(Editing.DeleteFolder(d)) },
                                                         IconName.Trash,
                                                         danger = true,
                                                         testId = "knowledge-dir-delete",
@@ -502,72 +681,29 @@ val FilesPanel =
                                 }
                             }
                         }
-                        for (f in items) {
+                        for (f in shownRows) {
                             li {
-                                key = react.Key("f-${f.id}")
-                                div {
-                                    className = cx("knowledge-row")
-                                    asDynamic()["data-testid"] = "knowledge-file"
-                                    button {
-                                        type = ButtonType.button
-                                        className = cx("knowledge-row-main")
-                                        title = t("knowledge.view-text", "View text")
-                                        onClick = { setViewing(f) }
-                                        span {
-                                            className = cx("knowledge-kind")
-                                            ariaHidden = true
-                                            +KnowledgeLogic.kindOf(f.name)
+                                key = react.Key("f-${f.fileId}")
+                                FileRow {
+                                    file = f
+                                    this.writable = writable
+                                    checked = f.fileId in selected
+                                    folderPath = if (searching) tree?.pathOf(f.folderId) else null
+                                    onCheck = { on -> setSelected { s -> if (on) s + f.fileId else s - f.fileId } }
+                                    onAction = { action ->
+                                        when (action) {
+                                            "view" -> setEditing(Editing.ViewFile(f))
+                                            "rename" -> setEditing(Editing.RenameFile(f))
+                                            "move" -> setEditing(Editing.MoveFile(f))
+                                            "reindex" -> reindexFile(f)
+                                            "remove" -> setEditing(Editing.RemoveFiles(listOf(f)))
                                         }
-                                        span {
-                                            className = cx("knowledge-row-name", "truncate")
-                                            +f.name
-                                        }
-                                    }
-                                    span {
-                                        className = cx("knowledge-row-meta")
-                                        +listOfNotNull(f.size?.let { Format.bytes(it) }, Format.age(f.updatedAt)).joinToString(" · ")
-                                    }
-                                    MenuButton {
-                                        label = t("knowledge.file-actions", "Actions for {name}", "name" to f.name)
-                                        size = ButtonSize.Sm
-                                        testId = "knowledge-file-menu"
-                                        this.items =
-                                            buildList {
-                                                add(
-                                                    MenuItem(
-                                                        t("knowledge.view-text", "View text"),
-                                                        { setViewing(f) },
-                                                        IconName.Eye,
-                                                        testId = "knowledge-file-view",
-                                                    ),
-                                                )
-                                                if (writable) {
-                                                    add(
-                                                        MenuItem(
-                                                            t("knowledge.move", "Move to…"),
-                                                            { setMoving(f) },
-                                                            IconName.Folder,
-                                                            testId = "knowledge-file-move",
-                                                        ),
-                                                    )
-                                                    add(MenuSeparator)
-                                                    add(
-                                                        MenuItem(
-                                                            t("knowledge.remove", "Remove"),
-                                                            { setRemoving(f) },
-                                                            IconName.Trash,
-                                                            danger = true,
-                                                            testId = "knowledge-file-remove",
-                                                        ),
-                                                    )
-                                                }
-                                            }
                                     }
                                 }
                             }
                         }
                     }
-                    if (items.size < total) {
+                    if (cursor != null) {
                         div {
                             className = cx("knowledge-more")
                             Button {
@@ -624,135 +760,331 @@ val FilesPanel =
             }
         }
 
+        val ed = editing
         NameDialog {
-            open = newFolder
-            title = t("knowledge.new-folder", "New folder")
-            label = t("knowledge.folder-name", "Folder name")
-            initial = ""
-            confirm = t("knowledge.create", "Create")
-            onClose = { setNewFolder(false) }
-            onSubmit = { name ->
-                // The server only refuses duplicates below the root; check this level for all.
-                if (page?.directories.orEmpty().any { it.name == name }) {
-                    t("knowledge.folder-exists", "A folder with that name is already here.")
+            open = ed == Editing.NewFolder || ed is Editing.RenameFolder || ed is Editing.RenameFile
+            title =
+                when (ed) {
+                    is Editing.RenameFolder -> t("knowledge.rename-folder", "Rename folder")
+                    is Editing.RenameFile -> t("knowledge.rename-file", "Rename file")
+                    else -> t("knowledge.new-folder", "New folder")
+                }
+            label =
+                if (ed is Editing.RenameFile) {
+                    t(
+                        "knowledge.display-name",
+                        "Name in this knowledge base",
+                    )
                 } else {
-                    try {
-                        KnowledgeApi.createDir(kb.id, name, dirId)
-                        setNewFolder(false)
-                        reload()
-                        null
-                    } catch (e: ApiError) {
-                        KnowledgeLogic.message(e).takeUnless { e.status == 400 && !KnowledgeLogic.isDenied(e) }
-                            ?: t("knowledge.folder-exists", "A folder with that name is already here.")
+                    t("knowledge.folder-name", "Folder name")
+                }
+            initial =
+                when (ed) {
+                    is Editing.RenameFolder -> ed.folder.name
+                    is Editing.RenameFile -> ed.file.name
+                    else -> ""
+                }
+            confirm = if (ed == Editing.NewFolder) t("knowledge.create", "Create") else t("knowledge.save", "Save")
+            onClose = { setEditing(null) }
+            onSubmit = { name ->
+                try {
+                    when (ed) {
+                        is Editing.RenameFolder -> {
+                            if (name !=
+                                ed.folder.name
+                            ) {
+                                Server.knowledge.updateKnowledgeFolder(kb.id, ed.folder.id, KnowledgeFolderUpdate(name = name))
+                            }
+                            refetchFolders()
+                        }
+
+                        is Editing.RenameFile -> {
+                            val updated = Server.knowledge.updateKnowledgeFile(kb.id, ed.file.fileId, KnowledgeFileUpdate(name = name))
+                            setRows { old -> old?.map { if (it.fileId == updated.fileId) updated else it } }
+                        }
+
+                        else -> {
+                            Server.knowledge.createKnowledgeFolder(kb.id, KnowledgeFolderCreate(name = name, parentId = folderId))
+                            refetchFolders()
+                        }
                     }
+                    setEditing(null)
+                    null
+                } catch (e: ApiProblem) {
+                    (e.fieldError("name") ?: e.errors.firstOrNull())?.message?.takeIf { e.code == ApiProblem.VALIDATION_FAILED }
+                        ?: KnowledgeLogic.message(e)
                 }
             }
         }
-        NameDialog {
-            open = renaming != null
-            title = t("knowledge.rename-folder", "Rename folder")
-            label = t("knowledge.folder-name", "Folder name")
-            initial = renaming?.name ?: ""
-            confirm = t("knowledge.save", "Save")
-            onClose = { setRenaming(null) }
-            onSubmit = { name ->
-                val d = renaming
-                if (d == null || d.name == name) {
-                    setRenaming(null)
-                    null
-                } else if (page?.directories.orEmpty().any { it.name == name && it.id != d.id }) {
-                    t("knowledge.folder-exists", "A folder with that name is already here.")
-                } else {
-                    try {
-                        KnowledgeApi.renameDir(kb.id, d.id, name)
-                        setRenaming(null)
-                        reload()
-                        null
-                    } catch (e: ApiError) {
-                        KnowledgeLogic.message(e).takeUnless { e.status == 400 && !KnowledgeLogic.isDenied(e) }
-                            ?: t("knowledge.folder-exists", "A folder with that name is already here.")
+        MoveDialog {
+            kbId = kb.id
+            open = ed is Editing.MoveFile || ed is Editing.MoveFolder
+            what = (ed as? Editing.MoveFile)?.file?.name ?: (ed as? Editing.MoveFolder)?.folder?.name ?: ""
+            movingFolder = (ed as? Editing.MoveFolder)?.folder
+            currentFolder = (ed as? Editing.MoveFile)?.file?.folderId ?: (ed as? Editing.MoveFolder)?.folder?.parentId
+            onClose = { setEditing(null) }
+            onMove = { target ->
+                try {
+                    when (ed) {
+                        is Editing.MoveFile -> {
+                            Server.knowledge.updateKnowledgeFile(
+                                kb.id,
+                                ed.file.fileId,
+                                KnowledgeFileUpdate(folderId = target),
+                                clear = if (target == null) setOf("folderId") else emptySet(),
+                            )
+                            toast(t("knowledge.moved", "Moved “{name}”", "name" to ed.file.name), ToastKind.Ok)
+                            refetchFiles()
+                        }
+
+                        is Editing.MoveFolder -> {
+                            Server.knowledge.updateKnowledgeFolder(
+                                kb.id,
+                                ed.folder.id,
+                                KnowledgeFolderUpdate(parentId = target),
+                                clear = if (target == null) setOf("parentId") else emptySet(),
+                            )
+                            toast(t("knowledge.moved", "Moved “{name}”", "name" to ed.folder.name), ToastKind.Ok)
+                        }
+
+                        else -> {}
                     }
+                    refetchFolders()
+                    setEditing(null)
+                    null
+                } catch (e: ApiProblem) {
+                    KnowledgeLogic.message(e)
                 }
             }
         }
         DeleteFolderDialog {
-            dir = deletingDir
-            onClose = { setDeletingDir(null) }
-            onDelete = { moveFiles ->
-                val d = deletingDir
+            folder = (ed as? Editing.DeleteFolder)?.folder
+            onClose = { setEditing(null) }
+            onDelete = { mode ->
+                val d = (ed as? Editing.DeleteFolder)?.folder
                 if (d == null) {
                     null
                 } else {
                     try {
-                        KnowledgeApi.deleteDir(kb.id, d.id, moveFiles)
-                        setDeletingDir(null)
+                        Server.knowledge.deleteKnowledgeFolder(kb.id, d.id, mode)
+                        setEditing(null)
                         toast(t("knowledge.folder-deleted", "Deleted “{name}”", "name" to d.name), ToastKind.Ok)
-                        reload()
+                        refetchFolders()
+                        refetchFiles()
                         null
-                    } catch (e: ApiError) {
+                    } catch (e: ApiProblem) {
                         KnowledgeLogic.message(e)
                     }
                 }
             }
         }
+        val removing = (ed as? Editing.RemoveFiles)?.files.orEmpty()
         ConfirmDialog {
-            open = removing != null
-            title = t("knowledge.remove-title", "Remove “{name}”?", "name" to (removing?.name ?: ""))
-            message = t("knowledge.remove-body", "It's taken out of this knowledge base, and deleted if nothing else uses it.")
+            open = ed is Editing.RemoveFiles
+            title =
+                if (removing.size == 1) {
+                    t("knowledge.remove-title", "Remove “{name}”?", "name" to removing[0].name)
+                } else {
+                    t("knowledge.remove-n-title", "Remove {n}?", "n" to KnowledgeLogic.files(removing.size))
+                }
+            message = t("knowledge.remove-body", "It's taken out of this base, and deleted if nothing else uses it.")
             confirmLabel = t("knowledge.remove", "Remove")
             danger = true
-            busy = removeBusy
-            onConfirm = { removing?.let { removeFile(it) } }
-            onCancel = { setRemoving(null) }
+            this.busy = busy
+            onConfirm = { removeFiles(removing) }
+            onCancel = { setEditing(null) }
         }
         FileViewer {
-            file = viewing
-            onClose = { setViewing(null) }
+            file = (ed as? Editing.ViewFile)?.file
+            onClose = { setEditing(null) }
         }
-        MoveDialog {
-            kbId = kb.id
-            file = moving
-            fromDir = if (searching) "?" else dirId
-            onClose = { setMoving(null) }
-            onMoved = {
-                val f = moving
-                setMoving(null)
-                if (f != null) toast(t("knowledge.moved", "Moved “{name}”", "name" to f.name), ToastKind.Ok)
-                reload()
+    }
+
+private external interface FileRowProps : Props {
+    var file: KnowledgeFile
+    var writable: Boolean
+    var checked: Boolean
+
+    /** The file's folder, shown in search results. */
+    var folderPath: String?
+    var onCheck: (Boolean) -> Unit
+    var onAction: (String) -> Unit
+}
+
+/** One file: selection, type, name, status in this base (live), size, and its actions. */
+private val FileRow =
+    FC<FileRowProps>("KnowledgeFileRow") { props ->
+        val f = props.file
+        div {
+            className = cx("knowledge-row", "knowledge-row--failed".takeIf { f.status == FileStatus.Failed })
+            asDynamic()["data-testid"] = "knowledge-file"
+            asDynamic()["data-name"] = f.name
+            asDynamic()["data-status"] = f.status.value
+            if (props.writable) {
+                input {
+                    type = InputType.checkbox
+                    className = cx("knowledge-check")
+                    checked = props.checked
+                    ariaLabel = t("knowledge.select", "Select {name}", "name" to f.name)
+                    asDynamic()["data-testid"] = "knowledge-file-check"
+                    onChange = { e -> props.onCheck(e.target.checked) }
+                }
+            }
+            button {
+                type = ButtonType.button
+                className = cx("knowledge-row-main")
+                title = t("knowledge.view-text", "View text")
+                onClick = { props.onAction("view") }
+                span {
+                    className = cx("knowledge-kind")
+                    ariaHidden = true
+                    +KnowledgeLogic.kindOf(f.name)
+                }
+                span {
+                    className = cx("knowledge-row-text")
+                    span {
+                        className = cx("knowledge-row-name", "truncate")
+                        +f.name
+                    }
+                    val sub =
+                        listOfNotNull(
+                            props.folderPath?.let { it.ifEmpty { t("knowledge.all-files", "All files") } },
+                            f.error?.message?.takeIf { f.status == FileStatus.Failed && it.isNotBlank() },
+                            t("knowledge.no-text-short", "No text found").takeIf { f.status == FileStatus.Ready && f.textLength == 0 },
+                        )
+                    if (sub.isNotEmpty()) {
+                        span {
+                            className = cx("knowledge-row-sub", "truncate")
+                            asDynamic()["data-testid"] = "knowledge-file-sub"
+                            +sub.joinToString(" · ")
+                        }
+                    }
+                }
+            }
+            StatusTag { status = f.status.value }
+            span {
+                className = cx("knowledge-row-meta")
+                +listOf(Format.bytes(f.sizeBytes.toLong()), Format.age(Format.epochSeconds(f.updatedAt))).joinToString(" · ")
+            }
+            MenuButton {
+                label = t("knowledge.file-actions", "Actions for {name}", "name" to f.name)
+                size = ButtonSize.Sm
+                testId = "knowledge-file-menu"
+                items =
+                    buildList<MenuEntry> {
+                        add(
+                            MenuItem(
+                                t("knowledge.view-text", "View text"),
+                                { props.onAction("view") },
+                                IconName.Eye,
+                                testId = "knowledge-file-view",
+                            ),
+                        )
+                        if (props.writable) {
+                            add(
+                                MenuItem(
+                                    t("knowledge.rename", "Rename"),
+                                    { props.onAction("rename") },
+                                    IconName.Pencil,
+                                    testId = "knowledge-file-rename",
+                                ),
+                            )
+                            add(
+                                MenuItem(
+                                    t("knowledge.move", "Move to…"),
+                                    { props.onAction("move") },
+                                    IconName.Folder,
+                                    testId = "knowledge-file-move",
+                                ),
+                            )
+                            add(
+                                MenuItem(
+                                    t("knowledge.reindex-file", "Read again"),
+                                    { props.onAction("reindex") },
+                                    IconName.Refresh,
+                                    testId = "knowledge-file-reindex",
+                                ),
+                            )
+                            add(MenuSeparator)
+                            add(
+                                MenuItem(t("knowledge.remove", "Remove"), {
+                                    props.onAction("remove")
+                                }, IconName.Trash, danger = true, testId = "knowledge-file-remove"),
+                            )
+                        }
+                    }
+            }
+        }
+    }
+
+external interface StatusTagProps : Props {
+    /** A [FileStatus] value. */
+    var status: String
+}
+
+/** Waiting / Reading / Ready / Failed. */
+val StatusTag =
+    FC<StatusTagProps>("KnowledgeStatusTag") { props ->
+        val s = FileStatus(props.status)
+        span {
+            className = cx("knowledge-status")
+            asDynamic()["data-testid"] = "knowledge-file-status"
+            Tag {
+                tone =
+                    when (s) {
+                        FileStatus.Ready -> TagTone.Ok
+                        FileStatus.Failed -> TagTone.Danger
+                        else -> TagTone.Muted
+                    }
+                icon =
+                    when (s) {
+                        FileStatus.Ready -> IconName.Check
+                        FileStatus.Failed -> IconName.Alert
+                        else -> IconName.Clock
+                    }
+                +KnowledgeLogic.statusLabel(s)
             }
         }
     }
 
 private external interface UploadRowProps : Props {
     var item: UploadItem
+    var folderPath: String
 }
 
-/** One upload: progress, "reading", or the failure with Try again / Dismiss. */
+/** One upload: waiting, progress, or the failure (a duplicate, a limit) with Try again / Dismiss. */
 private val UploadRow =
     FC<UploadRowProps>("KnowledgeUploadRow") { props ->
         val u = props.item
+        val failed = u.state == UploadState.Failed
         div {
-            className = cx("knowledge-row", "knowledge-upload", "knowledge-upload--failed".takeIf { u.state == UploadState.Failed })
+            className = cx("knowledge-row", "knowledge-upload", "knowledge-upload--failed".takeIf { failed })
             asDynamic()["data-testid"] = "knowledge-upload"
             asDynamic()["data-state"] = u.state.name.lowercase()
-            if (u.state == UploadState.Failed) {
-                Icon { name = IconName.Alert }
-            } else {
-                Spinner { small = true }
-            }
+            asDynamic()["data-name"] = u.name
+            if (failed) Icon { name = IconName.Alert } else Spinner { small = true }
             span {
-                className = cx("knowledge-upload-text")
+                className = cx("knowledge-row-text")
                 span {
                     className = cx("knowledge-row-name", "truncate")
-                    +u.name
+                    +(if (props.folderPath.isEmpty()) u.name else "${props.folderPath}/${u.name}")
                 }
                 span {
-                    className = cx("knowledge-upload-state")
+                    className = cx("knowledge-row-sub")
+                    asDynamic()["data-testid"] = "knowledge-upload-state"
                     +when (u.state) {
-                        UploadState.Queued -> t("knowledge.queued", "Waiting…")
-                        UploadState.Uploading -> t("knowledge.uploading", "Uploading {p}%", "p" to (u.progress * 100).toInt())
-                        UploadState.Processing -> t("knowledge.processing", "Reading the text…")
-                        UploadState.Failed -> u.error ?: t("knowledge.failed", "Couldn't add this file.")
+                        UploadState.Queued -> {
+                            t("knowledge.queued", "Waiting to upload…")
+                        }
+
+                        UploadState.Uploading -> {
+                            u.progress?.let { t("knowledge.uploading", "Uploading {p}%", "p" to (it * 100).toInt()) }
+                                ?: t("knowledge.uploading-n", "Uploading…")
+                        }
+
+                        UploadState.Failed -> {
+                            u.error ?: t("knowledge.failed", "Couldn't add this file.")
+                        }
                     }
                 }
             }
@@ -763,19 +1095,21 @@ private val UploadRow =
                     span {
                         className = cx("knowledge-progress-bar")
                         asDynamic().style = js("({})")
-                        asDynamic().style.width = "${(u.progress * 100).toInt()}%"
+                        asDynamic().style.width = "${((u.progress ?: 0.0) * 100).toInt()}%"
                     }
                 }
             }
-            if (u.state == UploadState.Failed) {
+            if (failed) {
                 span {
                     className = cx("knowledge-upload-actions")
-                    Button {
-                        variant = ButtonVariant.Ghost
-                        size = ButtonSize.Sm
-                        testId = "knowledge-upload-retry"
-                        onClick = { KnowledgeUploads.retry(u.key) }
-                        +t("knowledge.retry", "Try again")
+                    if (u.errorCode != "knowledge.duplicate_file") {
+                        Button {
+                            variant = ButtonVariant.Ghost
+                            size = ButtonSize.Sm
+                            testId = "knowledge-upload-retry"
+                            onClick = { KnowledgeUploads.retry(u.key) }
+                            +t("knowledge.retry", "Try again")
+                        }
                     }
                     IconButton {
                         icon = IconName.Close
