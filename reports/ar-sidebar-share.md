@@ -24,7 +24,7 @@ titles, "Continue this chat") are written down and their two e2e steps skipped.
 - Unread state (Rule 4): unread dot from `unread`; the open chat is marked read with `POST /chats/{id}/read` when the
   sidebar shows it unread (the server writes at most once per change); screen-reader text for "unread" / "reply
   being written".
-- Row actions: pin (menu and Shift-click), rename (menu, F2; trimmed; inline errors), tags…, move to project…,
+- Row actions: pin (menu and Shift-click), rename (menu, F2; trimmed; inline errors), mark as unread (CHAT-8), tags…, move to project…,
   remove from project (projects off), make a copy (`cloneChat`, opens it), download as Markdown / plain text / JSON
   (`exportChat`), archive, delete (Delete key; leaves the chat first if it is open). Each is hidden without its
   permission (`chat.delete`, `chat.export`, `features.projects` + feature `projects`).
@@ -92,11 +92,31 @@ projects, a chat with the sidebar, shared links and the shared page).
   changes, expiry, readable files, a real `SharedChat`).
 - E2E (`e2e/sidebar`: `1-chats` 17 steps, `2-projects` 13, `3-live` 6, `4-transfer` 5, `5-restricted` 6;
   `e2e/share`: `1-dialog` 13 + 1 skipped gap step, `2-page` 7 + 1 skipped gap step), named by acceptance criterion:
-  RESULTS_PLACEHOLDER
+  - SQLite, `scripts/e2e.sh 22430 sidebar share -n 3`: **3/3 runs passed**, every file 0 problems (per run:
+    sidebar 1-chats 17/17, 2-projects 13/13, 3-live 6/6, 4-transfer 5/5, 5-restricted 6/6; share 1-dialog 13/13,
+    2-page 7/7; the two gap steps skipped and announced).
+  - Postgres 17 (`ATRIUM_DATABASE_URL=$(scripts/pg-fresh.sh 22432)`, `ATRIUM_DB_RESET=…`): **1/1 run passed**, same
+    counts, 0 problems.
+  - Foundation (`scripts/e2e.sh 22430 foundation`, now with this sidebar and share mounted): **1/1 passed** (15, 6, 6,
+    6 steps; ar-core-1 still skipped), after the two test edits below.
+  - Criteria covered: CHAT-5, 7, 8, 9, 10, 11, 12, 15, 16, 18, 20, 21, 22, 37, 38, 39, 40, 41, 42, 44, 45, 47, 49;
+    PROJ-1, 2, 4, 6, 8 (stored), 9, 10, 11, 12, 13, 14, 15; SHARE-1 (but title, gap 1), 2, 3, 4, 5, 6, 7, 8, 9, 10
+    (list, date sort; title search/sort is gap 1), 11, 12, 16, 17; SHARE-14 skipped (gap 2). Live updates
+    (RT, reconnect after a server restart), axe (no serious or critical violations on any checked screen or dialog),
+    keyboard paths (F2, Delete, Shift-click, Ctrl+K, Enter in dialogs, focus return).
+- Retired API: `grep -rnE "/api/v1/auths|/api/chat|socket\.io|/api/v1/folders|share_id|/chats/shared|/clone/shared|access_grants|chat:active|folder_id|/chats/pinned|archive/all|sort_by|order_by|atrium\.core\.(api|auth|config|settings|socket|streaming|chat)|ChatListSignal|SessionUser|ApiError|owui|WEBUI_"`
+  over both packages, their tests, CSS and e2e folders finds nothing.
 
 ## Shared-file edits
 
-None. (Everything is in the two feature packages, their CSS, unit tests and e2e folders.)
+Only in the foundation e2e suite (assertions that described the shell's stand-ins, which these features replace):
+- `e2e/foundation/1-shell.mjs`: after the deep link to `/settings`, accept `/settings/<tab>` (the settings frame opens
+  its first tab now that share registers "Shared links").
+- `e2e/foundation/2-session.mjs`: the "401 on any request" step triggers the sidebar's reload with an "archive all"
+  elsewhere (`chats.bulk_changed`) in addition to the new chat: the sidebar adds a chat from `chat.created` without a
+  request, where the stand-in panel refetched.
+
+No core, app, CSS-kit, build or dependency changes.
 
 ## Backend gaps (see reports/backend-gaps/)
 
@@ -120,5 +140,5 @@ None. (Everything is in the two feature packages, their CSS, unit tests and e2e 
   `/?project=` link would avoid the empty chat.
 - PROJ-8 (instructions reach the system message) is checked as stored; observing the upstream request needs a mock
   that echoes its system prompt.
-- Not built (no user-visible acceptance criterion): admin moderation of share links (`/admin/share-links`) belongs to
-  an admin screen; "mark as unread" from the row menu.
+- Not built here: admin moderation of share links (`GET /admin/share-links`, delete by id; SHARE-13, SHARE-22) belongs
+  on an admin screen (admin tasks).
