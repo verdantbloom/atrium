@@ -97,7 +97,10 @@ object WorkspaceModelsApi {
             body = Http.RequestBody.JsonBody(body),
         )
 
-    suspend fun knowledgeBases(): List<KnowledgeBase> = Paging.all(maxPages = 10) { Server.knowledge.listKnowledgeBases(cursor = it, limit = 200) }
+    suspend fun knowledgeBases(): List<KnowledgeBase> =
+        Paging.all(maxPages = 10) {
+            Server.knowledge.listKnowledgeBases(cursor = it, limit = 200)
+        }
 
     suspend fun toolServers(): List<ToolServer> = Paging.all(maxPages = 10) { Server.tools.listToolServers(cursor = it, limit = 200) }
 
@@ -120,7 +123,7 @@ fun fieldKey(apiField: String): String {
         f.startsWith("params.") -> "params." + f.removePrefix("params.").substringBefore('.').substringBefore('[')
         f.startsWith("voice.speed") -> "speed"
         f.startsWith("voice") -> "voice"
-        Regex("^suggestions\\[\\d+]\\.(title|prompt)$").matches(f) -> f
+        Regex("^suggestions\\[\\d+\\]\\.(title|prompt)$").matches(f) -> f
         else -> f.substringBefore('.').substringBefore('[')
     }
 }

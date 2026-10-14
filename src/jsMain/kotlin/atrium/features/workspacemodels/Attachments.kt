@@ -151,7 +151,9 @@ val AttachmentPicker =
                                 label = props.addLabel
                                 inputId = "${props.testId}-add"
                                 value = ""
-                                options = listOf(SelectOption("", t("workspace-models.choose", "Choose…"))) + free.map { SelectOption(it.id, it.name) }
+                                options =
+                                    listOf(SelectOption("", t("workspace-models.choose", "Choose…"))) +
+                                    free.map { SelectOption(it.id, it.name) }
                                 onChange = { v -> if (v.isNotEmpty()) props.onChange(ids + v) }
                             }
                         }

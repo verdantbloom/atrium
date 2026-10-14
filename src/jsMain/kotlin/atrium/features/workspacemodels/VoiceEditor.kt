@@ -85,7 +85,10 @@ val VoiceEditor =
             if (!ttsOn) {
                 Notice {
                     kind = NoticeKind.Plain
-                    +t("workspace-models.voice-off", "Reading aloud is turned off on this server. A voice set here is kept and used when it is on.")
+                    +t(
+                        "workspace-models.voice-off",
+                        "Reading aloud is turned off on this server. A voice set here is kept and used when it is on.",
+                    )
                 }
             } else if (loadError != null) {
                 Notice {
@@ -109,7 +112,14 @@ val VoiceEditor =
                     change {
                         it.copy(
                             voiceMode = mode,
-                            blend = if (mode == VoiceMode.Blend && it.blend.isEmpty()) listOf(BlendPart(weight = "0.5"), BlendPart(weight = "0.5")) else it.blend,
+                            blend =
+                                if (mode == VoiceMode.Blend &&
+                                    it.blend.isEmpty()
+                                ) {
+                                    listOf(BlendPart(weight = "0.5"), BlendPart(weight = "0.5"))
+                                } else {
+                                    it.blend
+                                },
                         )
                     }
                 }
@@ -143,7 +153,23 @@ val VoiceEditor =
                                     value = part.voiceId
                                     disabled = off
                                     options = voiceOptions(list, part.voiceId)
-                                    onChange = { v -> change { it.copy(blend = it.blend.mapIndexed { j, p -> if (j == i) p.copy(voiceId = v) else p }) } }
+                                    onChange =
+                                        { v ->
+                                            change {
+                                                it.copy(
+                                                    blend =
+                                                        it.blend.mapIndexed { j, p ->
+                                                            if (j ==
+                                                                i
+                                                            ) {
+                                                                p.copy(voiceId = v)
+                                                            } else {
+                                                                p
+                                                            }
+                                                        },
+                                                )
+                                            }
+                                        }
                                 }
                                 TextField {
                                     label = t("workspace-models.blend-weight", "Weight {n}", "n" to (i + 1))
@@ -151,7 +177,23 @@ val VoiceEditor =
                                     value = part.weight
                                     disabled = off
                                     autoComplete = "off"
-                                    onChange = { v -> change { it.copy(blend = it.blend.mapIndexed { j, p -> if (j == i) p.copy(weight = v) else p }) } }
+                                    onChange =
+                                        { v ->
+                                            change {
+                                                it.copy(
+                                                    blend =
+                                                        it.blend.mapIndexed { j, p ->
+                                                            if (j ==
+                                                                i
+                                                            ) {
+                                                                p.copy(weight = v)
+                                                            } else {
+                                                                p
+                                                            }
+                                                        },
+                                                )
+                                            }
+                                        }
                                 }
                                 if (!off && d.blend.size > 2) {
                                     IconButton {

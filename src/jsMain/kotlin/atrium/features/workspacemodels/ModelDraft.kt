@@ -222,7 +222,14 @@ data class ModelDraft(
     fun withDefaultFeature(
         key: String,
         on: Boolean,
-    ): ModelDraft = if (on && capabilities[key] != true) this else copy(defaultFeatures = if (on) defaultFeatures + key else defaultFeatures - key)
+    ): ModelDraft =
+        if (on &&
+            capabilities[key] != true
+        ) {
+            this
+        } else {
+            copy(defaultFeatures = if (on) defaultFeatures + key else defaultFeatures - key)
+        }
 
     fun withBuiltin(
         key: String,
@@ -253,10 +260,22 @@ data class ModelDraft(
         suggestions.forEachIndexed { i, s ->
             when {
                 s.title.isBlank() && s.prompt.isBlank() -> {}
-                s.title.isBlank() -> out["suggestions[$i].title"] = "Give the prompt a title."
-                s.prompt.isBlank() -> out["suggestions[$i].prompt"] = "Write the prompt."
-                s.title.trim().length > 100 -> out["suggestions[$i].title"] = "At most 100 characters."
-                s.prompt.length > 4000 -> out["suggestions[$i].prompt"] = "At most 4000 characters."
+
+                s.title.isBlank() -> {
+                    out["suggestions[$i].title"] = "Give the prompt a title."
+                }
+
+                s.prompt.isBlank() -> {
+                    out["suggestions[$i].prompt"] = "Write the prompt."
+                }
+
+                s.title.trim().length > 100 -> {
+                    out["suggestions[$i].title"] = "At most 100 characters."
+                }
+
+                s.prompt.length > 4000 -> {
+                    out["suggestions[$i].prompt"] = "At most 4000 characters."
+                }
             }
         }
         voiceProblem()?.let { out["voice"] = it }
@@ -342,7 +361,11 @@ data class ModelDraft(
     /** Default features, never on while their capability is off (`capability_off`). */
     fun defaultFeaturesInput(): ModelDefaultFeaturesInput {
         fun f(key: String) = key in defaultFeatures && capabilities[key] == true
-        return ModelDefaultFeaturesInput(webSearch = f("webSearch"), imageGeneration = f("imageGeneration"), codeInterpreter = f("codeInterpreter"))
+        return ModelDefaultFeaturesInput(
+            webSearch = f("webSearch"),
+            imageGeneration = f("imageGeneration"),
+            codeInterpreter = f("codeInterpreter"),
+        )
     }
 
     /** The parameters that are set (for create; the server's defaults apply to the rest). */
@@ -409,7 +432,16 @@ data class ModelDraft(
                 tags = m.tags,
                 systemPrompt = m.systemPrompt.orEmpty(),
                 params = m.params?.let(::paramTexts).orEmpty(),
-                extra = m.params?.extra?.takeIf { it.isNotEmpty() }?.let { PrettyJson.encodeToString(JsonObject.serializer(), it) }.orEmpty(),
+                extra =
+                    m.params
+                        ?.extra
+                        ?.takeIf { it.isNotEmpty() }
+                        ?.let {
+                            PrettyJson.encodeToString(
+                                JsonObject.serializer(),
+                                it,
+                            )
+                        }.orEmpty(),
                 suggestions = m.suggestions.map { SuggestionDraft(it.title, it.prompt, it.subtitle.orEmpty()) },
                 knowledgeIds = m.knowledgeIds,
                 toolServerIds = m.toolServerIds,
@@ -425,12 +457,24 @@ data class ModelDraft(
                         else -> VoiceMode.Default
                     },
                 voiceId = m.voice?.voiceId.orEmpty(),
-                blend = m.voice?.blend.orEmpty().map { BlendPart(it.voiceId, formatNumber(it.weight)) },
-                speed = m.voice?.speed?.let(::formatNumber).orEmpty(),
+                blend =
+                    m.voice
+                        ?.blend
+                        .orEmpty()
+                        .map { BlendPart(it.voiceId, formatNumber(it.weight)) },
+                speed =
+                    m.voice
+                        ?.speed
+                        ?.let(::formatNumber)
+                        .orEmpty(),
                 enabled = m.enabled,
                 hidden = m.hidden,
                 everyone = m.access?.everyone?.value ?: "none",
-                grants = m.access?.grants.orEmpty().map(::grantDraft),
+                grants =
+                    m.access
+                        ?.grants
+                        .orEmpty()
+                        .map(::grantDraft),
             )
 
         fun grantDraft(g: AccessGrant): GrantDraft {
@@ -438,7 +482,15 @@ data class ModelDraft(
             val name = (p?.get("name") as? JsonPrimitive)?.contentOrNull
             val sub =
                 if (g.principalType == "group") {
-                    (p?.get("memberCount") as? JsonPrimitive)?.contentOrNull?.toIntOrNull()?.let { if (it == 1) "1 member" else "$it members" }
+                    (p?.get("memberCount") as? JsonPrimitive)?.contentOrNull?.toIntOrNull()?.let {
+                        if (it ==
+                            1
+                        ) {
+                            "1 member"
+                        } else {
+                            "$it members"
+                        }
+                    }
                 } else {
                     (p?.get("email") as? JsonPrimitive)?.contentOrNull
                 }
@@ -495,9 +547,19 @@ data class ModelDraft(
             if (v == null) return null
             val who =
                 when {
-                    v.blend?.isNotEmpty() == true -> v.blend.joinToString(" + ") { "${names[it.voiceId] ?: it.voiceId} ${(it.weight * 100).toInt()} %" }
-                    v.voiceId != null -> names[v.voiceId] ?: v.voiceId
-                    else -> null
+                    v.blend?.isNotEmpty() == true -> {
+                        v.blend.joinToString(
+                            " + ",
+                        ) { "${names[it.voiceId] ?: it.voiceId} ${(it.weight * 100).toInt()} %" }
+                    }
+
+                    v.voiceId != null -> {
+                        names[v.voiceId] ?: v.voiceId
+                    }
+
+                    else -> {
+                        null
+                    }
                 }
             val sp = v.speed?.let { "${formatNumber(it)}×" }
             return listOfNotNull(who, sp).joinToString(", ").ifEmpty { null }
@@ -513,7 +575,12 @@ fun addTag(
     tags: List<String>,
     value: String,
 ): List<String> {
-    val tag = value.trim().trimEnd(',').trim().take(50)
+    val tag =
+        value
+            .trim()
+            .trimEnd(',')
+            .trim()
+            .take(50)
     if (tag.isEmpty() || tags.size >= MAX_TAGS || tags.any { it.equals(tag, ignoreCase = true) }) return tags
     return tags + tag
 }
@@ -553,9 +620,13 @@ fun paramProblem(
             }
         }
 
-        ParamKind.Choice -> if (v in p.choices) null else "One of: ${p.choices.joinToString(", ")}."
+        ParamKind.Choice -> {
+            if (v in p.choices) null else "One of: ${p.choices.joinToString(", ")}."
+        }
 
-        ParamKind.Text -> if (p.key == "keepAlive" && !KEEP_ALIVE.matches(v)) "Like 5m, 1h, 30s, 0 or -1." else null
+        ParamKind.Text -> {
+            if (p.key == "keepAlive" && !KEEP_ALIVE.matches(v)) "Like 5m, 1h, 30s, 0 or -1." else null
+        }
     }
 }
 

@@ -52,6 +52,7 @@ fun sameAccess(
 ): Boolean {
     if (a == null || b == null) return a == b
     if (a.everyone != b.everyone) return false
+
     fun key(x: AccessControl) = x.grants.map { Triple(it.principalType, it.principalId, it.level.value) }.toSet()
     return key(a) == key(b)
 }
@@ -105,7 +106,17 @@ val ModelEditorPage =
         }
         useEffect(Unit) {
             try {
-                setKnowledge(WorkspaceModelsApi.knowledgeBases().map { AttachOption(it.id, it.name, it.description.takeIf { d -> d.isNotBlank() }) })
+                setKnowledge(
+                    WorkspaceModelsApi.knowledgeBases().map {
+                        AttachOption(
+                            it.id,
+                            it.name,
+                            it.description.takeIf { d ->
+                                d.isNotBlank()
+                            },
+                        )
+                    },
+                )
             } catch (e: ApiProblem) {
                 setKnowledgeError(problemText(e))
             }
@@ -183,7 +194,10 @@ val ModelEditorPage =
                         Server.models.deleteModelIcon(saved.id)
                     }
                     refreshPicker()
-                    toast(if (creating) t("workspace-models.created", "Model created") else t("workspace-models.saved", "Model saved"), ToastKind.Ok)
+                    toast(
+                        if (creating) t("workspace-models.created", "Model created") else t("workspace-models.saved", "Model saved"),
+                        ToastKind.Ok,
+                    )
                     Nav.go("/workspace/models")
                 } catch (e: ApiProblem) {
                     if (saved != null) {
@@ -191,7 +205,13 @@ val ModelEditorPage =
                         refreshPicker()
                         setOriginal(saved)
                         setIconError(problemText(e))
-                        setSaveError(t("workspace-models.icon-failed", "The model was saved, but its icon wasn't: {error}", "error" to problemText(e)))
+                        setSaveError(
+                            t(
+                                "workspace-models.icon-failed",
+                                "The model was saved, but its icon wasn't: {error}",
+                                "error" to problemText(e),
+                            ),
+                        )
                         if (creating) Nav.go(editorPath(saved.id), replace = true)
                     } else {
                         setServerErrors(fieldErrors(e))
@@ -353,7 +373,16 @@ val ModelEditorPage =
                                     submit = true
                                     loading = saving
                                     testId = "workspace-models-save"
-                                    +(if (creating) t("workspace-models.create", "Create model") else t("workspace-models.save", "Save changes"))
+                                    +(
+                                        if (creating) {
+                                            t(
+                                                "workspace-models.create",
+                                                "Create model",
+                                            )
+                                        } else {
+                                            t("workspace-models.save", "Save changes")
+                                        }
+                                    )
                                 }
                             }
                         }
@@ -475,7 +504,11 @@ private val Sections =
 
         Card {
             heading = t("workspace-models.knowledge", "Knowledge")
-            sub = t("workspace-models.knowledge-sub", "Knowledge bases it searches when answering. People who use the model don't need access to them.")
+            sub =
+                t(
+                    "workspace-models.knowledge-sub",
+                    "Knowledge bases it searches when answering. People who use the model don't need access to them.",
+                )
             AttachmentPicker {
                 addLabel = t("workspace-models.knowledge-add", "Attach a knowledge base")
                 icon = IconName.Book

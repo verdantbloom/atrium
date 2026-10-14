@@ -113,7 +113,9 @@ val AccessEditor =
                     className = cx("workspace-models-access-list")
                     asDynamic()["data-testid"] = "workspace-models-access-list"
                     for (g in draft.grants) {
-                        val display = g.name ?: if (g.type == "group") t("workspace-models.group", "Group") else t("workspace-models.person", "Person")
+                        val display =
+                            g.name
+                                ?: if (g.type == "group") t("workspace-models.group", "Group") else t("workspace-models.person", "Person")
                         li {
                             key = react.Key("${g.type}:${g.id}")
                             className = cx("workspace-models-access-row")
@@ -127,7 +129,16 @@ val AccessEditor =
                                 }
                                 span {
                                     className = cx("workspace-models-access-sub", "truncate")
-                                    +(g.sub ?: if (g.type == "group") t("workspace-models.group", "Group") else t("workspace-models.person", "Person"))
+                                    +(
+                                        g.sub
+                                            ?: if (g.type ==
+                                                "group"
+                                            ) {
+                                                t("workspace-models.group", "Group")
+                                            } else {
+                                                t("workspace-models.person", "Person")
+                                            }
+                                    )
                                 }
                             }
                             SelectField {
@@ -187,7 +198,14 @@ val AccessEditor =
                                         key = react.Key("${c.kind}:${c.id}")
                                         className = cx("workspace-models-access-row")
                                         Icon { name = if (c.kind == "group") IconName.Users else IconName.User }
-                                        val sub = if (c.kind == "group") c.memberCount?.let { if (it == 1) "1 member" else "$it members" } else c.email
+                                        val sub =
+                                            if (c.kind ==
+                                                "group"
+                                            ) {
+                                                c.memberCount?.let { if (it == 1) "1 member" else "$it members" }
+                                            } else {
+                                                c.email
+                                            }
                                         div {
                                             className = cx("workspace-models-access-who")
                                             span {

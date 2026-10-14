@@ -110,7 +110,15 @@ fun baseChoices(
     val options = list.map { SelectOption(it.id, if (it.name != it.id) "${it.name} (${it.id})" else it.id) }
     val missing = current.isNotEmpty() && models != null && list.none { it.id == current }
     return listOf(SelectOption("", t("workspace-models.choose-base", "Choose a base model…"))) +
-        (if (missing) listOf(SelectOption(current, t("workspace-models.unavailable", "{id} (unavailable)", "id" to current))) else emptyList()) +
+        (
+            if (missing) {
+                listOf(
+                    SelectOption(current, t("workspace-models.unavailable", "{id} (unavailable)", "id" to current)),
+                )
+            } else {
+                emptyList()
+            }
+        ) +
         options
 }
 
@@ -162,7 +170,16 @@ val IdentityFields =
                             icon = IconName.Image
                             testId = "workspace-models-icon"
                             onClick = { fileInput.current?.click() }
-                            +(if (props.hasIcon) t("workspace-models.change-icon", "Change icon") else t("workspace-models.add-icon", "Add icon"))
+                            +(
+                                if (props.hasIcon) {
+                                    t(
+                                        "workspace-models.change-icon",
+                                        "Change icon",
+                                    )
+                                } else {
+                                    t("workspace-models.add-icon", "Add icon")
+                                }
+                            )
                         }
                         if (props.hasIcon) {
                             Button {
@@ -419,7 +436,9 @@ val ParamsFields =
                         hint = p.hint
                         error = props.errors["params.${p.key}"]
                         disabled = off
-                        options = listOf(SelectOption("", t("workspace-models.param-default", "Default"))) + p.choices.map { SelectOption(it, it) }
+                        options =
+                            listOf(SelectOption("", t("workspace-models.param-default", "Default"))) +
+                            p.choices.map { SelectOption(it, it) }
                         onChange = { v -> change { it.copy(params = it.params + (p.key to v)) } }
                     }
                 } else {

@@ -42,17 +42,27 @@ fun parseImportFile(text: String): ModelExport {
         }
     val items: List<JsonElement> =
         when {
-            root is JsonArray -> root
+            root is JsonArray -> {
+                root
+            }
 
             root is JsonObject && root["items"] is JsonArray -> {
                 val format = (root["format"] as? JsonPrimitive)?.contentOrNull
-                if (format != null && format != EXPORT_FORMAT) throw ImportProblem("This file has the format “$format”; Atrium reads “$EXPORT_FORMAT”.")
+                if (format != null &&
+                    format != EXPORT_FORMAT
+                ) {
+                    throw ImportProblem("This file has the format “$format”; Atrium reads “$EXPORT_FORMAT”.")
+                }
                 root["items"] as JsonArray
             }
 
-            root is JsonObject && root["id"] != null -> listOf(root)
+            root is JsonObject && root["id"] != null -> {
+                listOf(root)
+            }
 
-            else -> throw ImportProblem("This file holds no models.")
+            else -> {
+                throw ImportProblem("This file holds no models.")
+            }
         }
     if (items.isEmpty()) throw ImportProblem("This file holds no models.")
     if (items.size > MAX_IMPORT_ITEMS) throw ImportProblem("A file can hold at most $MAX_IMPORT_ITEMS models; this one has ${items.size}.")

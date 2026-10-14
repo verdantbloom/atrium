@@ -97,7 +97,15 @@ val ModelsListPage =
             val sameFilters = lastFilters.current == filters
             lastFilters.current = filters
             if (!sameFilters && filters.q.isNotBlank()) delay(250)
-            val limit = if (sameFilters) (refreshCount.current ?: 0).coerceIn(WorkspaceModelsApi.PAGE_SIZE, 1000) else WorkspaceModelsApi.PAGE_SIZE
+            val limit =
+                if (sameFilters) {
+                    (refreshCount.current ?: 0).coerceIn(
+                        WorkspaceModelsApi.PAGE_SIZE,
+                        1000,
+                    )
+                } else {
+                    WorkspaceModelsApi.PAGE_SIZE
+                }
             try {
                 val page = WorkspaceModelsApi.page(filters, null, limit)
                 setRows(page.items)
@@ -110,7 +118,11 @@ val ModelsListPage =
         }
         useEffect(version) {
             try {
-                val all = Server.models.listModelTags().items.map { it.name }
+                val all =
+                    Server.models
+                        .listModelTags()
+                        .items
+                        .map { it.name }
                 setTags(all)
             } catch (_: ApiProblem) {
                 setTags(emptyList())
@@ -189,7 +201,14 @@ val ModelsListPage =
                     patch(
                         m,
                         ModelUpdate(enabled = !m.enabled),
-                        if (m.enabled) t("workspace-models.turned-off", "Model turned off") else t("workspace-models.turned-on", "Model turned on"),
+                        if (m.enabled) {
+                            t(
+                                "workspace-models.turned-off",
+                                "Model turned off",
+                            )
+                        } else {
+                            t("workspace-models.turned-on", "Model turned on")
+                        },
                     )
                 },
                 hide = { m ->
@@ -254,7 +273,11 @@ val ModelsListPage =
                         setOutcome(
                             Outcome(
                                 t("workspace-models.import-warnings", "Imported, with changes"),
-                                t("workspace-models.import-warnings-intro", "{n} imported. Some were changed on the way:", "n" to plural(n, "model", "models")),
+                                t(
+                                    "workspace-models.import-warnings-intro",
+                                    "{n} imported. Some were changed on the way:",
+                                    "n" to plural(n, "model", "models"),
+                                ),
                                 result.warnings.map { w ->
                                     val name = export.items.getOrNull(w.index)?.name ?: "#${w.index + 1}"
                                     "$name: ${w.message}"
@@ -268,7 +291,13 @@ val ModelsListPage =
                     toast(e.message ?: "", ToastKind.Error)
                 } catch (e: ApiProblem) {
                     toast(
-                        if (e.status == 422 && e.errors.isNotEmpty()) e.errors.joinToString(" ") { "${it.field}: ${it.message}" } else problemText(e),
+                        if (e.status == 422 &&
+                            e.errors.isNotEmpty()
+                        ) {
+                            e.errors.joinToString(" ") { "${it.field}: ${it.message}" }
+                        } else {
+                            problemText(e)
+                        },
                         ToastKind.Error,
                     )
                 }
@@ -289,7 +318,10 @@ val ModelsListPage =
                     }
                     p {
                         className = cx("ui-page-sub")
-                        +t("workspace-models.sub", "Assistants built on a base model, with their own instructions, knowledge, tools and voice.")
+                        +t(
+                            "workspace-models.sub",
+                            "Assistants built on a base model, with their own instructions, knowledge, tools and voice.",
+                        )
                     }
                 }
                 span { className = cx("spacer") }
@@ -318,7 +350,10 @@ val ModelsListPage =
                                 AppScope.launch {
                                     try {
                                         val n = downloadModels()
-                                        toast(t("workspace-models.exported", "Exported {n}", "n" to plural(n, "model", "models")), ToastKind.Ok)
+                                        toast(
+                                            t("workspace-models.exported", "Exported {n}", "n" to plural(n, "model", "models")),
+                                            ToastKind.Ok,
+                                        )
                                     } catch (e: ApiProblem) {
                                         failed(e)
                                     }
@@ -410,7 +445,8 @@ val ModelsListPage =
                             small = true
                             pressed = filters.tag.equals(name, ignoreCase = true)
                             testId = "workspace-models-tag"
-                            onClick = { ModelListFilters.update { f -> f.copy(tag = if (f.tag.equals(name, ignoreCase = true)) null else name) } }
+                            onClick =
+                                { ModelListFilters.update { f -> f.copy(tag = if (f.tag.equals(name, ignoreCase = true)) null else name) } }
                         }
                     }
                 }
@@ -728,19 +764,44 @@ private fun rowMenu(
             ),
         )
         if (props.inChat) {
-            add(MenuItem(t("workspace-models.chat", "Chat with it"), { chatWith(m.id) }, IconName.Prompt, testId = "workspace-models-action-chat"))
+            add(
+                MenuItem(
+                    t("workspace-models.chat", "Chat with it"),
+                    { chatWith(m.id) },
+                    IconName.Prompt,
+                    testId = "workspace-models-action-chat",
+                ),
+            )
         }
         if (props.canCreate && writable) {
-            add(MenuItem(t("workspace-models.clone", "Clone"), { props.actions.clone(m) }, IconName.Copy, testId = "workspace-models-action-clone"))
+            add(
+                MenuItem(
+                    t("workspace-models.clone", "Clone"),
+                    { props.actions.clone(m) },
+                    IconName.Copy,
+                    testId = "workspace-models-action-clone",
+                ),
+            )
         }
         if (writable && props.canExport) {
-            add(MenuItem(t("workspace-models.export-one", "Export"), { props.actions.export(m) }, IconName.Download, testId = "workspace-models-action-export"))
+            add(
+                MenuItem(t("workspace-models.export-one", "Export"), {
+                    props.actions.export(m)
+                }, IconName.Download, testId = "workspace-models-action-export"),
+            )
         }
         if (writable) {
             add(MenuSeparator)
             add(
                 MenuItem(
-                    if (m.hidden) t("workspace-models.show-in-picker", "Show in model picker") else t("workspace-models.hide-in-picker", "Hide from model picker"),
+                    if (m.hidden) {
+                        t(
+                            "workspace-models.show-in-picker",
+                            "Show in model picker",
+                        )
+                    } else {
+                        t("workspace-models.hide-in-picker", "Hide from model picker")
+                    },
                     { props.actions.hide(m) },
                     if (m.hidden) IconName.Eye else IconName.EyeOff,
                     testId = "workspace-models-action-hide",
