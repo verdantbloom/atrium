@@ -2,7 +2,7 @@ package atrium.app.chat
 
 import atrium.app.RouteProps
 import atrium.app.Seams
-import atrium.core.config.Models
+import atrium.core.session.ModelCatalog
 import atrium.core.state.useStore
 import atrium.core.ui.IconName
 import atrium.core.ui.Menu
@@ -23,12 +23,13 @@ import web.html.HTMLButtonElement
 /** A plain model menu (the fallback when no feature provides a picker). */
 val BasicModelPicker =
     FC<RouteProps>("BasicModelPicker") {
-        val store = Seams.chatStore
+        val store = Seams.conversationStore
         val state = useStore(store.state)
-        val models = useStore(Models)
+        val catalog = useStore(ModelCatalog)
+        val models = catalog.models
         val (open, setOpen) = useState(false)
         val anchor = useRef<HTMLButtonElement>(null)
-        val selected = Models.byId(state.models.firstOrNull()) ?: Models.byId(Models.defaultIds().firstOrNull())
+        val selected = ModelCatalog.byId(state.models.firstOrNull()) ?: ModelCatalog.byId(ModelCatalog.defaultIds().firstOrNull())
         button {
             this.ref = anchor
             type = "button".unsafeCast<ButtonType>()
@@ -42,7 +43,7 @@ val BasicModelPicker =
                 +"Model: "
             }
             span { +(selected?.name ?: "No model") }
-            selected?.ownedBy?.let { small { +it } }
+            selected?.connection?.name?.let { small { +it } }
             atrium.core.ui.Icon {
                 name = IconName.Down
                 size = 14
@@ -59,10 +60,10 @@ val BasicModelPicker =
                 onDone = { setOpen(false) }
                 items =
                     listOf(MenuGroup("Models")) +
-                    models.filter { !it.isHidden }.map { mdl ->
+                    models.filter { !it.hidden }.map { mdl ->
                         MenuItem(
                             label = mdl.name,
-                            meta = mdl.ownedBy,
+                            meta = mdl.connection?.name,
                             checked = mdl.id == selected?.id,
                             onSelect = { store.selectModels(listOf(mdl.id)) },
                         )

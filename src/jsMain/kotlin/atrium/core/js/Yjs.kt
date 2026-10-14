@@ -59,3 +59,15 @@ external interface YText {
         length: Int,
     )
 }
+
+/** A Yjs round trip (insert in one doc, apply the update to another): the dev kit's library check. */
+fun yjsRoundTrip(y: YjsModule): Boolean {
+    val a = y.newDoc()
+    a.getText("t").insert(0, "hello")
+    val b = y.newDoc()
+    y.applyUpdate(b, y.encodeStateAsUpdate(a))
+    val ok = b.getText("t").toString() == "hello"
+    a.destroy()
+    b.destroy()
+    return ok
+}

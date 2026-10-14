@@ -3,8 +3,8 @@ package atrium.app.pages
 import atrium.app.Registry
 import atrium.app.RouteProps
 import atrium.app.SidebarSection
-import atrium.core.auth.Session
 import atrium.core.nav.Nav
+import atrium.core.session.Auth
 import atrium.core.state.useStore
 import atrium.core.ui.EmptyState
 import atrium.core.ui.IconName
@@ -51,6 +51,7 @@ private val TabbedFrame =
                 icon = IconName.Sliders
                 title = props.title
                 body = props.emptyText
+                heading = 1
             }
             return@FC
         }
@@ -87,8 +88,8 @@ private val TabbedFrame =
 /** `/settings/:tab`: the user settings tabs registered by features. */
 val SettingsFrame =
     FC<RouteProps>("SettingsFrame") { props ->
-        val session = useStore(Session)
-        val user = session.user ?: return@FC
+        val session = useStore(Auth)
+        val user = session.me ?: return@FC
         TabbedFrame {
             base = "/settings"
             title = "Settings"
@@ -107,15 +108,15 @@ val AdminFrame =
             title = "Admin"
             selected = props.params["tab"]
             emptyText = "No admin pages yet."
-            tabs = Registry.adminTabs.map { FrameTab(it.id, it.label, it.icon, it.component) }
+            tabs = (Auth.me?.let { Registry.adminTabs(it) } ?: emptyList()).map { FrameTab(it.id, it.label, it.icon, it.component) }
         }
     }
 
 /** `/workspace`: an index of the workspace (and admin) sections. */
 val WorkspacePage =
     FC<RouteProps>("WorkspacePage") {
-        val session = useStore(Session)
-        val user = session.user ?: return@FC
+        val session = useStore(Auth)
+        val user = session.me ?: return@FC
         div {
             className = cx("ui-page")
             div {

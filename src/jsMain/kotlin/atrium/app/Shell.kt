@@ -1,13 +1,13 @@
 package atrium.app
 
-import atrium.core.api.SessionUser
-import atrium.core.auth.Session
-import atrium.core.config.Config
 import atrium.core.nav.Link
 import atrium.core.nav.Location
 import atrium.core.nav.Nav
-import atrium.core.socket.Socket
-import atrium.core.socket.SocketStatus
+import atrium.core.realtime.Realtime
+import atrium.core.realtime.RealtimeStatus
+import atrium.core.server.Me
+import atrium.core.server.UserRole
+import atrium.core.session.Auth
 import atrium.core.state.AppScope
 import atrium.core.state.useStore
 import atrium.core.ui.Avatar
@@ -52,7 +52,7 @@ external interface ShellProps : Props {
     var route: RouteDef
     var params: RouteParams
     var location: Location
-    var user: SessionUser
+    var user: Me
 }
 
 /** The app frame: sidebar, top bar, the page, the status bar. */
@@ -85,9 +85,7 @@ val Shell =
                     location = props.location
                     user = props.user
                 }
-                for (f in Registry.features) {
-                    f.shellBanner?.invoke { key = react.Key(f.id) }
-                }
+                BannerStrip()
                 div {
                     className = cx("shell-content", "shell-content--fill".takeIf { props.route.fill })
                     ErrorBoundary {
@@ -104,7 +102,7 @@ val Shell =
     }
 
 external interface SideBarProps : Props {
-    var user: SessionUser
+    var user: Me
     var location: Location
 }
 
@@ -247,7 +245,7 @@ private val NavList =
     }
 
 external interface UserFooterProps : Props {
-    var user: SessionUser
+    var user: Me
 }
 
 private val UserFooter =
@@ -267,12 +265,12 @@ private val UserFooter =
                 onClick = { setOpen(!open) }
                 Avatar {
                     name = user.name
-                    imageUrl = avatarImage(user.profileImageUrl)
+                    imageUrl = avatarImage(user.avatarUrl)
                 }
                 span {
                     className = cx("shell-who-text")
                     b { +user.name }
-                    small { +user.role }
+                    small { +user.role.value }
                 }
                 span {
                     className = cx("sr-only")
@@ -298,11 +296,11 @@ private val UserFooter =
                 items =
                     buildList {
                         add(MenuItem("Settings", { ShellState.openSettings() }, IconName.Sliders))
-                        if (user.isAdmin) add(MenuItem("Admin", { Nav.go("/admin") }, IconName.Shield))
+                        if (user.role == UserRole.Admin) add(MenuItem("Admin", { Nav.go("/admin") }, IconName.Shield))
                         add(MenuItem("Keyboard shortcuts", { ShellState.showShortcuts() }, IconName.Keyboard))
                         add(MenuItem("Licences", { Nav.go("/licences") }, IconName.Info))
                         add(MenuSeparator)
-                        add(MenuItem("Sign out", { AppScope.launch { Session.signOut() } }, IconName.SignOut, testId = "sign-out"))
+                        add(MenuItem("Sign out", { AppScope.launch { Auth.signOut() } }, IconName.SignOut, testId = "sign-out"))
                     }
             }
         }
@@ -344,15 +342,15 @@ private val TopBar =
 
 private val StatusBar =
     FC<Props>("StatusBar") {
-        val socket = useStore(Socket)
-        val config = useStore(Config)
+        val realtime = useStore(Realtime)
+        val auth = useStore(Auth)
         footer {
             className = cx("shell-status")
             val (state, text) =
-                when (socket) {
-                    SocketStatus.Connected -> "ok" to "Connected"
-                    SocketStatus.Connecting -> "busy" to "Connecting…"
-                    SocketStatus.Offline -> "off" to "Offline"
+                when (realtime.status) {
+                    RealtimeStatus.Connected -> "ok" to "Connected"
+                    RealtimeStatus.Connecting, RealtimeStatus.Idle -> "busy" to "Connecting…"
+                    RealtimeStatus.Offline -> "off" to "Offline"
                 }
             span {
                 className = cx("shell-status-dot")
@@ -365,7 +363,10 @@ private val StatusBar =
             span {
                 className = cx("shell-status-extra")
                 +"Atrium $ATRIUM_VERSION"
-                config?.version?.takeIf { it.isNotEmpty() }?.let { +" · server $it" }
+                auth.instance
+                    ?.serverVersion
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.let { +" · server $it · API ${auth.instance.apiVersion}" }
             }
         }
     }

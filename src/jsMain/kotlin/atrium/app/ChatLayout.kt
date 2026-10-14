@@ -68,6 +68,10 @@ val ChatLayout =
                     this.ref = scroller
                     className = cx("chat-layout-thread")
                     asDynamic()["data-testid"] = "chat-thread"
+                    // The thread scrolls by itself: reachable with the keyboard (arrows, Page Up/Down) like any page.
+                    tabIndex = 0
+                    role = atrium.core.ui.role("region")
+                    ariaLabel = "Conversation"
                     onScroll = {
                         val el = scroller.current.asDynamic()
                         if (el != null) {

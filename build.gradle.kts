@@ -31,6 +31,8 @@ kotlin {
         optIn.addAll(
             "kotlinx.coroutines.DelicateCoroutinesApi",
             "kotlin.js.ExperimentalJsExport",
+            // @EncodeDefault on the discriminators of the generated API models (atrium.core.server).
+            "kotlinx.serialization.ExperimentalSerializationApi",
         )
     }
 
@@ -45,13 +47,6 @@ kotlin {
             implementation(libs.coroutines.core)
             implementation(libs.serialization.json)
 
-            implementation(
-                npm(
-                    "socket.io-client",
-                    libs.versions.npm.socket.io.client
-                        .get(),
-                ),
-            )
             implementation(
                 npm(
                     "markdown-it",

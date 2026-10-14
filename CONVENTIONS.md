@@ -1,8 +1,15 @@
 # Atrium conventions (for feature tasks)
 
-Atrium is the Kotlin/JS (React) frontend for the Kotlin backend. Twenty feature tasks build it in parallel, each in
-its own package. This file is the contract that keeps them from colliding. Read it before you start; read
-[RUNNING.md](RUNNING.md) for building, running and testing.
+Atrium is the Kotlin/JS (React) frontend of **atrium-server**. It talks only to **Atrium API v1** (the server repo's
+`spec/`: `openapi.yaml`, `realtime.md`, `streaming.md`, `features/*.md`). Feature tasks build and port it in
+parallel, each in its own package. This file is the contract that keeps them from colliding. Read it before you
+start; read [RUNNING.md](RUNNING.md) for building, running and testing.
+
+**Where we are.** The core (`atrium.core.server`, `.session`, `.realtime`, `.runs`, `.conversation`) and the shell
+(`atrium.app`) run on Atrium API v1. The old client (`atrium.core.api`, `.auth`, `.config`, `.settings`, `.socket`,
+`.streaming`, `.chat`, `.seams` models) is still in the tree so features that have not moved yet compile; it does not
+work against atrium-server, and the shell does not mount features that use it (§3, `usesServerApi`). Each feature
+task moves its feature onto the new core and sets `usesServerApi = true`; the integration task deletes the old client.
 
 ## 1. What you own, what you don't touch
 
@@ -10,232 +17,331 @@ A feature task named `<name>` (e.g. `notes`, `admin-users-groups`) owns exactly:
 
 | Path | What |
 |---|---|
-| `src/jsMain/kotlin/atrium/features/<pkg>/` | your Kotlin code. `<pkg>` is the name without dashes: `notes`, `adminusersgroups`, `chatthread`, ... The foundation created `<Name>Feature.kt` there as a stub; replace its body, add files next to it. |
+| `src/jsMain/kotlin/atrium/features/<pkg>/` | your Kotlin code. `<pkg>` is the name without dashes: `notes`, `adminusersgroups`, `chatthread`, ... Your `<Name>Feature.kt` is there; edit it and add files next to it. |
 | `src/jsMain/resources/features/<name>.css` | your styles (already linked from `index.html`) |
 | `src/jsTest/kotlin/atrium/features/<pkg>/` | your unit tests |
-| `e2e/<name>/` | your end-to-end tests (`*.mjs`) |
-| `reports/atrium-<name>/`, `reports/atrium-<name>.md` | screenshots and your report |
+| `e2e/<name>/` | your end-to-end tests (`*.mjs`, optional `<file>.env`) |
+| `reports/<task>/`, `reports/<task>.md`, `reports/backend-gaps/<task>.md` | screenshots, your report, server gaps you found |
 
-Do **not** edit (they are shared; every edit there is a merge conflict with nineteen other branches):
+Do **not** edit (they are shared; every edit there is a merge conflict with the other tasks):
 
-- `app/Registry.kt` (every feature is already registered), `app/Builtins.kt`, `app/Feature.kt`
+- anything under `core/` and `app/` (`Registry.kt` already registers every feature; `Feature.kt` has every hook)
 - `index.html`, `css/*.css` (tokens, base, kit, shell, seams, pages)
-- `build.gradle.kts`, `gradle/libs.versions.toml`, `kotlin-js-store/yarn.lock`, `e2e/package.json`, `e2e/lib.mjs`
-- anything under `core/` and `app/`, and other features' packages
+- `build.gradle.kts`, `gradle/libs.versions.toml`, `kotlin-js-store/yarn.lock`, `e2e/package*.json`, `e2e/lib.mjs`,
+  `scripts/`
+- the generated client (`core/server/generated/`): it is regenerated from the spec, never edited (§4.1)
+- other features' packages
 
-If you really need a shared change (a missing kit component, a core model several features need, a bug in the shell),
-make the **smallest** edit, keep it backwards compatible, and list it under "Shared-file edits" in your report. If
-it is only for you, put it in your package instead (a feature-local component, an `external` declaration, an API
-model): that is always allowed.
+If you really need a shared change (a missing kit component, a core helper several features need, a bug in the
+shell), make the **smallest** edit, keep it backwards compatible, and list it under "Shared-file edits" in your report.
+If it is only for you, put it in your package instead (a feature-local component or helper): always allowed.
 
-Every dependency the plan needs is already declared and bundled (see §8). Don't add npm or Gradle dependencies.
+Every dependency is already declared and bundled (§11). Don't add npm or Gradle dependencies.
 
 ## 2. Package layout
 
 ```
 src/jsMain/kotlin/atrium/
   Main.kt                 entry point: fonts, Boot.start(), render App
-  app/                    the shell (foundation)
+  app/                    the shell (core task)
     Feature.kt            the Feature interface and its building blocks (RouteDef, SidebarEntry, SettingsTab, ...)
-    Registry.kt           the list of features; derives routes, sidebar, tabs, commands, shortcuts
+    Registry.kt           every feature; `active` = those on API v1; derives routes, sidebar, tabs, commands, shortcuts
     Seams.kt              which implementation of each seam is in use
-    App.kt Boot.kt        startup, session lifecycle, routing decision (decideScreen), access rules
-    Shell.kt              sidebar frame, top bar, status bar
+    App.kt Boot.kt        startup, session lifecycle, routing decision (decideScreen) and route guards
+    Shell.kt Banners.kt   sidebar frame, top bar, banners, user menu, status bar (realtime state)
     ChatLayout.kt         the chat page layout (centred composer when empty, docked under a thread)
     Palette.kt            command palette (Ctrl+/) and the shortcuts dialog
-    Shortcuts.kt RouteMatch.kt UiState.kt ErrorBoundary.kt Builtins.kt
-    chat/BasicModelPicker.kt  the fallback model menu (when no feature provides `modelPicker`)
-    pages/                settings/admin frames, workspace index, dev kit, licences, 404, boot/pending screens
-  core/                   shared services (foundation)
-    api/                  HTTP client (Api), models, endpoint objects (AuthApi, ChatsApi, ...), Json helpers
-    auth/Session.kt       session store: user, token, sign in/out, 401 handling
-    config/Config.kt      /api/config (Config) and the model list (Models)
-    socket/Socket.kt      the one socket.io connection; typed `events`
-    streaming/            chat event reducers (MessageEvents, OutputItems), SSE parsing, CompletionRequest
-    chat/MessageTree.kt   message-tree helpers, newId()
-    seams/                the seam contracts + default implementations (§5)
-    state/Store.kt        Store<T>, useStore, AppScope
-    nav/Nav.kt            location store, Nav.go, Link
-    ui/                   the component kit and icons (§6)
-    i18n/ format/ js/     t(), Format.*, external declarations (fetch, socket.io, markdown-it, DOMPurify, lazy libs)
+    Legacy.kt             `Me.toLegacyUser()` for the legacy members of Feature
+    pages/                settings/admin frames, workspace index, dev kit, licences, 404, boot/pending screens,
+                          and the stand-ins: SignInPage (/auth) and ChatPage (/ and /c/:id)
+  core/                   shared services (core task)
+    server/               Atrium API v1: Http, ApiProblem, paging, ids, SSE parsing, and generated/ (models + ops)
+    session/              Auth (instance, sign-in methods, /me, can()), MySettings (/me/settings), ModelCatalog
+    realtime/             Realtime (the one WebSocket), Events.kt (the typed event catalogue)
+    runs/                 RunReducer (events → RunView), RunStream / Runs (SSE runs: send, resume, attach, stop, inputs)
+    conversation/         the chat seams on API v1: ConversationStore, Draft/DraftController, MessageView, ComposerView
+    state/ nav/ ui/ i18n/ format/ js/   Store/useStore/AppScope, Nav/Link, the component kit, t(), Format, externals
+    api/ auth/ config/ settings/ socket/ streaming/ chat/ seams/   LEGACY (old client and old seams; see the top)
   features/<pkg>/         one package per feature
 ```
 
 ## 3. Registering what your feature adds
 
-Everything goes through your `Feature` object (see `app/Feature.kt` for every field and its KDoc). The registry
-reads it; you never touch a shared list.
+Everything goes through your `Feature` object (`app/Feature.kt` documents every member). The registry reads it.
 
 ```kotlin
 object NotesFeature : Feature {
     override val id = "notes"
+    override val usesServerApi = true   // set it once the feature calls only the new core
 
     override val routes =
         listOf(
-            RouteDef("/notes", "Notes", NotesListPage),
-            RouteDef("/notes/:id", "Note", NoteEditorPage, inPalette = false),
+            RouteDef("/notes", "Notes", NotesListPage, feature = "notes", permission = "features.notes"),
+            RouteDef("/notes/:id", "Note", NoteEditorPage, inPalette = false, feature = "notes"),
         )
 
     override val sidebarEntries =
-        listOf(SidebarEntry("notes", "Notes", IconName.Note, "/notes", SidebarSection.Main, order = 20))
+        listOf(SidebarEntry("notes", "Notes", IconName.Note, "/notes", SidebarSection.Main, order = 20, feature = "notes"))
 
-    override val commands = listOf(Command("notes.new", "New note", { Nav.go("/notes/new") }, IconName.Plus))
-
-    override fun onSessionStart(user: SessionUser) { /* subscribe to socket events, warm caches */ }
+    override fun onSignedIn(me: Me) { /* warm caches, Realtime.on(...) */ }
+    override fun onSignedOut() { /* drop caches */ }
 }
 ```
 
-- **Routes**: `RouteDef(path, title, component, access, layout, topBar, fill, inPalette)`. Paths use `:param` and an
-  optional last `*` segment; literal segments win over params (`/workspace/models/new` beats `/workspace/models/:id`).
-  The component is an `FC<RouteProps>` and gets `props.params["id"]` and `props.location`.
-  `access`: `User` (default), `Admin`, `Guest` (signed-out only, e.g. `/auth`), `Public`. `layout = Layout.Bare` for
-  full-screen pages. `fill = true` when the page manages its own scrolling (the chat). `topBar` replaces the page
-  title in the top bar (the chat's model picker). The foundation's route ids are taken: `/`, `/c/:id` (chat-thread),
-  `/auth`, `/s/:id` (share), `/settings[/:tab]`, `/admin[/:tab]`, `/workspace`, `/dev/kit`, `/licences`.
-- **Sidebar entries**: `SidebarSection.Main` (top of the Chats tab), `Workspace` ("Build" group of the Workspace
-  tab), `Admin` (admins only). Use `order` to place yourself; the foundation's stubs use 0–40.
-- **Settings and admin tabs**: `SettingsTab(id, label, icon, component)` appears at `/settings/<id>`;
-  `AdminTab(...)` at `/admin/<id>` (admins only). The frame (tab list, URL, focus) is the shell's.
-- **Commands** (command palette), **shortcuts** (`Shortcut(id, "Mod+Shift+K", label) { ... }`; `Mod` = Ctrl/⌘;
-  combos with Mod or Alt also fire while typing), **top bar items** (`TopBarItem(id, component, showOn = { it.path.startsWith("/c/") })`),
-  **composer extensions** (§5). A unit test fails if two shortcuts share a combination or two routes share a path.
-- **Session hooks**: `onSessionStart(user)` runs after sign-in once config, models and the socket are ready;
-  `onSessionEnd()` after sign-out.
+- **`usesServerApi`**: false (the default) means the shell does not mount the feature at all: none of its routes,
+  entries, tabs, commands, shortcuts, seams or hooks are used. Set it to `true` in the commit that moves your feature
+  onto the new core. Until a feature serves them, the shell's stand-ins answer `/auth` (plain sign-in), `/` and
+  `/c/:id` (plain chat on the conversation seams).
+- **Routes**: `RouteDef(path, title, component, access, layout, topBar, fill, inPalette, feature, permission)`. Paths use
+  `:param` and an optional last `*`; literal segments win over params. `access`: `User` (default), `Admin`, `Guest`
+  (signed-out only), `Public`. **Guards**: `feature = "notes"` makes the route 404 while the instance feature is off
+  (`Me.features`); `permission = "workspace.models"` shows "Not allowed" without that permission key. The route ids
+  `/`, `/c/:id`, `/auth` belong to chat-thread and auth-screens; `/settings[/:tab]`, `/admin[/:tab]`, `/workspace`,
+  `/dev/kit`, `/licences` to the shell.
+- **Sidebar entries, settings tabs, commands**: `feature`, `permission` and `show: (Me) -> Boolean` decide visibility.
+  Admin tabs: `feature`. The old `visible: (SessionUser) -> Boolean` still works (a legacy user record is built from
+  `Me`) but don't use it in new code.
+- **Hooks**: `onSignedIn(me)` runs after sign-in once `/me`, `/me/settings` and the model catalogue are loaded and the
+  realtime connection is opening (not for pending accounts); `onSignedOut()` after sign-out. (`onSessionStart`,
+  `onSessionEnd` are the legacy forms.)
+- **Shortcuts, top bar items**: as before. A unit test fails if two shortcuts share a combination or two routes a path,
+  across every feature (active or not).
+- `shellBanner` is legacy and not rendered: the shell draws the banners (`GET /banners`, `banners.changed`).
 
-The current owners of the built-in sidebar entries, tabs and routes are the stubs in `features/*/`; look at them to
-see what the foundation pre-registered for you.
+## 4. The API client (`atrium.core.server`)
 
-## 4. API calls and models
+### 4.1 Generated from the spec
 
-The one HTTP client is `atrium.core.api.Api` (same origin, Bearer token, JSON). Typed calls:
+`scripts/gen-api.mjs` generates `core/server/generated/` from `scripts/api/openapi.yaml`, the vendored copy of the
+server's `spec/openapi.yaml` (`--update` copies it again; `--check` fails if anything is stale). **Never edit the
+generated files**; if the spec changes, regenerate (core task / integration). One model per component schema, one
+function per operation:
 
 ```kotlin
-val notes: List<NoteItem> = Api.get("/api/v1/notes/", query = mapOf("page" to 1))
-val note: Note = Api.post("/api/v1/notes/create", NoteForm(title = "x"))      // body: a @Serializable or a JsonObject
-val ok: Boolean = Api.delete("/api/v1/notes/$id/delete")
-val raw: JsonElement = Api.json("GET", "/api/v1/whatever")                    // untyped
+val page: ChatPage = Server.chats.listChats(limit = 50, pinned = true)          // GET /api/v1/chats
+val chat: Chat = Server.chats.createChat(ChatCreate(models = listOf("mock")))    // POST, Idempotency-Key sent
+val me: Me = Server.auth.getMe()
+Server.chats.updateChat(chatId, ChatUpdate(title = "Q3"), clear = setOf("projectId"))   // merge patch
+Server.prompts.updatePrompt(id, PromptUpdate(content = text), ifMatch = prompt.version)  // 412 version_mismatch
 ```
 
-- Errors throw `ApiError(status, detail, body)`; `detail` is display-ready (the server's `{"detail": ...}`, including
-  validation lists). Show it (`toastError(e)` or a `Notice`). `status == 0` means the server was unreachable.
-- A 401 makes the session store re-check the token and sign out only if it is really invalid (the server also answers
-  401 for "not found" on some routes).
-- `Api.post(path)` without a body, `Api.post(path, body)` with one. A `Map` body: build a `JsonObject`
-  (`jsonObject("a" to 1, "b" to null)` keeps explicit nulls).
-- **Models**: `@Serializable data class` with `@SerialName("snake_case")`, every field defaulted (`= null`,
-  `= emptyList()`), decoded with `ApiJson` (unknown keys ignored, missing nullable fields = null; `null` properties are
-  *left out* when encoding, so build a `JsonObject` when the server needs an explicit `null`). Keep free-form parts
-  (`meta`, `params`, `data`, settings) as `JsonObject` and read them with the helpers in `core/api/Json.kt`
-  (`.obj`, `.str`, `.bool`, `path("a", "b")`).
-- **Where**: core already has the cross-cutting models and endpoint objects (`AuthApi`, `ConfigApi`, `UsersApi`,
-  `ModelsApi`, `ChatsApi`, `FoldersApi`, `FilesApi`, `TasksApi`, `CompletionsApi`). Endpoints of your own module go in
-  your package as `<Name>Api.kt` (an `object NotesApi { suspend fun list() = Api.get<...>(...) }`) with their models.
-- **Shape them from the contract**: `contract/endpoints.json` (method, path, request/response model,
-  `frontend_used`) and the recorded responses in `contract/fixtures/<module>/*.json` (`req` / `expect.json` per step).
-  Add a unit test that decodes a fixture response into your model.
+- `Server.<area>` is one object per spec tag (`auth`, `chats`, `runs`, `models`, `notes`, `knowledge`, `usersGroups`,
+  `adminSettings`, ...); the function name is the `operationId`. KDoc shows the summary, method, path and permission.
+- **Arguments**: path parameters first, then the body (`body: <Schema>`), then query parameters (all optional ones
+  default to null and are left out; lists repeat: `tag=a&tag=b`), then headers: `idempotencyKey` (defaults to a new
+  UUID; pass your own to make a retry safe), `ifMatch: Int?` (sent as `"<version>"`), `lastEventId`, `range`; then
+  `opts: RequestOptions?` (an `AbortSignal`, extra headers, `quiet = true` to not end the session on a 401).
+  Path segments are percent-encoded (`%2F` in model ids).
+- **Bodies**: optional fields left at `null` are **not sent** (so the server keeps or defaults them); required nullable
+  fields set to null are sent as `null`. To clear an optional field in a `PATCH`, name it in `clear`.
+  Discriminators (`type`) are always sent.
+- **Models**: field names are the spec's camelCase (Kotlin keywords get `Value`: `objectValue`). Required fields have no
+  default; optional ones are `T? = null`. Enums are value classes over the string with constants and `entries`
+  (`RunStatus.Completed`, `RunStatus("x")` for unknown values, `.value` for the string): an unknown value never breaks
+  decoding. `oneOf` with a discriminator is a sealed interface plus an `…Unknown(raw)` variant (`RunEvent`,
+  `MessagePart`, `Attachment`, `AutomationSchedule`, `ProjectKnowledgeItem`). Free-form objects are `JsonObject`;
+  maps are `Map<String, T>` (`PermissionSet`, `Me.features`). Simple named types are typealiases (`Id`, `Timestamp`).
+- **Answers**: a model; `Unit` for 204; `T?` when the operation may answer 204; `OkOrAccepted<A, B>` for "done (200) or
+  a job (202)"; `BinaryResponse` (`blob()`, `text()`, `fileName`, `contentType`) for files and audio, plus a `…Url()`
+  function for GET downloads (`Server.usersGroups.getUserAvatarUrl(id)`, for `<img src>`); `SseResponse` for event
+  streams (operations that can also answer JSON get a second `…Stream` function); redirect-only operations (OAuth
+  start) return the URL to open; `openRealtime()` opens the socket (use [Realtime], not this).
+- **Uploads**: multipart operations take the `Blob`/`File` and its fields, and `onProgress: (Http.Progress) -> Unit`
+  (`progress.fraction`), e.g. `Server.files.uploadFile(file, fileName = file.name, purpose = FilePurpose.ChatAttachment) { p -> }`.
+- **Decoding** ignores unknown fields (README §4), reads a missing nullable field as null and keeps unknown enum
+  values. A response that still can't be read throws `ApiProblem` code `client.unexpected_response` and logs the
+  path: that is a backend gap (or a stale client), report it.
 
-## 5. Seams (the parallel chat tasks)
+### 4.2 Errors: `ApiProblem`
 
-The chat is split across four tasks that run at the same time. Each seam has a contract in `core/seams/` and a
-working default, so every task can build and test alone. A feature provides its implementation through its
-`Feature` object; everyone else reaches it through `atrium.app.Seams`, never through another feature's package.
+Every failure is an `ApiProblem` (RFC 9457, README §10): `status`, `code` (branch on this), `title`, `detail`,
+`requestId`, `errors` (field problems: `fieldError("title")`), extensions `permission`, `feature`, `limitBytes`,
+`upstream`, `current` (412), and `retryAfterSeconds`. Show `problem.text` (detail, else title). `status == 0` /
+`code == "network_error"`: the server was not reached. Constants: `ApiProblem.VALIDATION_FAILED`, `NOT_FOUND`,
+`VERSION_MISMATCH`, `RATE_LIMITED`, ... Area codes are strings (`"chats.run_in_progress"`).
 
-| Seam | Contract | Default | Implemented by | Used via |
+```kotlin
+try { Server.notes.createNote(NoteCreate(title = t)) }
+catch (e: ApiProblem) { if (e.code == ApiProblem.VALIDATION_FAILED) setError(e.fieldError("title")?.message) else toastError(e) }
+```
+
+A 401 on a signed-in page ends the session for you (the sign-in page shows why); don't handle it. 404 means "not
+there or not yours" (README §9); 403 `permission_denied` names the missing key.
+
+### 4.3 Lists and pagination
+
+Cursor lists return a `…Page` that implements `CursorPage<T>` (`items`, `nextCursor`); small bounded lists implement
+`ItemList<T>`. Helpers:
+
+```kotlin
+val all = Paging.all { cursor -> Server.prompts.listPrompts(cursor = cursor, limit = 200) }    // every page
+val chats = Pager({ c -> Server.chats.listChats(cursor = c, limit = 50) }, key = { it.id })     // a "load more" Store
+chats.reload(); chats.loadMore(); val st = useStore(chats)   // st.items, st.hasMore, st.loading, st.error
+```
+
+`q` needs 2–200 characters (shorter is a 400): don't search with one letter.
+
+## 5. Session and rights (`atrium.core.session`)
+
+- **`Auth`** (a `Store<AuthState>`): `status` (`Unknown`, `SignedOut`, `SignedIn`), `instance` (`GET /instance`:
+  name, features, limits, realtime), `methods` (`GET /auth/methods`), `me` (`GET /me`), `notice` (why the session
+  ended). `Auth.can("chat.share")` checks a permission key (admins have all); `Auth.feature("notes")` an instance
+  feature flag (from `/me` when signed in); `Auth.isAdmin`, `Auth.isPending`. Actions: `signIn`, `signInWithLdap`,
+  `signInWithTrustedHeader`, `signUp`, `setup`, `signOut(everywhere)`, `refreshMe()`, `updateMe(me)` (after
+  `PATCH /me` or an avatar upload), `refreshMethods()`. Read it with `useStore(Auth)`.
+- Sessions are cookies (`atrium_session`, HttpOnly): there is no token in the page. Images and downloads can use plain
+  URLs (`…Url()`). The browser sends the `Origin` header the CSRF rule checks.
+- The session ends by itself (sign-in page with a notice) on a 401, on `session.revoked` for this session, on the
+  realtime close 4401 and on `account_deactivated`. A pending account sees `Seams.pendingScreen` (it polls `/me`
+  every 15 s and listens to `user.changed`).
+- **`MySettings`**: `/me/settings`, loaded after sign-in, refetched on `user.settings_changed`; change with
+  `MySettings.patch(UserSettingsUpdate(sendWithEnter = false))`.
+- **`ModelCatalog`**: the chat models (`GET /models`, every page), reloaded on `models.changed`; `byId`, `defaultIds()`.
+
+## 6. Realtime (`atrium.core.realtime`)
+
+One WebSocket (`/api/v1/realtime`, subprotocol `atrium.v1`, cookie auth) opened by the shell after sign-in. The
+server subscribes `user:<me>`, `instance` (and `admin` for admins) by itself.
+
+```kotlin
+val off = Realtime.on(RealtimeEvents.ChatUpdated) { data, frame -> if (data.chatId == id) reload() }   // typed
+val off2 = Realtime.subscribe("note:$noteId") { e -> when (e.event) { "note.changed" -> ... } }       // a topic
+val off3 = Realtime.runEvents(chatId) { runEvent -> ... }      // RunEvents relayed on chat:<id> (same seq as SSE)
+Realtime.publish("channel:$id", "channel.typing", buildJsonObject { put("parentId", JsonNull) })
+val off4 = Realtime.onReconnect { reload() }                   // events are not replayed: refetch what you show
+val off5 = Realtime.onTopicEnded { (topic, reason) -> ... }     // unsubscribed (access_revoked, deleted) or refused
+```
+
+- Every function returns its unsubscribe function: call it in an effect's `finally` (or `onSignedOut`).
+- `subscribe` is reference-counted and survives reconnects (sent again after `ready`). Refused topics come back
+  through `onTopicEnded` with the error code (`not_found`, `forbidden`).
+- `RealtimeEvents` has every event of `realtime.md` §6 with lenient payload classes (missing fields default);
+  `frame.decode(MyPayload.serializer())` for anything else. Unknown events are ignored.
+- Status (`Realtime.value.status`: `Connecting`, `Connected`, `Offline` after 3 failures) drives the status bar.
+  Reconnect: 1 s doubling to 30 s with ±30 % jitter. Don't open your own sockets.
+
+## 7. Replies: runs and their streams (`atrium.core.runs`)
+
+```kotlin
+val stream = Runs.send(chatId, SendMessageRequest(parentId = leafId, content = text, models = listOf("mock")))
+val off = stream.subscribe { st -> st.view?.messages; st.phase /* Connecting, Streaming, Reconnecting, Done, Failed */ }
+stream.stop()                                   // POST /runs/{id}/cancel
+stream.confirm(request, approve = true)         // a tool_confirmation input request
+Runs.attach(runId)                              // late join: snapshot (GET /runs/{id}) then resume after its lastEventId
+Runs.regenerate(chatId, replyId); Runs.continueReply(chatId, replyId); Runs.temporary(TemporaryCompletionRequest(...))
+```
+
+- `RunStream` reads the SSE stream, applies events with `RunReducer` (streaming.md §3.3: parts by `partIndex`,
+  `content` = text parts, `message.completed` and `run.snapshot` replace state, events not above `lastSeq` ignored,
+  unknown types ignored) and, if the stream drops, reopens `GET /runs/{id}/events` with `Last-Event-ID`.
+- `RunView`: `replies`/`messages` (the generated `Message`), `userMessage`, `status`, `pendingInputs`,
+  `argumentDrafts` (raw tool-call arguments while they stream), `warnings`, `title`, `tags`, `lastSeq`.
+- `Runs.browserCodeRunner` (set by the code feature) answers `browser_code` requests automatically.
+- `RunReducer` is pure: use it for runs you follow over the realtime topic too.
+
+## 8. The chat seams (`atrium.core.conversation`)
+
+The chat is split across features. Each seam has a contract and a working default; a feature provides its
+implementation through its `Feature` object; everyone reaches it through `atrium.app.Seams`.
+
+| Seam | Contract | Default | Provided by | Used via |
 |---|---|---|---|---|
-| Message body renderer | `MessageRenderer = FC<MessageRenderProps>` (`message`, `streaming`, `chatId`) | `DefaultMessageRenderer` (plain text, status, error) | `message-render`: `override val messageRenderer` | `Seams.messageRenderer { message = m; ... }` |
-| Composer | `ComposerComponent = FC<ComposerProps>` (`controller`, `onSend`, `onStop`, `streaming`, `placement`, `extensions`) | `DefaultComposer` (textarea + send/stop + extension slots) | `composer`: `override val composer` | `Seams.composer { ... }` |
-| Composer extensions | `ComposerExtension(id, slot, component)`; slots `Leading`, `Trailing`, `Above`, `Below` (chips under the centred composer); components get the `ComposerController` | none | knowledge picker, voice, image toggle, tools: `override val composerExtensions` | the composer renders `props.extensions` |
-| Chat store | `ChatStore` (state: `Store<ChatState>`; `open`, `send`, `stop`, `regenerate`, `editAndResend`, `switchBranch`, `selectModels`, `setTemporary`) | `DefaultChatStore` (in-memory tree, socket-mode completions, events matched by message id) | `chat-thread`: `override val chatStore = { MyStore() }` | `Seams.chatStore` (one instance) |
-| Sidebar content | `SidebarSlots.chatsPanel` | `DefaultSidebarSlots` (60 recent chats) | `sidebar`: `override val sidebarSlots` | the shell |
+| Conversation | `ConversationStore` (`state: Store<ConversationState>`; `open`, `send(Draft)`, `stop`, `regenerate`, `editAndResend`, `switchBranch`, `answer`, `selectModels`, `setTemporary`) | `DefaultConversationStore` (thread, runs, other-tab runs, temporary chats) | `chat-thread`: `conversationStore` | `Seams.conversationStore` |
+| Message body | `MessageView = FC<MessageViewProps>` (`message: Message`, `streaming`, `chatId`, `argumentDrafts`) | `DefaultMessageView` (plain text, status, error) | `message-render`: `messageView` | `Seams.messageView { ... }` |
+| Composer | `ComposerView = FC<ComposerViewProps>` (`controller: DraftController`, `onSend`, `onStop`, `streaming`, `placement`, `extensions`) | `DefaultComposerView` | `composer`: `composerView` | `Seams.composerView { ... }` |
+| Composer extensions | `DraftExtension(id, slot, component)`; slots `Leading`, `Trailing`, `Above`, `Below` | none | attach, voice, knowledge, tools: `draftExtensions` | the composer renders `props.extensions` |
+| Reply actions | `ReplyAction(id, component: FC<ReplyActionProps>)` | none | read aloud: `replyActions` | `Seams.replyActions` |
+| Reply images | `ReplyImagesView` (`images: List<MessageImage>`, `message`) | null (plain `<img>`) | `images`: `replyImages` | `Seams.replyImages` |
+| Sidebar content | `SidebarSlots.chatsPanel` | `DefaultSidebarSlots` (60 recent chats, live) | `sidebar`: `sidebarSlots` | the shell |
+| Top bar model picker | `FC<RouteProps>` | `BasicModelPicker` | `composer`: `modelPicker` | `Seams.modelPicker` |
+| Pending screen | `FC<Props>` | `PendingScreen` | `auth-screens`: `pendingScreen` | the router |
 
-- `ComposerController` holds the draft (`text`, `files`, `options`: feature flags, tool ids, knowledge, extra body
-  fields). Extensions call `controller.toggleFeature("image_generation")`, `controller.append(transcript)`,
-  `controller.addFile(...)`, `controller.updateOptions { ... }`. `onSend` receives a `ComposerSubmission`.
-- `ChatListSignal.bump()` tells the sidebar to reload its lists (after creating, renaming, moving or deleting chats).
-- The chat page (routes `/` and `/c/:id`) is `chat-thread`'s `ChatPage`; the temporary-chat switch in its top bar is
-  chat-thread's too (temporary state lives in the URL, `/?temporary=1`).
-- Streaming: `core/streaming` already reduces every socket event type of `contract/socket.md` onto a `ChatMessage`
-  (`MessageEvents.apply`, `MessageEvents.isTerminal`, `OutputItems.text/reasoning/ofType`), parses SSE
-  (`SseParser`, `readSse`, `applyCompletionChunk`) and builds the completion body (`CompletionRequest`). Reuse them;
-  don't write a second reducer.
+- `DraftController` holds the draft: `text`, `attachments` (`DraftAttachment`: an upload with progress, or a ready
+  `Attachment`), `features` (`ChatFeatures`), `toolIds`. Extensions call `upload(file, name)`, `attach(attachment,
+  name)`, `append(text)`, `setFeatures { it.copy(webSearch = true) }`, `setToolIds(...)`. `onSend` gets the `Draft`.
+- `ConversationSignals.bump()` tells chat lists to reload (they also follow `chat.*` realtime events).
+- Composer placement and slot enums are `atrium.core.seams.ComposerPlacement` / `ComposerSlot` (model-free; they stay).
+- The old seams (`chatStore`, `messageRenderer`, `composer`, `composerExtensions`, `messageActions`, `messageImages`)
+  are legacy: the shell no longer renders them.
 
-## 6. UI kit, styling and the look
+## 9. UI kit, styling and the look
 
-- **Design source**: `atrium/design/` (mockup + screenshots). Dark only; palette in `css/tokens.css` (copied from the
-  mockup); JetBrains Mono everywhere (bundled, weights 300–700).
+- **Design source**: `design/` (mockup + screenshots). Dark only; palette in `css/tokens.css`; JetBrains Mono
+  everywhere (bundled, weights 300–700).
 - **Use the kit** (`atrium.core.ui`): `Button` (variants Primary/Secondary/Ghost/Danger, sizes), `IconButton` (label
   is required: it is the accessible name and the tooltip), `TextField`, `TextArea`, `SelectField`, `Toggle`, `Chip`,
   `Tag`, `Tabs`, `Menu`/`MenuButton`/`Popover`, `Modal` (also `sheet = true`), `ConfirmDialog`, `Tooltip`,
   `toast(...)`/`toastError(e)`, `Spinner`, `Skeleton`, `Delayed`, `EmptyState`, `Notice`, `ListRow`, `Avatar`, `Kbd`,
-  `SafeHtml`, `Icon` (`IconName.*`, our own line icons). `/dev/kit` shows all of them; open it.
-- **Your CSS** goes in `resources/features/<name>.css` only, classes prefixed `<name>-` (`notes-editor`,
-  `admin-users-groups-table`). Use the tokens (`var(--line)`, `var(--accent)`, `var(--sp-3)`), never raw colours.
-  Text colours: `--ink`, `--ink-2`, `--muted` (`--faint` is below text contrast: borders and decoration only).
+  `SafeHtml`, `Icon` (`IconName.*`). `/dev/kit` shows all of them.
+- **Your CSS** goes in `resources/features/<name>.css` only, classes prefixed `<name>-`. Use the tokens
+  (`var(--line)`, `var(--accent)`, `var(--sp-3)`), never raw colours. Text colours: `--ink`, `--ink-2`, `--muted`.
   Page scaffolding: `ui-page`, `ui-page-head`, `ui-page-title`, `ui-page-sub`, `ui-card`, `ui-section-label`.
-- **No sideways scrolling** from 320 to 1440 px: give flex/grid children `min-width: 0`, let long text wrap
-  (`overflow-wrap: anywhere`) or truncate (`truncate` class), and scroll wide things (tables, code) inside their own
-  `overflow-x: auto` box. Phones are ≤ 760 px (the sidebar becomes a drawer).
-- **Shared helpers** (use these instead of a feature-local copy): `PeopleApi` + `Person`/`GroupSummary` (user search,
-  `users/{id}/info`, shareable groups) in `core/api/People.kt`; `Clipboard.copy` and `Downloads.text/blob` in
-  `core/js/BrowserIo.kt`; `LoadFailed` (error + "Try again") and `EmptyState { heading = 1 }` in the kit;
-  `useSyncEffect` (`core/state`) for effects whose cleanup must run at once; `Shortcuts.label("Mod+Enter")` for key
-  hints (⌘ on macOS); colour tokens `--card`, `--row-hover`, `--bubble`, `--scrim`, `--*-line`, `--shadow-raise`.
-- **Headings**: the top bar's title is a label, not a heading; every page renders its own `h1`.
-- **Accessibility**: every control has a visible label or an accessible name; keyboard works everywhere (the kit's
-  menus, tabs and dialogs already do arrow keys, Escape, focus trap and focus return); visible focus comes from the
-  base styles, don't remove outlines. The e2e axe check must show no serious or critical violations.
+- **No sideways scrolling** from 320 to 1440 px: `min-width: 0` on flex/grid children, wrap or truncate long text,
+  scroll wide things inside their own `overflow-x: auto` box. Phones are ≤ 760 px (the sidebar becomes a drawer).
+- **Shared helpers**: `Clipboard.copy`, `Downloads.text/blob` (`core/js/BrowserIo.kt`); `LoadFailed`, `EmptyState {
+  heading = 1 }`; `useSyncEffect`; `Shortcuts.label("Mod+Enter")`; `Format.*`. (`PeopleApi` in `core/api` is
+  legacy: use `Server.usersGroups.searchDirectory` and `listGroups`.)
+- **Headings**: the top bar's title is a label; every page renders its own `h1`.
+- **Accessibility**: every control has a visible label or an accessible name; keyboard works everywhere; visible focus
+  from the base styles. The e2e axe check must show no serious or critical violations.
 - **Sanitise** every HTML string you render: `SafeHtml { html = ... }` or `sanitizeHtml(...)` (DOMPurify).
-- **Product name**: the UI says "Atrium". Never show the server's `config.name` (or `/manifest.json`), and never
-  name the server's origin project anywhere in `atrium/` (only the licences page data does; `scripts/check.sh`
-  greps for it).
-- Text: `t("notes.empty", "No notes yet")` (key prefixed with your feature name, English inline). Dates and sizes:
-  `Format.age`, `Format.dayBucket`, `Format.dateTime`, `Format.bytes`, `Format.count`.
+- **Product name**: the UI says "Atrium" (`Auth.instance?.name` is the admin's instance name: show it where the spec
+  says so). Never name the origin project of the old server anywhere (`scripts/check.sh` greps for it).
+- Text: `t("notes.empty", "No notes yet")`. Dates come as RFC 3339 strings (`Timestamp`): `Format.epochSeconds(iso)`
+  turns one into the epoch seconds `Format.age`, `Format.dayBucket`, `Format.dateTime` take.
 
-## 7. State patterns
+## 10. State patterns
 
-- **Server data a page needs**: load it in the component with `useEffect(deps) { try { set(Api...) } catch (e:
-  ApiError) { ... } }` (the effect's coroutine is cancelled on unmount); show `Skeleton`/`Spinner` while loading and
-  an `EmptyState` when empty.
-- **State shared across components or that outlives a page**: a `Store<T>` object in your package
-  (`object NotesStore : Store<NotesState>(NotesState())`), read with `useStore(NotesStore)` or
-  `useStoreSelect(store) { it.part }`, changed with `set`/`update` (immutable data classes). Long-running work:
-  `AppScope.launch { }`.
-- **Global stores you can read**: `Session` (user, sign out), `Config` (`/api/config`), `Models`, `Socket` (status,
-  `onEvent`, `on`, `emit`), `Nav` (location; `Nav.go(path)`, `Link`), `ShellState` (sidebar, palette), `ChatListSignal`.
-- **Socket events**: `Socket.onEvent { call -> if (call.type == "chat:title") ... }` for `events`;
-  `Socket.on("events:channel") { json -> }` for other names; `call.reply(json)` answers RPC events. Subscribe in a
-  component effect (unsubscribe in `finally`) or in `onSessionStart`.
-- Heavy libraries load lazily: `Lazy.highlight()`, `Lazy.katex()` (also loads its CSS), `Lazy.yjs()`,
-  `Lazy.codeMirror()` (CodeMirror 6 + y-codemirror.next + awareness, as module namespaces). Eager: markdown-it,
-  DOMPurify, socket.io-client.
+- **Server data a page needs**: load it in the component with `useEffect(deps) { try { set(Server...) } catch (e:
+  ApiProblem) { ... } }`; the effect's coroutine is cancelled on unmount and the request aborted. Show
+  `Skeleton`/`Spinner` while loading and an `EmptyState` when empty.
+- **Shared or long-lived state**: a `Store<T>` object in your package, read with `useStore` / `useStoreSelect`,
+  changed with `set`/`update` (immutable data classes). Long-running work: `AppScope.launch { }`.
+- **Keep views fresh**: listen to the realtime events of what you show (§6) and refetch on `Realtime.onReconnect`.
+  HTTP is the source of truth; events are hints.
+- Heavy libraries load lazily: `Lazy.highlight()`, `Lazy.katex()`, `Lazy.yjs()`, `Lazy.codeMirror()`.
 
-## 8. Libraries already bundled (don't add more)
+## 11. Libraries already bundled (don't add more)
 
 kotlin-wrappers BOM 2026.10.0 (`kotlin-react`, `kotlin-react-dom`, `kotlin-browser`, `kotlin-web`, `kotlin-js`),
-kotlinx-coroutines 1.11, kotlinx-serialization-json 1.11; npm: `socket.io-client`, `markdown-it`, `dompurify`,
-`highlight.js`, `katex`, `yjs`, `y-protocols`, `y-codemirror.next`, `codemirror` + `@codemirror/{state,view,commands,
-language,lang-markdown}`, `@fontsource/jetbrains-mono`. `/dev/kit` loads each of them (the foundation e2e checks it).
+kotlinx-coroutines 1.11, kotlinx-serialization-json 1.11; npm: `markdown-it`, `dompurify`, `highlight.js`, `katex`,
+`yjs`, `y-protocols`, `y-codemirror.next`, `codemirror` + `@codemirror/{state,view,commands,language,lang-markdown}`,
+`@fontsource/jetbrains-mono`. (The old socket library is gone: the realtime client is the browser WebSocket.) There is no
+router library: Atrium has its own (`RouteMatch`, `Registry.resolve`, `Nav`). Externals live in `core/js/`.
 
-There is **no** `kotlin-react-router` in the current wrappers BOM; Atrium has its own small router (`RouteMatch`,
-`Registry.resolve`, `Nav`). Externals live in `core/js/`; feature-specific `external` declarations go in your package.
+## 12. Testing
 
-## 9. Testing
-
-- **Unit tests** (`src/jsTest/kotlin/atrium/features/<pkg>/`, `kotlin.test`, run in Chrome headless by `./gradlew
-  jsTest`): test state, parsing, formatting, reducers, model decoding (paste fixture JSON). Tests may return a
-  `Promise` (`GlobalScope.promise { ... }`) for suspend code; see `core/ApiClientTest.kt` for a fake `fetch`.
+- **Unit tests** (`src/jsTest/kotlin/atrium/features/<pkg>/`, `kotlin.test`, Chrome headless via `./gradlew jsTest`):
+  state, parsing, reducers, model decoding. Tests may return a `Promise` (`GlobalScope.promise { }`). Real server
+  answers to decode are in `core/server/RecordedResponses.kt` and `core/runs/RecordedStreams.kt`
+  (`scripts/capture-streams.mjs` records them; add your own fixtures in your package).
 - **E2E** (`e2e/<name>/*.mjs`, run by `scripts/e2e.sh <port> <name> 3`): use `e2e/lib.mjs`:
-  `launch(base, { tag, out })`, `s.step(name, fn)`, `signIn(s)` (seeded admin `admin@atrium.test` /
-  `atrium-admin`), `signOut(s)`, `shots(s, dir, name)` (1440×900 and 390×844), `axe(s, label)`,
-  `noSidewaysScroll(s, label)`, `apiToken(base)` + `api(base, token, method, path, body)` to seed data,
-  `s.expectHttp(status, /path/)` for errors you cause on purpose, `finish(s, err)`. Any console error, page error,
-  failed request or unexpected HTTP ≥ 400 fails the run. `e2e/foundation/foundation.mjs` is the worked example.
-- Select elements by `data-testid` (`testId = "notes-new"` on kit components), ids, roles or labels; never by
-  layout classes of other features.
-- The backend is the prebuilt one; each run starts from a fresh database with only the seeded admin and the mock
-  models `mock`, `mock-reasoner`, `mock-tools` (plus `arena-model`). Create everything else through the API.
+  `launch(base, { tag, out })`, `s.step(name, fn)`, `signIn(s, user?)` / `signOut(s)` (through `/auth`; the admin is
+  `admin@atrium.test` / `atrium-admin`), `shots(s, dir, name)` (1440×900 and 390×844), `axe`, `noSidewaysScroll`,
+  `retype`, `waitPath`, `s.newPage()` (a second tab), `s.frames` / `s.frame(pred)` (realtime frames),
+  `s.expectHttp(status, /path/, method)` and `s.expectRealtimeError(code)` for errors you cause on purpose,
+  `s.expectReconnects()`, `restartServer(base)`, `finish(s, err)`.
+- **Seed data through the API**, never the database: `const seed = await seeder(s.BASE)` then `seed.user({ name,
+  role })`, `seed.shareModels()` (base models are admin-only by default), `seed.chat({ title, message }, user)`,
+  `seed.send`, `seed.waitRun`, `seed.group`, `seed.project`, `seed.knowledgeBase`, `seed.prompt`, `seed.note`,
+  `seed.memory`, `seed.file`, `seed.banner`, `seed.settings(section, patch)`, or any operation with
+  `seed.call(method, path, body, asUser)`. API failures throw `ApiError` with `.status` and `.code`.
+- A run fails on any console error, page error, failed request (an aborted superseded GET is fine; an aborted write is
+  not), unexpected HTTP ≥ 400, or realtime `error` frame. A signed-out page's `GET /me` 401 is expected by default.
+- Each file gets a fresh server (`scripts/backend.sh`): the admin, one connection "Mock LLM" with `mock`,
+  `mock-reasoner`, `mock-tools`, nothing else. `<file>.env` next to a test sets backend variables for it (e.g.
+  `MOCK_LLM_ARGS="--latency-ms 25"` for slow replies). Sign-in and run rate limits are raised for tests.
+- `e2e/foundation/` is the worked example (shell, session, realtime, runs).
+- Select elements by `data-testid`, ids, roles or labels; never by layout classes of other features.
 
-## 10. Commit and report
+## 13. Backend gaps
 
-Commit on your branch as `atrium(<name>): <summary>`. Write `reports/atrium-<name>.md` (the template is in the task
-prompt) with screenshot paths, unit/e2e counts, and any shared-file or backend edits.
+If atrium-server lacks something or differs from `spec/`, **don't work around it in the UI**. Write it in
+`reports/backend-gaps/<task>.md`: endpoint, request, expected (with the spec reference), actual (status and body), and
+the e2e test that shows it. Mark that test `// BACKEND-GAP <id>` and skip only it, so it is re-enabled when the server
+is fixed. `reports/backend-gaps/ar-core.md` is an example.
+
+## 14. Commit and report
+
+Commit on your branch as `atrium(<name>): <summary>`. Write `reports/<task>.md` (the template is in the task prompt)
+with screenshot paths, unit/e2e counts, shared-file edits and backend gaps.

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Build the Atrium release tarball: the production bundle, checked, with its licences.
 #
-#   atrium/scripts/release.sh [--check] [--skip-build] [--smoke <port>]
+#   scripts/release.sh [--check] [--skip-build] [--smoke <port>]
 #
-# Output, in atrium/build/release/ (OUT_DIR):
-#   atrium-<version>-<commit>.tar.gz             site/ (the static files: FRONTEND_BUILD_DIR), licences/,
+# Output, in build/release/ (OUT_DIR):
+#   atrium-<version>-<commit>.tar.gz             site/ (the static files: ATRIUM_FRONTEND_DIR), licences/,
 #                                                security-headers.env, INSTALL.txt, BUILD-INFO.txt
 #   atrium-<version>-<commit>-sourcemaps.tar.gz  the *.map files, same layout under site/ (for debugging only)
 #   atrium-<version>-<commit>.sha256             checksums of both
@@ -17,12 +17,12 @@
 # Options:
 #   --check          run ./gradlew build (compile, ktlint, unit tests in Chrome) instead of only the bundle
 #   --skip-build     use the existing build/dist/js/productionExecutable
-#   --smoke <port>   then serve the unpacked tarball with the prebuilt backend (scripts/backend.sh <port>) and check
+#   --smoke <port>   then serve the unpacked tarball with the prebuilt atrium-server (scripts/backend.sh <port>) and check
 #                    that the app, a deep link, a lazy chunk, the fonts and the licence notices load
 #
 # Environment:
 #   VERSION              default: the Gradle project version (build.gradle.kts)
-#   OUT_DIR              default: atrium/build/release
+#   OUT_DIR              default: build/release
 #   BUDGET_INITIAL_JS    gzip bytes of atrium.js, the only script on first load (default 1048576: 1 MiB)
 #   BUDGET_INITIAL_CSS   gzip bytes of the stylesheets index.html links (default 98304: 96 KiB)
 #   BUDGET_CHUNK         gzip bytes of any one lazily loaded chunk (default 262144: 256 KiB)
@@ -31,7 +31,6 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ATRIUM="$(dirname "$HERE")"
-REPO="$(dirname "$ATRIUM")"
 cd "$ATRIUM"
 
 check=0
@@ -134,33 +133,30 @@ mkdir -p "$work/$name/site" "$work/$name/licences" "$work/maps/$name/site" "$out
 (cd "$dist" && find . -type f -name '*.map' -print0 | cpio -0pdm --quiet "$work/maps/$name/site")
 
 cp "$dist/licences/third-party.txt" "$work/$name/licences/THIRD-PARTY-NOTICES.txt"
-# The server Atrium is written for: its origin project's notice and licence texts (kept in kotlin/packaging so
-# that nothing under atrium/ names that project; see scripts/check.sh).
-cp -r "$REPO/kotlin/packaging/licenses" "$work/$name/licences/server"
 cp "$HERE/security-headers.env" "$work/$name/security-headers.env"
 
 cat >"$work/$name/INSTALL.txt" <<EOF
 Atrium $version ($commit$dirty)
 
-Atrium is the web frontend of the Kotlin server. The server serves it from FRONTEND_BUILD_DIR, on the same origin
-as the API and the socket.io connection.
+Atrium is the web frontend of atrium-server (Atrium API v1). The server serves it from ATRIUM_FRONTEND_DIR, on the
+same origin as the API, the realtime socket and the run streams.
 
-  site/                  the static files: point FRONTEND_BUILD_DIR at this directory
-  security-headers.env   the response headers Atrium is written for (CSP and others), in shell syntax: load it into
-                         the server's environment (set -a; . ./security-headers.env; set +a) or send the same
-                         headers from your reverse proxy
+  site/                  the static files: point ATRIUM_FRONTEND_DIR at this directory
+  security-headers.env   ATRIUM_CSP, Atrium's Content-Security-Policy, in shell syntax: load it into the server's
+                         environment (set -a; . ./security-headers.env; set +a) or send the same header from your
+                         reverse proxy
   licences/              THIRD-PARTY-NOTICES.txt: every bundled library and the JetBrains Mono font (also served
-                         at /licences/third-party.txt); server/: the notices of the server Atrium runs against
+                         at /licences/third-party.txt)
   BUILD-INFO.txt         version, commit, sizes
 
-Install next to a server bundle:
+Install next to an atrium-server install:
 
   tar -xzf $name.tar.gz
   set -a; . ./$name/security-headers.env; set +a
-  FRONTEND_BUILD_DIR="\$PWD/$name/site" WEBUI_SECRET_KEY=... <server>/bin/owui
+  ATRIUM_FRONTEND_DIR="\$PWD/$name/site" ATRIUM_SECRET_KEY=... ATRIUM_PUBLIC_URL=https://... <atrium-server>/bin/atrium-server
 
 Updating Atrium is replacing site/; the server reads the files on each request, so open pages pick up the new
-version on their next reload. Docs: atrium/docs/ADMIN.md in the source repository.
+version on their next reload. Docs: docs/ADMIN.md in the source repository.
 EOF
 
 {
@@ -182,8 +178,8 @@ tar_gz "$out/$name.tar.gz" "$work" "$name"
 tar_gz "$out/$name-sourcemaps.tar.gz" "$work/maps" "$name"
 (cd "$out" && sha256sum -- "$name.tar.gz" "$name-sourcemaps.tar.gz" >"$name.sha256")
 
-# The tarball as an operator unpacks it: the layout above, no source maps, no origin name outside licences/ and the
-# one licences-page entry in atrium.js.
+# The tarball as an operator unpacks it: the layout above, no source maps, and nowhere the name of the old server's
+# origin project.
 check_dir="$work/unpacked"
 mkdir -p "$check_dir"
 tar -xzf "$out/$name.tar.gz" -C "$check_dir"
@@ -193,7 +189,7 @@ for f in index.html atrium.js licences/third-party.txt favicon.svg; do [[ -f "$s
 origin="$(sed -n "s/^pattern='\(.*\)'$/\1/p" "$HERE/check.sh")"
 [[ -n "$origin" ]] || die "no name pattern in scripts/check.sh"
 names="$(grep -rliE "$origin" "$site" || true)"
-[[ "$names" == "$site/atrium.js" || -z "$names" ]] || die "the origin project's name appears in: $names"
+[[ -z "$names" ]] || die "the origin project's name appears in: $names"
 log "$out/$name.tar.gz ($(kib "$(stat -c %s "$out/$name.tar.gz")"), $(find "$site" -type f | wc -l) files)"
 
 # --- 4. Smoke test: the unpacked tarball served by the prebuilt backend ---------------------------------------------
@@ -210,7 +206,7 @@ if [[ -n "$smoke" ]]; then
 		log "smoke: GET $1 200"
 	}
 	fetch / '<script src="/atrium.js"></script>'
-	fetch /c/some-chat-id '<title>Atrium</title>'
+	fetch /c/01920000-0000-7000-8000-000000000000 '<title>Atrium</title>'
 	fetch /atrium.js -
 	fetch "/$(cd "$site" && find chunks -name '*.js' | sort | head -1)" -
 	fetch "/$(cd "$site" && find assets -name 'jetbrains-mono-latin-400-normal-*.woff2' | head -1)" -

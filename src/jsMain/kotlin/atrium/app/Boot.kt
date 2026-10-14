@@ -1,38 +1,37 @@
 package atrium.app
 
-import atrium.core.api.ApiError
-import atrium.core.auth.Session
-import atrium.core.auth.SessionState
-import atrium.core.auth.SessionStatus
-import atrium.core.config.Config
-import atrium.core.config.Models
-import atrium.core.settings.UserSettings
-import atrium.core.socket.Socket
+import atrium.core.realtime.Realtime
+import atrium.core.server.ApiProblem
+import atrium.core.server.Me
+import atrium.core.session.Auth
+import atrium.core.session.AuthState
+import atrium.core.session.AuthStatus
+import atrium.core.session.ModelCatalog
+import atrium.core.session.MySettings
 import atrium.core.state.AppScope
 import atrium.core.state.Store
-import atrium.core.ui.ToastKind
-import atrium.core.ui.Toasts
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 
 data class BootState(
-    /** Config and session restored (or failed). */
+    /** The instance and the session are known (or startup failed). */
     val started: Boolean = false,
-    /** The signed-in user's data (full config, models, socket) is loaded. */
+    /** The signed-in user's data (settings, models) is loaded and the realtime connection is opening. */
     val userReady: Boolean = false,
-    /** Startup failed (server unreachable): shown with a retry. */
-    val error: String? = null,
+    /** Startup failed (server unreachable or an unexpected answer): shown with a retry. */
+    val error: ApiProblem? = null,
 )
 
 /**
- * Startup and the session lifecycle: load `/api/config`, restore the session, and after every sign-in load the full
- * config and the models, connect the socket and call [Feature.onSessionStart]; undo it on sign-out.
+ * Startup and the session lifecycle on Atrium API v1: [Auth.boot] (`GET /instance`, `/auth/methods`, `/me`); after
+ * every sign-in load `/me/settings` and the model catalogue, open the realtime connection and call the active
+ * features' [Feature.onSignedIn]; undo it all on sign-out.
  */
 object Boot : Store<BootState>(BootState()) {
-    private var lastStatus: SessionStatus = SessionStatus.Unknown
+    private var signedInAs: String? = null
 
     fun start() {
-        Session.subscribe { onSession(it) }
+        Auth.subscribe { onAuth(it) }
         retry()
     }
 
@@ -40,57 +39,42 @@ object Boot : Store<BootState>(BootState()) {
         set(BootState())
         AppScope.launch {
             try {
-                Config.load()
-                Session.restore()
+                Auth.boot()
                 update { it.copy(started = true) }
-            } catch (e: ApiError) {
-                set(BootState(error = e.detail))
+            } catch (e: ApiProblem) {
+                set(BootState(error = e))
             }
         }
     }
 
-    private fun onSession(state: SessionState) {
-        val status = state.status
-        if (status == lastStatus) return
-        lastStatus = status
-        when (status) {
-            SessionStatus.SignedIn -> {
-                afterSignIn()
-            }
-
-            SessionStatus.SignedOut -> {
-                afterSignOut()
-            }
-
-            SessionStatus.Unknown -> {}
-        }
+    private fun onAuth(state: AuthState) {
+        val me = state.me
+        val id = if (state.status == AuthStatus.SignedIn && me != null) "${me.id}:${me.pending}" else null
+        if (id == signedInAs) return
+        val was = signedInAs
+        signedInAs = id
+        if (was != null) afterSignOut()
+        if (id != null && me != null) afterSignIn(me)
     }
 
-    private fun afterSignIn() {
-        val user = Session.user ?: return
+    private fun afterSignIn(me: Me) {
         update { it.copy(userReady = false) }
         AppScope.launch {
-            if (!user.isPending) {
-                val config = async { runCatching { Config.load() } }
-                val models = async { runCatching { Models.load() } }
-                val settings = async { runCatching { UserSettings.load() } }
-                config.await()
+            // Pending accounts may connect (to learn when they are approved) but load nothing else (auth.md rule 10).
+            Realtime.connect()
+            if (!me.pending) {
+                val settings = async { MySettings.load() }
+                val models = async { ModelCatalog.load() }
                 settings.await()
-                models.await().exceptionOrNull()?.let { Toasts.show("Couldn't load the models: ${it.message}", ToastKind.Error) }
-                val features = Config.value?.features
-                Session.token?.let { token ->
-                    Socket.connect(
-                        token,
-                        websocket = features?.enableWebsocket ?: true,
-                        heartbeatSeconds =
-                            features?.websocketHeartbeatInterval ?: 30,
-                    )
-                }
-                for (f in Registry.features) {
+                models.await()
+                Banners.reload()
+                val legacy = me.toLegacyUser()
+                for (f in Registry.active) {
                     try {
-                        f.onSessionStart(user)
+                        f.onSignedIn(me)
+                        f.onSessionStart(legacy)
                     } catch (e: Throwable) {
-                        console.error("onSessionStart failed for ${f.id}", e)
+                        console.error("onSignedIn failed for ${f.id}", e)
                     }
                 }
             }
@@ -99,17 +83,18 @@ object Boot : Store<BootState>(BootState()) {
     }
 
     private fun afterSignOut() {
-        Socket.disconnect()
-        Models.set(emptyList())
-        UserSettings.clear()
-        for (f in Registry.features) {
+        Realtime.disconnect()
+        MySettings.clear()
+        ModelCatalog.clear()
+        Banners.set(emptyList())
+        for (f in Registry.active) {
             try {
+                f.onSignedOut()
                 f.onSessionEnd()
             } catch (e: Throwable) {
-                console.error("onSessionEnd failed for ${f.id}", e)
+                console.error("onSignedOut failed for ${f.id}", e)
             }
         }
         update { it.copy(userReady = false) }
-        AppScope.launch { runCatching { Config.load() } }
     }
 }

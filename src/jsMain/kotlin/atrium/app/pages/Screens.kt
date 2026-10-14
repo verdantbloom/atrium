@@ -1,6 +1,6 @@
 package atrium.app.pages
 
-import atrium.core.auth.Session
+import atrium.core.session.Auth
 import atrium.core.state.AppScope
 import atrium.core.state.useStore
 import atrium.core.ui.Button
@@ -10,12 +10,15 @@ import atrium.core.ui.Icon
 import atrium.core.ui.IconName
 import atrium.core.ui.Spinner
 import atrium.core.ui.cx
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import react.FC
 import react.Props
+import react.dom.html.ReactHTML.a
 import react.dom.html.ReactHTML.div
 import react.dom.html.ReactHTML.h1
 import react.dom.html.ReactHTML.p
+import react.useEffectOnce
 
 /** While the app boots (config, session). */
 val BootScreen =
@@ -64,31 +67,55 @@ val ServerErrorScreen =
         }
     }
 
-/** A signed-in account that an admin hasn't approved yet. */
+/**
+ * A signed-in account that an admin hasn't approved yet (auth.md rule 10): the admin's waiting notice, polling
+ * `GET /me` every 15 seconds (and on `user.changed`); the app moves on by itself once the account is approved.
+ */
 val PendingScreen =
     FC<Props>("PendingScreen") {
-        val session = useStore(Session)
+        val auth = useStore(Auth)
+        val me = auth.me
+        val notice = me?.pendingNotice
+        useEffectOnce {
+            while (true) {
+                delay(15_000)
+                Auth.refreshMe()
+            }
+        }
         div {
             className = cx("shell-center")
             div {
                 className = cx("ui-card", "stack")
                 asDynamic().style = js("({maxWidth: '440px', textAlign: 'center', alignItems: 'center'})")
+                asDynamic()["data-testid"] = "pending"
                 Icon {
                     name = IconName.Clock
                     size = 28
                 }
-                h1 { +"Waiting for approval" }
+                h1 { +(notice?.title ?: "Waiting for approval") }
                 p {
                     className = cx("muted")
                     +(
-                        "Your account (${session.user?.email ?: ""}) was created. " +
-                            "An administrator needs to activate it before you can use Atrium."
+                        notice?.message ?: (
+                            "Your account (${me?.email ?: ""}) was created. " +
+                                "An administrator needs to activate it before you can use Atrium."
+                        )
                     )
+                }
+                notice?.adminContact?.let { c ->
+                    p {
+                        className = cx("muted")
+                        +"Contact: "
+                        a {
+                            href = "mailto:${c.email}"
+                            +(c.name?.let { "$it <${c.email}>" } ?: c.email)
+                        }
+                    }
                 }
                 Button {
                     variant = ButtonVariant.Secondary
                     icon = IconName.SignOut
-                    onClick = { AppScope.launch { Session.signOut() } }
+                    onClick = { AppScope.launch { Auth.signOut() } }
                     +"Sign out"
                 }
             }

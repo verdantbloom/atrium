@@ -124,3 +124,25 @@
   .chat-layout-thread-inner { padding: 12px 16px 24px; }
   .chat-layout-dock { padding: 0 12px 12px; }
 }
+
+/* announcement banners (GET /banners) above the page, under the top bar */
+.shell-banners { display: flex; flex-direction: column; gap: 6px; padding: 0 14px 8px; flex: none; min-width: 0; }
+.shell-banner {
+  display: flex; align-items: flex-start; gap: 10px; min-width: 0; padding: 9px 10px 9px 12px;
+  font-size: var(--fs-md); color: var(--ink); border-radius: var(--radius);
+  background: var(--accent-soft); border: 1px solid var(--accent-line);
+}
+.shell-banner > .ui-icon { flex: none; margin-top: 2px; color: var(--accent); }
+.shell-banner--warning { background: var(--warn-soft); border-color: var(--warn-line); }
+.shell-banner--warning > .ui-icon { color: var(--warn); }
+.shell-banner--error { background: var(--danger-soft); border-color: var(--danger-line); }
+.shell-banner--error > .ui-icon { color: var(--danger); }
+.shell-banner--success { background: var(--ok-soft); border-color: var(--ok-line); }
+.shell-banner--success > .ui-icon { color: var(--ok); }
+.shell-banner-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
+.shell-banner-text strong { font-weight: 600; }
+.shell-banner-text p { margin: 0; }
+.shell-banner-text p + p { margin-top: 6px; }
+.shell-banner-text a { color: var(--accent); }
+.shell-banner .ui-icon-btn { flex: none; margin: -2px -2px 0 0; }
+@media (max-width: 760px) { .shell-banners { padding: 0 10px 8px; } }

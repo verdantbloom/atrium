@@ -1,18 +1,20 @@
 package atrium.app.pages
 
 import atrium.app.RouteProps
-import atrium.core.api.ChatMessage
-import atrium.core.api.YjsCheck
+import atrium.core.conversation.DefaultComposerView
+import atrium.core.conversation.DefaultMessageView
+import atrium.core.conversation.DraftController
+import atrium.core.conversation.DraftExtension
+import atrium.core.conversation.DraftExtensionProps
 import atrium.core.js.Lazy
 import atrium.core.js.MarkdownIt
 import atrium.core.js.newDoc
-import atrium.core.seams.ComposerController
-import atrium.core.seams.ComposerExtension
-import atrium.core.seams.ComposerExtensionProps
+import atrium.core.js.yjsRoundTrip
+import atrium.core.runs.RunReducer
 import atrium.core.seams.ComposerPlacement
 import atrium.core.seams.ComposerSlot
-import atrium.core.seams.DefaultComposer
-import atrium.core.seams.DefaultMessageRenderer
+import atrium.core.server.MessageStatus
+import atrium.core.server.TextPart
 import atrium.core.state.useStore
 import atrium.core.ui.Avatar
 import atrium.core.ui.AvatarSize
@@ -456,12 +458,12 @@ val DevKitPage =
                     KitComposer()
                     div {
                         className = cx("seam-msg-ai")
-                        DefaultMessageRenderer {
+                        DefaultMessageView {
                             message =
-                                ChatMessage(
-                                    id = "kit",
-                                    role = "assistant",
+                                RunReducer.placeholder("kit", null, null, "mock").copy(
                                     content = "A plain-text reply.\nThe message-render feature adds markdown.",
+                                    parts = listOf(TextPart(text = "A plain-text reply.\nThe message-render feature adds markdown.")),
+                                    status = MessageStatus.Streaming,
                                 )
                             streaming = true
                             chatId = null
@@ -527,25 +529,25 @@ val DevKitPage =
     }
 
 private val demoExtension =
-    ComposerExtension(
+    DraftExtension(
         id = "kit.web",
         slot = ComposerSlot.Below,
         component =
-            FC<ComposerExtensionProps>("KitWebChip") { props ->
+            FC<DraftExtensionProps>("KitWebChip") { props ->
                 val s = useStore(props.controller)
                 Chip {
                     label = "Search the web"
                     icon = IconName.Globe
-                    pressed = "web_search" in s.options.features
-                    onClick = { props.controller.toggleFeature("web_search") }
+                    pressed = s.features.webSearch == true
+                    onClick = { props.controller.setFeatures { it.copy(webSearch = it.webSearch != true) } }
                 }
             },
     )
 
 private val KitComposer =
     FC<Props>("KitComposer") {
-        val controller = useMemo(Unit) { ComposerController() }
-        DefaultComposer {
+        val controller = useMemo(Unit) { DraftController() }
+        DefaultComposerView {
             this.controller = controller
             onSend = { toast("Sent: ${it.text}") }
             streaming = false
@@ -586,7 +588,7 @@ private val LibrarySmoke =
             }
             try {
                 val y = Lazy.yjs()
-                put("Yjs", if (YjsCheck.roundTrip(y)) "ok" else "failed")
+                put("Yjs", if (yjsRoundTrip(y)) "ok" else "failed")
             } catch (e: Throwable) {
                 put("Yjs", "failed: ${e.message}")
             }
@@ -654,7 +656,7 @@ private val LibrarySmoke =
             }
             pre {
                 className = cx("muted")
-                +"socket.io-client: see the status bar (Connected)"
+                +"Realtime (WebSocket, atrium.v1): see the status bar (Connected)"
             }
         }
     }

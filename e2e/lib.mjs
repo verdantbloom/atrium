@@ -1,13 +1,19 @@
-// Atrium e2e plumbing: headless Chrome (puppeteer-core + the system Chrome) against the real Kotlin backend.
+// Atrium e2e plumbing: headless Chrome (puppeteer-core + the system Chrome) against the real atrium-server
+// (scripts/backend.sh: fresh database, `owc mock-llm` as the only connection, the admin seeded through setup).
 //
 // Every test records "problems": console errors, page errors, failed requests, HTTP >= 400 (unless the test
-// declares it expected with s.expectHttp), and chat error events on the socket. A run passes only with none.
+// declares it expected with s.expectHttp), and realtime `error` frames (unless declared with s.expectRealtimeError).
+// A run passes only with none.
 //
-//   import { launch, signIn, shots, axe, noSidewaysScroll, finish } from '../lib.mjs';
-//   const s = await launch(process.argv[2], { tag: 'notes', out: 'reports/atrium-notes' });
-//   await s.step('sign in', () => signIn(s));
+//   import { launch, signIn, shots, axe, noSidewaysScroll, finish, seeder } from '../lib.mjs';
+//   const s = await launch(process.argv[2], { tag: 'notes', out: 'reports/notes' });
+//   const seed = await seeder(s.BASE);                // Atrium API v1 as the admin (bearer token), for test data
+//   const bob = await seed.user({ name: 'Bob' });     // a user who can sign in
+//   await s.step('sign in', () => signIn(s, bob));
 //   ...
 //   await finish(s);   // prints a summary, exits non-zero on failures or problems
+//
+// Seed data only through the API (never the database).
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -51,7 +57,8 @@ export async function launch(base, { tag = 'e2e', out = null, viewport = DESKTOP
   const origin = new URL(BASE).origin;
   const problems = [];
   const steps = [];
-  const expected = [];
+  // A signed-out page load asks `GET /me` and gets 401: that is how the app learns there is no session.
+  const expected = [{ status: 401, path: /^\/api\/v1\/me$/, method: 'GET', seen: 0 }];
   const inflight = new Map();
   let current = 'start';
   let navigating = 0;
@@ -81,12 +88,18 @@ export async function launch(base, { tag = 'e2e', out = null, viewport = DESKTOP
       for (const r of inflight.values()) if (r.loaderId !== e.loaderId) r.orphan = true;
     }
     if (!e.request.url.startsWith(origin)) return;
-    inflight.set(e.requestId, { method: e.request.method, url: e.request.url, path: new URL(e.request.url).pathname, type: e.type, loaderId: e.loaderId });
+    const accept = e.request.headers.Accept || e.request.headers.accept || '';
+    // Event streams (runs) stay open by design: `idle` does not wait for them and closing one is not a failure.
+    const stream = accept.includes('text/event-stream');
+    inflight.set(e.requestId, { method: e.request.method, url: e.request.url, path: new URL(e.request.url).pathname, type: e.type, loaderId: e.loaderId, stream, at: Date.now() });
   });
   cdp.on('Network.responseReceived', (e) => {
     const r = inflight.get(e.requestId);
     if (!r) return;
     r.status = e.response.status;
+    if (r.status === 204 || r.status === 304) {
+      // no body: some Chrome versions report no loadingFinished for these
+    }
     if (r.status >= 400) {
       const ok = expected.find((x) => x.status === r.status && x.path.test(r.path) && (!x.method || x.method === r.method));
       if (ok) ok.seen++;
@@ -108,17 +121,50 @@ export async function launch(base, { tag = 'e2e', out = null, viewport = DESKTOP
     inflight.delete(e.requestId);
     if (!r) return;
     if (e.canceled || e.errorText === 'net::ERR_ABORTED') {
-      if (navigating > 0 || r.path.startsWith('/ws/')) return;
+      // Cancelled by a navigation, a closed event stream, or the app dropping a read it no longer needs (an effect
+      // re-run aborts its superseded GET). An aborted write (POST/PUT/PATCH/DELETE) is still a problem.
+      if (navigating > 0 || r.stream || r.path === '/api/v1/realtime' || r.method === 'GET' || r.method === 'HEAD') return;
     }
     problem(`request failed (${e.errorText}): ${r.method} ${r.path}`);
   });
+  // The realtime socket (spec/realtime.md): every frame is kept in `s.frames`; `error` frames are problems unless
+  // expected; closes other than 1000 (sign-out), 1001/1012 (server restart) and 4401 (session ended) are problems.
+  const frames = [];
+  const expectedRt = [];
+  const sockets = new Map();
+  cdp.on('Network.webSocketCreated', (e) => sockets.set(e.requestId, e.url));
   cdp.on('Network.webSocketFrameReceived', (e) => {
-    const data = e.response.payloadData;
-    if (data.startsWith('42') && data.includes('"chat:message:error"')) problem(`chat:message:error ${data.slice(0, 300)}`);
-    if (data.startsWith('44')) problem(`socket.io connect_error ${data.slice(0, 200)}`);
+    let f;
+    try {
+      f = JSON.parse(e.response.payloadData);
+    } catch {
+      problem(`realtime: a frame that is not JSON: ${e.response.payloadData.slice(0, 120)}`);
+      return;
+    }
+    frames.push({ at: Date.now(), dir: 'in', ...f });
+    if (f.type === 'error') {
+      const ok = expectedRt.find((x) => x.code === f.code);
+      if (ok) ok.seen++;
+      else problem(`realtime error frame: ${JSON.stringify(f).slice(0, 300)}`);
+    }
   });
+  cdp.on('Network.webSocketFrameSent', (e) => {
+    try {
+      frames.push({ at: Date.now(), dir: 'out', ...JSON.parse(e.response.payloadData) });
+    } catch {
+      problem(`realtime: sent a frame that is not JSON`);
+    }
+  });
+  let reconnects = false;
+  cdp.on('Network.webSocketFrameError', (e) => {
+    if (reconnects && /connection establishment/i.test(e.errorMessage)) return;
+    problem(`realtime frame error: ${e.errorMessage}`);
+  });
+  const expectedConsole = [];
   page.on('console', (m) => {
     if (m.type() !== 'error') return;
+    if (expectedConsole.some((re) => re.test(m.text()))) return;
+    if (reconnects && /WebSocket connection to .* failed/.test(m.text())) return;
     // Chrome logs every HTTP error response as "Failed to load resource"; expected ones are not problems.
     const failed = /^Failed to load resource: the server responded with a status of (\d+)/.exec(m.text());
     if (failed && m.location()?.url) {
@@ -138,9 +184,44 @@ export async function launch(base, { tag = 'e2e', out = null, viewport = DESKTOP
     steps,
     out,
     tag,
+    /** Realtime frames seen by the page: `{ at, dir: 'in'|'out', type, topic, event, data, ... }`. */
+    frames,
+    /**
+     * The test takes the server away (a restart): the browser's own errors for refused reconnect attempts are expected.
+     */
+    expectReconnects() {
+      reconnects = true;
+    },
+    /** Declare console errors the test causes on purpose (e.g. the browser's own "WebSocket connection failed" while the server restarts). */
+    expectConsole(re) {
+      expectedConsole.push(re);
+    },
+    /** Declare a realtime `error` frame the test causes on purpose (e.g. `not_found` for another user's chat). */
+    expectRealtimeError(code) {
+      expectedRt.push({ code, seen: 0 });
+    },
+    /** Wait for a realtime frame (received or sent: `f.dir`) matching `pred`, seen after `since` (a Date.now() value). */
+    async frame(pred, { since = 0, timeout = 15000, what = 'realtime frame' } = {}) {
+      return waitFor(() => frames.find((f) => f.at >= since && pred(f)), { timeout, what });
+    },
     /** Declare an HTTP error the test causes on purpose (e.g. 400 on a wrong password). */
     expectHttp(status, pathRe, method) {
       expected.push({ status, path: pathRe, method, seen: 0 });
+    },
+    /**
+     * Another tab in the same browser (same cookies), with console and page errors recorded as problems. Close it
+     * with `await p.close()`.
+     */
+    async newPage() {
+      const p = await browser.newPage();
+      p.setDefaultTimeout(15000);
+      p.on('pageerror', (err) => problem(`page error (tab 2): ${err.message || err}`));
+      p.on('console', (m) => {
+        if (m.type() !== 'error' || expectedConsole.some((re) => re.test(m.text()))) return;
+        if (/^Failed to load resource: the server responded with a status of 401/.test(m.text()) && /\/api\/v1\/me$/.test(m.location()?.url || '')) return;
+        problem(`console error (tab 2): ${m.text()}`);
+      });
+      return p;
     },
     /** Navigate within the app by URL (a full page load). */
     async goto(p, { waitFor: sel } = {}) {
@@ -163,17 +244,18 @@ export async function launch(base, { tag = 'e2e', out = null, viewport = DESKTOP
         navigating--;
       }
     },
-    /** Wait until no same-origin HTTP request (other than socket.io) has been in flight for `quiet` ms. */
+    /** Wait until no same-origin HTTP request (other than event streams and the socket) has been in flight for `quiet` ms. */
     async idle(quiet = 500, timeout = 15000) {
       const t0 = Date.now();
       let since = Date.now();
+      const waiting = (r) => !r.orphan && !r.stream && r.path !== '/api/v1/realtime';
       while (Date.now() - t0 < timeout) {
-        const busy = [...inflight.values()].some((r) => !r.orphan && !r.path.startsWith('/ws/'));
+        const busy = [...inflight.values()].some(waiting);
         if (busy) since = Date.now();
         else if (Date.now() - since >= quiet) return;
         await sleep(50);
       }
-      const open = [...inflight.values()].filter((r) => !r.orphan && !r.path.startsWith('/ws/')).map((r) => `${r.method} ${r.path}`);
+      const open = [...inflight.values()].filter(waiting).map((r) => `${r.method} ${r.path} (${r.status ? `answered ${r.status}, body unread` : 'no answer'}, ${Date.now() - r.at} ms)`);
       console.error(`[${tag}] idle: still waiting after ${timeout} ms on ${open.join(', ') || 'nothing'}`);
     },
     /** Run a named step; on failure saves FAIL-<step>.png in `out` and rethrows. */
@@ -260,6 +342,16 @@ export async function clickRetry(s, sel, { timeout = 10000 } = {}) {
       await sleep(100);
     }
   }
+}
+
+/** Replace the value of the input `sel` by typing (select all, delete, type), so React sees every change. */
+export async function retype(s, sel, value, page = s.page) {
+  await page.click(sel);
+  await page.keyboard.down('Control');
+  await page.keyboard.press('KeyA');
+  await page.keyboard.up('Control');
+  await page.keyboard.press('Backspace');
+  await page.type(sel, value);
 }
 
 /** Current path of the page (`/c/123`). */
@@ -361,27 +453,188 @@ export async function noSidewaysScroll(s, label, widths = [320, 390, 768, 1024, 
   await sleep(200);
 }
 
-/** A token for API seeding from Node (not through the page). */
-export async function apiToken(base, user = ADMIN) {
-  const r = await fetch(`${base.replace(/\/$/, '')}/api/v1/auths/signin`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email: user.email, password: user.password }),
-  });
-  if (!r.ok) throw new Error(`signin for seeding failed: ${r.status} ${await r.text()}`);
-  return (await r.json()).token;
+/** Problem details (README §10) of a failed API call from Node. */
+export class ApiError extends Error {
+  constructor(method, p, status, body) {
+    let problem = null;
+    try {
+      problem = JSON.parse(body);
+    } catch {}
+    super(`${method} ${p}: ${status} ${problem?.code ?? ''} ${problem?.detail ?? body.slice(0, 300)}`);
+    this.status = status;
+    this.code = problem?.code ?? null;
+    this.problem = problem;
+  }
 }
 
-/** An authenticated API call from Node (seeding test data). Returns the parsed JSON. */
-export async function api(base, token, method, p, body) {
+/**
+ * A session token (`ats_…`) for API calls from Node: `POST /api/v1/auth/sign-in` with `tokenDelivery: body` (no
+ * cookie, so no CSRF `Origin` needed). Defaults to the admin.
+ */
+export async function apiToken(base, user = ADMIN) {
+  const r = await fetch(`${base.replace(/\/$/, '')}/api/v1/auth/sign-in`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: user.email, password: user.password, tokenDelivery: 'body' }),
+  });
+  const t = await r.text();
+  if (!r.ok) throw new ApiError('POST', '/api/v1/auth/sign-in', r.status, t);
+  return JSON.parse(t).token;
+}
+
+/**
+ * An authenticated Atrium API v1 call from Node (bearer token). Returns the parsed JSON (null for 204). Throws
+ * ApiError (with `.status`, `.code`) on a problem. `opts.headers` adds headers (If-Match, Idempotency-Key, Accept).
+ */
+export async function api(base, token, method, p, body, opts = {}) {
   const r = await fetch(`${base.replace(/\/$/, '')}${p}`, {
     method,
-    headers: { Authorization: `Bearer ${token}`, ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
+    headers: { Authorization: `Bearer ${token}`, ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}), ...(opts.headers || {}) },
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
   const t = await r.text();
-  if (!r.ok) throw new Error(`${method} ${p}: ${r.status} ${t}`);
+  if (!r.ok) throw new ApiError(method, p, r.status, t);
+  if (opts.raw) return t;
   return t ? JSON.parse(t) : null;
+}
+
+let seq = 0;
+/** A unique suffix for names and emails within a run. */
+export const uniq = () => `${Date.now().toString(36)}${(seq++).toString(36)}`;
+
+/**
+ * Test data through Atrium API v1 as the admin. Every helper returns the server's resource.
+ *
+ *   const seed = await seeder(s.BASE);
+ *   const ann = await seed.user({ name: 'Ann' });            // role user, password 'atrium-test-pw'
+ *   await seed.shareModels();                                 // base models usable by everyone (they are admin-only by default)
+ *   const chat = await seed.chat({ title: 'Q3', message: 'Hello' }, ann);   // a chat with a finished reply, owned by ann
+ */
+export async function seeder(base, admin = ADMIN) {
+  const B = base.replace(/\/$/, '');
+  const adminToken = await apiToken(B, admin);
+  const tokens = new Map([[admin.email, adminToken]]);
+  const tokenOf = async (user) => {
+    if (!user || user.email === admin.email) return adminToken;
+    if (!tokens.has(user.email)) tokens.set(user.email, await apiToken(B, user));
+    return tokens.get(user.email);
+  };
+  const call = async (method, p, body, as, opts) => {
+    try {
+      return await api(B, await tokenOf(as), method, p, body, opts);
+    } catch (e) {
+      // The test ended that user's sessions (sign out everywhere, a password change): sign in again once.
+      if (e.status !== 401 || !as || as.email === admin.email) throw e;
+      tokens.delete(as.email);
+      return api(B, await tokenOf(as), method, p, body, opts);
+    }
+  };
+  const seed = {
+    base: B,
+    admin,
+    token: adminToken,
+    tokenOf,
+    /** `call(method, path, body?, asUser?, opts?)`: any operation, as the admin or `asUser`. */
+    call,
+    /** A user who can sign in: `{ ...user, email, password, id }`. role: user | admin | pending. */
+    async user({ name = `User ${uniq()}`, email, password = 'atrium-test-pw', role = 'user' } = {}) {
+      const mail = email || `${name.toLowerCase().replace(/[^a-z0-9]+/g, '.')}.${uniq()}@atrium.test`;
+      const u = await call('POST', '/api/v1/users', { name, email: mail, password, role });
+      return { ...u, email: mail, password, name };
+    },
+    async group({ name = `Group ${uniq()}`, memberIds = [], permissions } = {}) {
+      return call('POST', '/api/v1/groups', { name, memberIds, ...(permissions ? { permissions } : {}) });
+    },
+    async addToGroup(groupId, userId) {
+      return call('PUT', `/api/v1/groups/${groupId}/members/${userId}`);
+    },
+    /** The chat models (GET /models as the admin). */
+    async models() {
+      return (await call('GET', '/api/v1/models?limit=200')).items;
+    },
+    /** Let every signed-in user use these base models (default: all of them). */
+    async shareModels(ids) {
+      const list = ids || (await seed.models()).map((m) => m.id);
+      for (const id of list) await call('PATCH', `/api/v1/models/${encodeURIComponent(id)}`, { access: { everyone: 'read', grants: [] } });
+      return list;
+    },
+    /** A stored setting section (merge patch), e.g. `settings('auth', { signupEnabled: true })`. */
+    async settings(section, patch) {
+      return call('PATCH', `/api/v1/admin/settings/${section}`, patch);
+    },
+    async banner(fields = {}) {
+      return call('POST', '/api/v1/banners', { kind: 'info', content: `Banner ${uniq()}`, dismissible: true, ...fields });
+    },
+    /**
+     * A chat of `as` (default admin). With `message`, the first message is sent and its reply awaited (the run
+     * finishes with the mock LLM), so the chat has a title and a finished answer.
+     */
+    async chat({ model = 'mock', title, message, projectId } = {}, as) {
+      const chat = await call('POST', '/api/v1/chats', { models: [model], ...(title ? { title } : {}), ...(projectId ? { projectId } : {}) }, as);
+      if (message) await seed.send(chat.id, message, { model }, as);
+      return call('GET', `/api/v1/chats/${chat.id}`, undefined, as);
+    },
+    /** Send a message (JSON answer) and wait until its run finished. Returns `{ userMessage, run }` with the final run. */
+    async send(chatId, content, { model = 'mock', parentId } = {}, as) {
+      let parent = parentId;
+      if (parent === undefined) parent = (await call('GET', `/api/v1/chats/${chatId}`, undefined, as)).activeLeafId ?? null;
+      const res = await call('POST', `/api/v1/chats/${chatId}/messages`, { parentId: parent, content, models: [model] }, as);
+      const run = await seed.waitRun(res.run.id, as);
+      return { userMessage: res.userMessage, run };
+    },
+    async waitRun(runId, as, timeout = 60000) {
+      return waitFor(
+        async () => {
+          const r = await call('GET', `/api/v1/runs/${runId}`, undefined, as);
+          return ['completed', 'failed', 'cancelled'].includes(r.status) ? r : null;
+        },
+        { timeout, interval: 200, what: `run ${runId} to finish` },
+      );
+    },
+    async project({ name = `Project ${uniq()}`, instructions } = {}, as) {
+      return call('POST', '/api/v1/projects', { name, ...(instructions ? { instructions } : {}) }, as);
+    },
+    async knowledgeBase({ name = `Knowledge ${uniq()}`, description = '' } = {}, as) {
+      return call('POST', '/api/v1/knowledge-bases', { name, description }, as);
+    },
+    async prompt({ command = `p${uniq()}`, name = 'A prompt', content = 'Summarise: {{CLIPBOARD}}' } = {}, as) {
+      return call('POST', '/api/v1/prompts', { command, name, content }, as);
+    },
+    async note({ title = `Note ${uniq()}`, content = '' } = {}, as) {
+      return call('POST', '/api/v1/notes', { title, content }, as);
+    },
+    async memory({ content = `Likes tea ${uniq()}` } = {}, as) {
+      return call('POST', '/api/v1/memories', { content }, as);
+    },
+    /** Upload a file (multipart) as `as`; returns the FileUploadResult. */
+    async file({ name = 'note.txt', content = 'hello', type = 'text/plain', purpose = 'chat_attachment' } = {}, as) {
+      const form = new FormData();
+      form.append('file', new Blob([content], { type }), name);
+      form.append('purpose', purpose);
+      const r = await fetch(`${B}/api/v1/files`, { method: 'POST', headers: { Authorization: `Bearer ${await tokenOf(as)}` }, body: form });
+      const t = await r.text();
+      if (!r.ok) throw new ApiError('POST', '/api/v1/files', r.status, t);
+      return JSON.parse(t);
+    },
+    /** End every session of `user` (as on "sign out everywhere"): open pages get 401 session_expired / socket 4401. */
+    async signOutEverywhere(user) {
+      return call('POST', '/api/v1/auth/sign-out', { scope: 'all' }, user);
+    },
+  };
+  return seed;
+}
+
+/**
+ * Restart the server of `scripts/backend.sh <port> start` (same data): it closes sockets with 1012 and comes back.
+ * Only for suites run by scripts/e2e.sh (or a backend started by hand with backend.sh).
+ */
+export async function restartServer(base) {
+  const { execFile } = await import('node:child_process');
+  const port = new URL(base).port;
+  const script = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'scripts', 'backend.sh');
+  await new Promise((resolve, reject) =>
+    execFile(script, [port, 'restart'], (err, _out, errOut) => (err ? reject(new Error(`backend.sh restart failed: ${errOut}`)) : resolve())),
+  );
 }
 
 /** Print the summary, close the browser, and exit (non-zero on a failed step or any problem). */

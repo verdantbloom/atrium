@@ -2,6 +2,8 @@ package atrium.app
 
 import atrium.core.api.SessionUser
 import atrium.core.nav.Location
+import atrium.core.server.Me
+import atrium.core.server.UserRole
 import atrium.features.adminconnectionsmodels.AdminConnectionsModelsFeature
 import atrium.features.adminsettings.AdminSettingsFeature
 import atrium.features.adminusersgroups.AdminUsersGroupsFeature
@@ -21,7 +23,8 @@ import atrium.features.workspacemodels.WorkspaceModelsFeature
 
 /**
  * Every feature, registered once by the foundation. Feature tasks never edit this file: they fill in their own
- * `<Name>Feature` object. Everything else (routes, sidebar, tabs, commands, shortcuts) is derived from here.
+ * `<Name>Feature` object. Everything else (routes, sidebar, tabs, commands, shortcuts) is derived from the
+ * [active] features: those on Atrium API v1 ([Feature.usesServerApi]).
  */
 object Registry {
     val features: List<Feature> =
@@ -44,8 +47,17 @@ object Registry {
             AdminSettingsFeature,
         )
 
-    /** Feature routes plus the shell's own (settings, admin, workspace, dev kit, licences). */
-    val routes: List<RouteDef> by lazy { features.flatMap { it.routes } + Builtins.routes }
+    /** The features the shell mounts. */
+    val active: List<Feature> by lazy { features.filter { it.usesServerApi } }
+
+    /**
+     * Feature routes, the shell's own (settings, admin, workspace, dev kit, licences), and the shell's stand-ins for
+     * paths no active feature serves yet (`/`, `/c/:id`, `/auth`).
+     */
+    val routes: List<RouteDef> by lazy {
+        val own = active.flatMap { it.routes } + Builtins.routes
+        own + Builtins.fallbackRoutes.filter { f -> own.none { it.path == f.path } }
+    }
 
     private val routeCandidates by lazy { routes.map { it.path to it } }
 
@@ -55,22 +67,45 @@ object Registry {
 
     fun sidebarEntries(
         section: SidebarSection,
-        user: SessionUser,
-    ): List<SidebarEntry> =
-        features
+        me: Me,
+    ): List<SidebarEntry> {
+        val legacy = me.toLegacyUser()
+        return active
             .flatMap { it.sidebarEntries }
-            .filter { it.section == section && it.visible(user) && (section != SidebarSection.Admin || user.isAdmin) }
+            .filter { it.section == section && allowed(me, it.feature, it.permission) && it.show(me) && it.visible(legacy) }
+            .filter { section != SidebarSection.Admin || me.role == UserRole.Admin }
             .sortedBy { it.order }
+    }
 
+    fun settingsTabs(me: Me): List<SettingsTab> {
+        val legacy = me.toLegacyUser()
+        return active
+            .flatMap { it.settingsTabs }
+            .filter { allowed(me, it.feature, it.permission) && it.show(me) && it.visible(legacy) }
+            .sortedBy { it.order }
+    }
+
+    /** LEGACY overload (old user record) for unmigrated callers. */
     fun settingsTabs(user: SessionUser): List<SettingsTab> =
-        features.flatMap { it.settingsTabs }.filter { it.visible(user) }.sortedBy { it.order }
+        active.flatMap { it.settingsTabs }.filter { it.visible(user) }.sortedBy { it.order }
 
-    val adminTabs: List<AdminTab> by lazy { features.flatMap { it.adminTabs }.sortedBy { it.order } }
+    fun adminTabs(me: Me): List<AdminTab> = active.flatMap { it.adminTabs }.filter { allowed(me, it.feature, null) }.sortedBy { it.order }
 
-    fun commands(user: SessionUser): List<Command> = (Builtins.commands + features.flatMap { it.commands }).filter { it.visible(user) }
+    fun commands(me: Me): List<Command> {
+        val legacy = me.toLegacyUser()
+        return (Builtins.commands + active.flatMap { it.commands })
+            .filter { allowed(me, it.feature, it.permission) && it.show(me) && it.visible(legacy) }
+    }
 
-    val shortcuts: List<Shortcut> by lazy { Builtins.shortcuts + features.flatMap { it.shortcuts } }
+    val shortcuts: List<Shortcut> by lazy { Builtins.shortcuts + active.flatMap { it.shortcuts } }
 
     fun topBarItems(location: Location): List<TopBarItem> =
-        features.flatMap { it.topBarItems }.filter { it.showOn(location) }.sortedBy { it.order }
+        active.flatMap { it.topBarItems }.filter { it.showOn(location) }.sortedBy { it.order }
+
+    /** [feature] is on for [me] (null: no condition) and [me] has [permission] (null: none needed). */
+    fun allowed(
+        me: Me,
+        feature: String?,
+        permission: String?,
+    ): Boolean = (feature == null || me.features[feature] == true) && (permission == null || me.permissions[permission] == true)
 }

@@ -2,6 +2,7 @@ package atrium.app
 
 import atrium.core.auth.SessionStatus
 import atrium.core.nav.Location
+import atrium.core.session.AuthStatus
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -85,6 +86,19 @@ class DecideScreenTest {
         assertEquals(Screen.Pending, decideScreen(Location("/notes"), user to none, SessionStatus.SignedIn, false, true))
         assertEquals(Screen.NotFound, decideScreen(Location("/nope"), null, SessionStatus.SignedIn, false, false))
     }
+
+    @Test
+    fun featureAndPermissionGuards() {
+        val notes = RouteDef("/notes", "Notes", react.FC { }, feature = "notes")
+        val models = RouteDef("/workspace/models", "Models", react.FC { }, permission = "workspace.models")
+        val at = { r: RouteDef -> Location(r.path) }
+        assertEquals(Screen.NotFound, decideScreen(at(notes), notes to none, AuthStatus.SignedIn, false, false, mapOf("notes" to false)))
+        assertTrue(decideScreen(at(notes), notes to none, AuthStatus.SignedIn, false, false, mapOf("notes" to true)) is Screen.Page)
+        assertEquals(Screen.Forbidden, decideScreen(at(models), models to none, AuthStatus.SignedIn, false, false, permissions = mapOf("workspace.models" to false)))
+        assertTrue(decideScreen(at(models), models to none, AuthStatus.SignedIn, false, false, permissions = mapOf("workspace.models" to true)) is Screen.Page)
+        assertEquals(Screen.Redirect("/auth?redirect=%2Fnotes"), decideScreen(at(notes), notes to none, AuthStatus.SignedOut, false, false))
+        assertEquals(Screen.Pending, decideScreen(at(notes), notes to none, AuthStatus.SignedIn, false, true))
+    }
 }
 
 class PaletteTest {
@@ -130,13 +144,27 @@ class RegistryTest {
     fun routesAreUnique() {
         val paths = Registry.routes.map { it.path }
         assertEquals(paths.toSet().size, paths.size, "duplicate route paths: $paths")
+        // Every feature's routes, active or not, must not collide with each other or the shell's own.
+        val all = Registry.features.flatMap { it.routes }.map { it.path } + Builtins.routes.map { it.path }
+        assertEquals(all.toSet().size, all.size, "duplicate route paths: $all")
+    }
+
+    @Test
+    fun fallbacksStandInUntilAFeatureServesThePath() {
+        for (f in Builtins.fallbackRoutes) {
+            val served = Registry.active.any { a -> a.routes.any { it.path == f.path } }
+            val resolved = Registry.resolve(f.path.replace(":id", "x"))?.first
+            if (served) assertTrue(resolved !== f) else assertTrue(resolved === f, f.path)
+        }
     }
 
     @Test
     fun sidebarEntriesPointAtRoutes() {
+        val all = Registry.features.flatMap { it.routes } + Builtins.routes + Builtins.fallbackRoutes
+        val candidates = all.map { it.path to it }
         for (f in Registry.features) {
             for (e in f.sidebarEntries) {
-                val resolved = Registry.resolve(e.href) ?: fail("${f.id}: sidebar entry ${e.id} -> ${e.href} has no route")
+                val resolved = RouteMatch.best(candidates, e.href) ?: fail("${f.id}: sidebar entry ${e.id} -> ${e.href} has no route")
                 assertNotNull(resolved.first)
             }
         }
@@ -148,14 +176,14 @@ class RegistryTest {
     fun tabIdsAreUnique() {
         val settings = Registry.features.flatMap { it.settingsTabs }.map { it.id }
         assertEquals(settings.toSet().size, settings.size)
-        val admin = Registry.adminTabs.map { it.id }
+        val admin = Registry.features.flatMap { it.adminTabs }.map { it.id }
         assertEquals(admin.toSet().size, admin.size)
         for (id in admin) assertNotNull(Registry.resolve("/admin/$id"))
     }
 
     @Test
     fun shortcutsDoNotCollide() {
-        val keys = Registry.shortcuts.map { KeyCombo.parse(it.keys) }
+        val keys = (Builtins.shortcuts + Registry.features.flatMap { it.shortcuts }).map { KeyCombo.parse(it.keys) }
         assertEquals(keys.toSet().size, keys.size, "two shortcuts share a key combination")
     }
 
@@ -164,7 +192,7 @@ class RegistryTest {
         assertEquals("/c/:id", Registry.resolve("/c/123")?.first?.path)
         assertEquals("/", Registry.resolve("/")?.first?.path)
         assertEquals("/auth", Registry.resolve("/auth")?.first?.path)
-        assertEquals("/s/:id", Registry.resolve("/s/abc")?.first?.path)
+        assertTrue(Registry.features.any { f -> f.routes.any { it.path == "/s/:id" } }, "the share feature declares /s/:id")
         assertEquals("/settings/:tab", Registry.resolve("/settings/account")?.first?.path)
         assertNull(Registry.resolve("/definitely/not/here"))
     }
