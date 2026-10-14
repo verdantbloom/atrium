@@ -73,6 +73,7 @@ try {
     await waitFor(async () => (await grantNames()).join('|') === 'Bob Reader|Finance', { what: 'Finance chip' });
     const grants = (await linkOf(chat.id)).grants.map((g) => `${g.principalType}:${g.principalId}`).sort();
     if (grants.join() !== [`group:${finance.id}`, `user:${bob.id}`].sort().join()) throw new Error(`grants: ${grants}`);
+    await sleep(400);
     await axe(s, 'share dialog');
     await shots(s, SHOTS, 'share-dialog', {
       prepare: async () => {
@@ -158,6 +159,7 @@ try {
     const tokens = () => page.$$eval('[data-testid="shared-row"] .share-row-title', (els) => els.map((e) => e.getAttribute('href').slice(3)));
     await waitFor(async () => (await tokens()).length === 2, { what: 'two links (not Olive’s)' });
     await shots(s, SHOTS, 'shared-links');
+    await sleep(400);
     await axe(s, 'shared links');
     await noSidewaysScroll(s, 'shared links');
     await page.select('[data-testid="shared-links"] select', 'Created');

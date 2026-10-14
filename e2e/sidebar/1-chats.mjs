@@ -58,6 +58,7 @@ try {
     if (!/Group related chats into projects/.test(text)) throw new Error('projects hint missing');
     await s.idle();
     await shots(s, SHOTS, 'sidebar', { prepare: h.drawerOnPhone });
+    await sleep(400);
     await axe(s, 'sidebar');
   });
 
@@ -148,6 +149,7 @@ try {
     }
     const chips = await page.$$eval('[data-testid="sidebar-tags-current"] .ui-chip', (els) => els.map((e) => e.innerText.trim()));
     if (chips.join('|') !== 'Work|Home Office') throw new Error(`chips: ${chips.join('|')}`);
+    await sleep(400);
     await axe(s, 'tags dialog');
     await page.click('[data-testid="sidebar-tags-save"]');
     await page.waitForSelector('[data-testid="sidebar-tags-dialog"]', { hidden: true });
@@ -183,6 +185,7 @@ try {
     await page.waitForSelector('[data-testid="sidebar-manage-tags"] [data-testid="sidebar-tag-row"]', { visible: true });
     const rows = () => page.$$eval('[data-testid="sidebar-tag-row"]', (els) => els.map((e) => e.innerText.replace(/\s+/g, ' ').trim()));
     await waitFor(async () => (await rows()).some((r) => /^Work 2 chats/.test(r)), { what: 'Work with 2 chats' });
+    await sleep(400);
     await axe(s, 'manage tags');
     const openManager = async (size) => {
       if (await page.$('[data-testid="sidebar-manage-tags"]')) return;
@@ -235,6 +238,7 @@ try {
     await waitPath(s, /^\/archived$/);
     await waitFor(async () => (await page.$$('[data-testid="archived-row"]')).length === 2, { what: '2 archived rows' });
     await shots(s, SHOTS, 'archived');
+    await sleep(400);
     await axe(s, 'archived page');
     await noSidewaysScroll(s, 'archived page');
     // Search finds the message text of archived chats (archived=true).
@@ -327,6 +331,7 @@ try {
         await page.waitForSelector('[data-testid="sidebar-result"] .sidebar-snippet', { visible: true });
       },
     });
+    await sleep(400);
     await axe(s, 'search results');
     // Operators: pinned:true.
     await retype(s, '[data-testid="sidebar-search"]', 'pinned:true');
@@ -346,6 +351,7 @@ try {
     await page.keyboard.up('Control');
     await page.waitForSelector('[data-testid="search-palette"]', { visible: true });
     await waitFor(async () => (await page.$$('[data-testid="search-palette-row"][data-row-id^="chat:"]')).length > 0, { what: 'recent chats' });
+    await sleep(400);
     await axe(s, 'palette');
     const openPalette = async () => {
       if (await page.$('[data-testid="search-palette"]')) return;

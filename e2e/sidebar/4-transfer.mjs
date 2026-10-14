@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { launch, signIn, signOut, shots, axe, finish, seeder, waitFor, waitStill } from '../lib.mjs';
+import { launch, signIn, signOut, shots, axe, finish, seeder, waitFor, waitStill, sleep } from '../lib.mjs';
 import { helpers, record, importChats } from './shared.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -62,6 +62,7 @@ try {
     await signOut(s);
     await signIn(s, bob);
     await openImport();
+    await sleep(400);
     await axe(s, 'import dialog');
     await importFile(exported);
     await page.waitForSelector('[data-testid="sidebar-import-result"]', { visible: true });

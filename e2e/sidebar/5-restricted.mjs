@@ -3,7 +3,7 @@
 // feature switched off for everyone, admins included (PROJ-14): project chats stay listed and can be taken out.
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { launch, signIn, signOut, shots, axe, finish, seeder, waitFor } from '../lib.mjs';
+import { launch, signIn, signOut, shots, axe, finish, seeder, waitFor, sleep } from '../lib.mjs';
 import { PANEL, helpers } from './shared.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -31,6 +31,7 @@ try {
     if (await page.$(`${PANEL} [data-testid="sidebar-projects"]`)) throw new Error('Projects section shown');
     if (projectRequests.length) throw new Error(`project requests: ${projectRequests.join(', ')}`);
     await shots(s, SHOTS, 'sidebar-restricted', { prepare: h.drawerOnPhone });
+    await sleep(400);
     await axe(s, 'restricted sidebar');
   });
 

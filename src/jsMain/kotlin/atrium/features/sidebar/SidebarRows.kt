@@ -219,6 +219,16 @@ val ChatRow =
                                     testId = "sidebar-action-rename",
                                 ),
                             )
+                            if (!c.unread && !current) {
+                                add(
+                                    MenuItem(
+                                        t("sidebar.mark-unread", "Mark as unread"),
+                                        { SidebarStore.markUnread(c) },
+                                        IconName.Mail,
+                                        testId = "sidebar-action-unread",
+                                    ),
+                                )
+                            }
                             add(MenuItem(t("sidebar.tags", "Tags…"), { setTagging(true) }, IconName.Tag, testId = "sidebar-action-tags"))
                             if (projectsOn) {
                                 add(

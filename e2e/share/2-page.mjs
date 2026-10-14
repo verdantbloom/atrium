@@ -5,7 +5,7 @@
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
-import { launch, signIn, signOut, shots, axe, noSidewaysScroll, finish, seeder, waitFor, waitPath } from '../lib.mjs';
+import { launch, signIn, signOut, shots, axe, noSidewaysScroll, finish, seeder, waitFor, waitPath, sleep } from '../lib.mjs';
 
 /** A solid-colour RGB PNG (a visible test image). */
 function png(w, h, [r, g, b]) {
@@ -107,6 +107,7 @@ try {
     if (names.join() !== 'notes.txt') throw new Error(`attachments by name: ${names}`);
     await page.waitForSelector('[data-testid="share-sign-in-continue"]', { visible: true });
     await shots(s, SHOTS, 'shared-page', { prepare: () => page.waitForSelector('[data-testid="share-message-assistant"]', { visible: true }) });
+    await sleep(400);
     await axe(s, 'shared page');
     await noSidewaysScroll(s, 'shared page');
   });
@@ -156,6 +157,7 @@ try {
     await openShared(peopleLink.token);
     if ((await problem()) !== 'NoAccess') throw new Error(`Eve: ${await problem()}`);
     await shots(s, SHOTS, 'shared-no-access');
+    await sleep(400);
     await axe(s, 'shared no access');
     await s.goto('/', { waitFor: '[data-testid="user-menu"]' });
     await signOut(s);

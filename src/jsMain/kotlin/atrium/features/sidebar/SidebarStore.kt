@@ -412,6 +412,12 @@ object SidebarStore : Store<SidebarState>(SidebarState(sort = ChatSort.parse(loc
             friendly(e)
         }
 
+    /** Rule 4: `lastReadAt: null` makes the chat unread (on every device). */
+    fun markUnread(chat: ChatSummary) {
+        everywhere { list -> list.map { if (it.id == chat.id) it.copy(unread = true, lastReadAt = null) else it } }
+        act({ Server.chats.updateChat(chat.id, ChatUpdate(), clear = setOf("lastReadAt")) })
+    }
+
     fun archive(chat: ChatSummary) {
         everywhere { list -> list.filterNot { it.id == chat.id } }
         edit { it.copy(archivedCount = it.archivedCount + 1) }

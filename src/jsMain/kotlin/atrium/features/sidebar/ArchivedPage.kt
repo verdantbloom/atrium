@@ -5,6 +5,8 @@ import atrium.core.format.Format
 import atrium.core.i18n.plural
 import atrium.core.i18n.t
 import atrium.core.nav.Link
+import atrium.core.realtime.Realtime
+import atrium.core.realtime.RealtimeEvents
 import atrium.core.server.ApiProblem
 import atrium.core.server.ChatSummary
 import atrium.core.server.ChatUpdate
@@ -28,6 +30,7 @@ import atrium.core.ui.TextField
 import atrium.core.ui.ToastKind
 import atrium.core.ui.cx
 import atrium.core.ui.toast
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import react.FC
@@ -62,16 +65,14 @@ val ArchivedPage =
             val bump = { setVersion { it + 1 } }
             val offs =
                 listOf(
-                    atrium.core.realtime.Realtime
-                        .on(atrium.core.realtime.RealtimeEvents.ChatsBulkChanged) { _, _ -> bump() },
-                    atrium.core.realtime.Realtime.on(atrium.core.realtime.RealtimeEvents.ChatUpdated) { d, _ ->
+                    Realtime.on(RealtimeEvents.ChatsBulkChanged) { _, _ -> bump() },
+                    Realtime.on(RealtimeEvents.ChatUpdated) { d, _ ->
                         if ("archived" in d.changes) bump()
                     },
-                    atrium.core.realtime.Realtime
-                        .onReconnect { bump() },
+                    Realtime.onReconnect { bump() },
                 )
             try {
-                kotlinx.coroutines.awaitCancellation()
+                awaitCancellation()
             } finally {
                 offs.forEach { it() }
             }

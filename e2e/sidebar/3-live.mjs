@@ -57,6 +57,14 @@ try {
     await s.goto('/', { waitFor: rowSel(chat.id) });
     await as('PATCH', `/api/v1/chats/${chat.id}`, { lastReadAt: null });
     await waitFor(async () => (await dot(chat.id)) === 'unread', { what: 'marked unread elsewhere', timeout: 5000 });
+    // CHAT-8 from here: open it (read), leave, and mark it unread from its menu.
+    await s.navigating(() => page.click(rowSel(chat.id)));
+    await waitFor(async () => (await dot(chat.id)) === 'idle', { what: 'read again', timeout: 8000 });
+    await s.goto('/', { waitFor: rowSel(chat.id) });
+    await h.openChatMenu(chat.id);
+    await h.choose('sidebar-action-unread');
+    await waitFor(async () => (await dot(chat.id)) === 'unread', { what: 'unread from the menu' });
+    await waitFor(async () => (await as('GET', `/api/v1/chats/${chat.id}`)).unread === true, { what: 'unread on the server' });
   });
 
   await s.step('tags, archive and delete on another device', async () => {

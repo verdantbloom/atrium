@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { launch, signIn, shots, axe, noSidewaysScroll, finish, seeder, waitFor, waitPath, pathOf, retype, waitStill } from '../lib.mjs';
+import { launch, signIn, shots, axe, noSidewaysScroll, finish, seeder, waitFor, waitPath, pathOf, retype, waitStill, sleep } from '../lib.mjs';
 import { PANEL, helpers, record, importChats } from './shared.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -151,6 +151,7 @@ try {
     await waitFor(async () => (await page.$$('[data-testid="sidebar-knowledge-item"]')).length === 1, { what: 'uploaded file listed' });
     await page.select('#sidebar-project-kb', kb.id);
     await waitFor(async () => (await page.$$('[data-testid="sidebar-knowledge-item"]')).length === 2, { what: 'knowledge base listed' });
+    await sleep(400);
     await axe(s, 'project dialog');
     await page.click('[data-testid="sidebar-project-save"]');
     await page.waitForSelector('[data-testid="sidebar-project-dialog"]', { hidden: true });
@@ -202,6 +203,7 @@ try {
     await page.waitForSelector(folderSel('From elsewhere'), { hidden: true, timeout: 5000 });
     await s.idle();
     await shots(s, SHOTS, 'projects', { prepare: h.drawerOnPhone });
+    await sleep(400);
     await axe(s, 'projects');
     await noSidewaysScroll(s, 'projects');
   });
