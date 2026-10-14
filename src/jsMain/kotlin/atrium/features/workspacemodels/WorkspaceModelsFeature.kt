@@ -22,9 +22,11 @@ object WorkspaceModelsFeature : Feature {
 
     override val routes =
         listOf(
-            RouteDef("/workspace/models", "Models", ModelsListPage, permission = PERMISSION),
-            RouteDef("/workspace/models/new", "New model", ModelEditorPage, inPalette = false, permission = PERMISSION),
-            RouteDef("/workspace/models/edit/:id", "Model", ModelEditorPage, inPalette = false, permission = PERMISSION),
+            // Models shared with a person are theirs to use (and edit, with a write grant) without the right to create.
+            RouteDef("/workspace/models", "Models", ModelsListPage),
+            // Without `workspace.models` the editor itself explains that the person can't create models.
+            RouteDef("/workspace/models/new", "New model", ModelEditorPage, inPalette = false),
+            RouteDef("/workspace/models/edit/:id", "Model", ModelEditorPage, inPalette = false),
         )
 
     override val sidebarEntries =
@@ -36,7 +38,6 @@ object WorkspaceModelsFeature : Feature {
                 "/workspace/models",
                 SidebarSection.Workspace,
                 order = 10,
-                permission = PERMISSION,
             ),
         )
 

@@ -196,7 +196,7 @@ try {
     await waitPath(s, /^\/$/);
     await waitFor(() => page.$eval('[data-testid="model-picker"]', (e) => /Research helper/.test(e.textContent)).catch(() => false), { what: 'the picker shows the model' });
     await page.click('[data-testid="model-picker"]');
-    await waitFor(() => page.$$eval('[role="menuitemradio"]', (els) => els.some((e) => /Research helper/.test(e.textContent) && e.getAttribute('aria-checked') === 'true')), {
+    await waitFor(() => page.$eval(`[data-testid="model-option"][data-model="${ID}"]`, (e) => e.getAttribute('aria-selected') === 'true').catch(() => false), {
       what: 'the model checked in the picker menu',
     });
     await page.keyboard.press('Escape');
@@ -287,6 +287,10 @@ try {
     await choose(s, '#workspace-models-ownership', 'All');
     await choose(s, '#workspace-models-sort', 'Updated');
     await waitFor(async () => (await rowIds(s)).length === 24, { what: 'all models again' });
+    // the bulk models only served the paging: remove them, so the next steps find the model on the first page
+    for (let i = 1; i <= 26; i++) await seed.call('DELETE', `/api/v1/models/bulk-${String(i).padStart(2, '0')}`);
+    await openList(s);
+    await waitFor(async () => JSON.stringify(await rowIds(s)) === JSON.stringify([ID]), { what: 'the bulk models gone' });
   });
 
   await s.step('keyboard: the row menu opens and leads to the editor', async () => {
@@ -334,10 +338,10 @@ try {
     const before = new Set(fs.readdirSync(path.join(TMP, 'downloads')));
     await page.click('[data-testid="workspace-models-export"]');
     const file = await nextDownload(before);
-    await expectToast(s, /Exported 28 models/);
+    await expectToast(s, /Exported 2 models/);
     await sleep(300);
     const data = JSON.parse(fs.readFileSync(file, 'utf8'));
-    if (data.format !== 'atrium.models.v1' || data.items.length !== 28) throw new Error(`export ${data.format} ${data.items.length}`);
+    if (data.format !== 'atrium.models.v1' || data.items.length !== 2) throw new Error(`export ${data.format} ${data.items.length}`);
     const item = data.items.find((x) => x.id === ID);
     if (item.voice?.voiceId !== 'af_heart' || item.knowledgeIds[0] !== kb.id || 'access' in item) throw new Error(`exported item ${JSON.stringify(item).slice(0, 300)}`);
     if (!/^data:image\/png;base64,/.test(item.icon || '')) throw new Error('no icon in the export');
@@ -361,7 +365,8 @@ try {
     await page.waitForSelector('[data-testid="workspace-models-outcome"]', { visible: true });
     const text = await page.$eval('[data-testid="workspace-models-outcome"]', (e) => e.innerText);
     if (!/research-helper-2/.test(text) || !/left out/.test(text)) throw new Error(`warnings shown: ${text}`);
-    await shots(s, SHOTS, shotName('import-warnings'), { prepare: () => page.waitForSelector('[data-testid="workspace-models-outcome"]', { visible: true }) });
+    // desktop only: the phone (touch) viewport reloads the page, which closes the dialog
+    await shots(s, SHOTS, shotName('import-warnings'), { sizes: [['1440', DESKTOP]] });
     await axe(s, 'import warnings');
     await page.click('[data-testid="workspace-models-outcome-ok"]');
     await page.waitForSelector(rowSel(`${ID}-2`), { visible: true });

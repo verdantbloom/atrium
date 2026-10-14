@@ -13,6 +13,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
@@ -298,5 +299,18 @@ class ModelDraftTest {
         assertFalse(sameAccess(a, a.copy(everyone = EveryoneAccess.Read)))
         assertFalse(sameAccess(a, a.copy(grants = a.grants.drop(1))))
         assertTrue(sameAccess(ModelDraft.fromModel(model).accessControl(), model.access))
+    }
+
+    @Test
+    fun switchingFromAMixToOneVoiceClearsTheMix() {
+        // The stored model has a blend; the merge patch must clear it, or the server sees both (422 exclusive).
+        val d = ModelDraft.fromModel(model).copy(voiceMode = VoiceMode.Single, voiceId = "af_heart", speed = "")
+        val voice = d.toUpdate(withAccess = false)["voice"]!!.jsonObject
+        assertEquals("af_heart", voice["voiceId"]!!.jsonPrimitive.content)
+        assertEquals(JsonNull, voice["blend"])
+        assertEquals(JsonNull, voice["speed"])
+        val back = d.copy(voiceMode = VoiceMode.Blend).toUpdate(withAccess = false)["voice"]!!.jsonObject
+        assertEquals(JsonNull, back["voiceId"])
+        assertEquals(2, back["blend"]!!.jsonArray.size)
     }
 }

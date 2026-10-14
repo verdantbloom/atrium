@@ -479,6 +479,10 @@ val ModelsListPage =
                                     t("workspace-models.no-match-body", "Try another search, tag or filter.")
                                 }
 
+                                !perms.create -> {
+                                    t("workspace-models.empty-shared", "Models people share with you show up here.")
+                                }
+
                                 else -> {
                                     t(
                                         "workspace-models.empty-body",

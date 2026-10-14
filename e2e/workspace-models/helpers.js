@@ -76,21 +76,32 @@ export async function openEditor(s, id) {
   await s.idle();
 }
 
+/**
+ * Let the list settle first: a change reloads it ~300 ms later (the `models.changed` hint), which re-renders the rows
+ * and closes an open menu.
+ */
+async function settled(s) {
+  await sleep(450);
+  await s.idle(300);
+}
+
 /** Choose an action from the row menu of model `id`. */
 export async function rowAction(s, id, action) {
-  await s.page.click(`${rowSel(id)} [data-testid="workspace-models-row-menu"]`);
+  await settled(s);
+  // DOM clicks: the tag bar may appear while the list reloads and shift the row
+  await s.page.$eval(`${rowSel(id)} [data-testid="workspace-models-row-menu"]`, (b) => b.click());
   await s.page.waitForSelector(`[data-testid="workspace-models-action-${action}"]`, { visible: true });
-  await sleep(100);
-  await s.page.click(`[data-testid="workspace-models-action-${action}"]`);
+  await s.page.$eval(`[data-testid="workspace-models-action-${action}"]`, (b) => b.click());
 }
 
 /** The row menu of `id` offers these actions (test ids without the prefix). */
 export async function rowActions(s, id) {
-  await s.page.click(`${rowSel(id)} [data-testid="workspace-models-row-menu"]`);
+  await settled(s);
+  await s.page.$eval(`${rowSel(id)} [data-testid="workspace-models-row-menu"]`, (b) => b.click());
   await s.page.waitForSelector('[data-testid="workspace-models-action-edit"]', { visible: true });
   const list = await s.page.$$eval('[data-testid^="workspace-models-action-"]', (els) => els.map((e) => e.dataset.testid.replace('workspace-models-action-', '')));
   await s.page.keyboard.press('Escape');
-  await sleep(150);
+  await s.page.waitForSelector('[data-testid="workspace-models-action-edit"]', { hidden: true });
   return list;
 }
 

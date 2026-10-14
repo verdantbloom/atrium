@@ -1,6 +1,5 @@
 package atrium.features.workspacemodels
 
-import atrium.app.Seams
 import atrium.core.nav.Nav
 import atrium.core.server.Model
 import atrium.core.server.MyAccess
@@ -41,14 +40,8 @@ fun refreshPicker() = ModelCatalog.reload()
 /** The model can be picked for a chat right now (enabled, available, usable by the user). */
 fun usableInChat(id: String): Boolean = ModelCatalog.byId(id) != null
 
-/** Open a new chat with [id] selected. */
-fun chatWith(id: String) {
-    val store = Seams.conversationStore
-    // A new, empty conversation first, so selecting the model does not change the chat that was open.
-    store.open(null)
-    store.selectModels(listOf(id))
-    Nav.go("/")
-}
+/** Open a new chat with [id] selected (the composer's picker reads `/?model=`). */
+fun chatWith(id: String) = Nav.go("/?model=" + encodeURIComponent(id))
 
 /** Download [ids] (or every model the user owns) as an `atrium.models.v1` file. Returns how many models it holds. */
 suspend fun downloadModels(ids: List<String> = emptyList()): Int {

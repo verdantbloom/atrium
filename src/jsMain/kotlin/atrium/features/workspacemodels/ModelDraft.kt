@@ -336,7 +336,7 @@ data class ModelDraft(
             put("toolServerIds", JsonArray(toolServerIds.map { JsonPrimitive(it) }))
             put("skillIds", JsonArray(skillIds.map { JsonPrimitive(it) }))
             put("builtinTools", if (allBuiltins) JsonNull else JsonArray(builtinTools.map { JsonPrimitive(it) }))
-            put("voice", voiceInput()?.let { ServerJsonOut.encodeToJsonElement(ModelVoiceInput.serializer(), it) } ?: JsonNull)
+            put("voice", voicePatch())
             if (withAccess) put("access", ServerJsonOut.encodeToJsonElement(AccessControl.serializer(), accessControl()))
         }
 
@@ -391,6 +391,22 @@ data class ModelDraft(
             VoiceMode.Default -> sp?.let { ModelVoiceInput(speed = it) }
             VoiceMode.Single -> ModelVoiceInput(voiceId = voiceId, speed = sp)
             VoiceMode.Blend -> ModelVoiceInput(blend = blend.map { VoiceBlendItem(it.voiceId, it.weight.trim().toDouble()) }, speed = sp)
+        }
+    }
+
+    /**
+     * The voice as a merge patch: every key named, so switching from a mix to one voice (or back) clears the other
+     * (the server refuses both at once); null when the model uses the reader's own voice and speed.
+     */
+    fun voicePatch(): JsonElement {
+        val v = voiceInput() ?: return JsonNull
+        return buildJsonObject {
+            put("voiceId", v.voiceId?.let { JsonPrimitive(it) } ?: JsonNull)
+            put(
+                "blend",
+                v.blend?.let { JsonArray(it.map { b -> ServerJsonOut.encodeToJsonElement(VoiceBlendItem.serializer(), b) }) } ?: JsonNull,
+            )
+            put("speed", v.speed?.let { JsonPrimitive(it) } ?: JsonNull)
         }
     }
 
