@@ -11,6 +11,7 @@ import atrium.core.session.Auth
 import atrium.core.session.ModelCatalog
 import atrium.core.state.AppScope
 import atrium.core.state.useStore
+import atrium.core.state.useStoreSelect
 import atrium.core.ui.Button
 import atrium.core.ui.ButtonVariant
 import atrium.core.ui.Chip
@@ -126,7 +127,10 @@ val RateAction =
     FC<ReplyActionProps>("EvaluationsRateAction") { props ->
         val session = useStore(Auth)
         val local = useStore(Ratings)
-        val conversation = useStore(Seams.conversationStore.state)
+        val messageId = props.message.id
+        // Plain values, so a reply's thumbs do not re-render for every streamed word of the thread.
+        val owner = useStoreSelect(Seams.conversationStore.state) { st -> st.chat?.let { "${it.id}/${it.owner.id}" }.orEmpty() }
+        val streaming = useStoreSelect(Seams.conversationStore.state) { st -> messageId in st.streamingIds }
         val (busy, setBusy) = useState(false)
         val (dialog, setDialog) = useState<Rating?>(null)
         val m = props.message
@@ -134,9 +138,7 @@ val RateAction =
         val me = session.me ?: return@FC
         if (!Auth.feature("ratings")) return@FC
         // Only the owner rates; a chat of someone else (an admin's support view) shows no thumbs.
-        val chat = conversation.chat
-        if (chat != null && chat.id == chatId && chat.owner.id != me.id) return@FC
-        val streaming = m.id in conversation.streamingIds
+        if (owner.substringBefore('/') == chatId && owner.substringAfter('/') != me.id) return@FC
         if (!RatingLogic.rateable(m, streaming)) return@FC
         val value = Ratings.valueOf(local, m)
         val canRate = Auth.can("chat.rate")
