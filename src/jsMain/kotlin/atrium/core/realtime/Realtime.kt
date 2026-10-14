@@ -100,6 +100,9 @@ object Realtime : Store<RealtimeState>(RealtimeState()) {
     private val endedHandlers = mutableListOf<(TopicEnded) -> Unit>()
     private val autoTopics = mutableSetOf<String>()
 
+    /** Topics the server ended or refused while handlers were still registered: no `unsubscribe` is sent for them. */
+    private val endedTopics = mutableSetOf<String>()
+
     /** Open the connection (idempotent). */
     fun connect() {
         if (wanted) return
@@ -115,6 +118,7 @@ object Realtime : Store<RealtimeState>(RealtimeState()) {
         clearTimers()
         socket?.let { drop(it, 1000, "signed out") }
         autoTopics.clear()
+        endedTopics.clear()
         set(RealtimeState())
     }
 
@@ -161,12 +165,13 @@ object Realtime : Store<RealtimeState>(RealtimeState()) {
         val list = topicHandlers.getOrPut(topic) { mutableListOf() }
         val first = list.isEmpty()
         list += handler
+        if (first) endedTopics -= topic
         if (first && topic !in autoTopics) send(frame("subscribe", topic))
         return {
             list -= handler
             if (list.isEmpty()) {
                 topicHandlers.remove(topic)
-                if (topic !in autoTopics) {
+                if (!endedTopics.remove(topic) && topic !in autoTopics) {
                     send(frame("unsubscribe", topic))
                     update { it.copy(topics = it.topics - topic) }
                 }
@@ -321,7 +326,7 @@ object Realtime : Store<RealtimeState>(RealtimeState()) {
                 connections = value.connections + 1,
             ),
         )
-        for (topic in topicHandlers.keys) if (topic !in autoTopics) send(frame("subscribe", topic))
+        for (topic in topicHandlers.keys) if (topic !in autoTopics && topic !in endedTopics) send(frame("subscribe", topic))
         startHeartbeat()
         // Reset the backoff only after a stable minute (§9).
         stableTimer?.let { clearTimeout(it) }
@@ -348,6 +353,7 @@ object Realtime : Store<RealtimeState>(RealtimeState()) {
         reason: String,
     ) {
         if (topic == null) return
+        if (reason != "requested" && topic in topicHandlers) endedTopics += topic
         update { it.copy(topics = it.topics - topic) }
         if (reason != "requested") for (h in endedHandlers.toList()) h(TopicEnded(topic, reason))
     }

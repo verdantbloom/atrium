@@ -1,190 +1,229 @@
 package atrium.features.notes
 
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
+import atrium.core.server.AccessControl
+import atrium.core.server.AccessGrant
+import atrium.core.server.AccessLevel
+import atrium.core.server.ApiProblem
+import atrium.core.server.EveryoneAccess
+import atrium.core.server.FieldError
+import atrium.core.server.MyAccess
+import atrium.core.server.NoteAssistAction
+import atrium.core.server.NoteSummary
+import atrium.core.server.UserRef
 import kotlin.js.Date
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class NotesLogicTest {
     @Test
-    fun markdownOfReadsContentMd() {
-        assertEquals("Hello **world**", NotesLogic.markdownOf(NotesLogic.contentData("Hello **world**")))
-        assertEquals("", NotesLogic.markdownOf(JsonObject(emptyMap())))
-        assertEquals("", NotesLogic.markdownOf(null))
-        assertEquals("", NotesLogic.markdownOf(JsonObject(mapOf("content" to JsonObject(mapOf("md" to JsonArray(emptyList())))))))
+    fun titlesAndQueries() {
+        assertEquals("Untitled", NotesLogic.titleOf(""))
+        assertEquals("Untitled", NotesLogic.titleOf("   "))
+        assertEquals("Plan", NotesLogic.titleOf("  Plan "))
+        assertFalse(NotesLogic.searchable("b"))
+        assertFalse(NotesLogic.searchable(" b "))
+        assertTrue(NotesLogic.searchable("bu"))
+        assertTrue(NotesLogic.canWrite(MyAccess.Write) && NotesLogic.canWrite(MyAccess.Owner))
+        assertFalse(NotesLogic.canWrite(MyAccess.Read))
+        assertTrue(NotesLogic.isOwner(MyAccess.Owner))
+        assertFalse(NotesLogic.isOwner(MyAccess.Write))
     }
 
     @Test
-    fun titlesFallBack() {
-        assertEquals("Plan", NotesLogic.titleOf(" Plan "))
-        assertEquals(NotesLogic.UNTITLED, NotesLogic.titleOf("   "))
-        assertEquals(NotesLogic.UNTITLED, NotesLogic.titleOf(null))
-    }
-
-    @Test
-    fun secondsAcceptsEveryUnit() {
-        assertEquals(1700004000L, NotesLogic.seconds(1700004000000000000L))
-        assertEquals(1700004000L, NotesLogic.seconds(1700004000000000L))
-        assertEquals(1700004000L, NotesLogic.seconds(1700004000000L))
-        assertEquals(1700004000L, NotesLogic.seconds(1700004000L))
-    }
-
-    @Test
-    fun previewDropsMarkup() {
-        val md = "# Shopping\n- banana\n- [x] apples\n1. pears\n\n> a **quote** with a [link](https://x.y) and `code`\n```\nignored fence\n```"
-        assertEquals("Shopping banana apples pears a quote with a link and code ignored fence", NotesLogic.preview(md))
-        assertEquals("", NotesLogic.preview(""))
-        val long = NotesLogic.preview("word ".repeat(100), max = 20)
-        assertEquals(20, long.length)
-        assertTrue(long.endsWith("…"))
-    }
-
-    @Test
-    fun groupsByDayKeepOrder() {
-        val now = Date(2026, 9, 12, 15, 0).getTime()
-        val nowSec = (now / 1000).toLong()
-        val today = Note("a", updatedAt = nowSec * 1_000_000_000)
-        val today2 = Note("b", updatedAt = (nowSec - 3600) * 1_000_000_000)
-        val old = Note("c", updatedAt = (nowSec - 20 * 86_400) * 1_000_000_000)
-        val groups = NotesLogic.groupByDay(listOf(today, today2, old), now)
-        assertEquals(listOf("Today", "Previous 30 days"), groups.map { it.label })
-        assertEquals(listOf("a", "b"), groups[0].notes.map { it.id })
-    }
-
-    @Test
-    fun pinnedAreNotRepeated() {
-        val list = listOf(Note("a"), Note("b"), Note("c"))
-        assertEquals(listOf("a", "c"), NotesLogic.withoutPinned(list, listOf(Note("b"))).map { it.id })
-    }
-
-    @Test
-    fun grantsToAccessAndBack() {
-        val grants =
-            listOf(
-                AccessGrant(principalType = "user", principalId = "u3", permission = "read"),
-                AccessGrant(principalType = "group", principalId = "g1", permission = "read"),
-                AccessGrant(principalType = "group", principalId = "g1", permission = "write"),
-                AccessGrant(principalType = "user", principalId = "*", permission = "read"),
-                AccessGrant(principalType = "user", principalId = "u9", permission = "write"),
+    fun accessRoundTrip() {
+        val access =
+            AccessControl(
+                EveryoneAccess.Read,
+                listOf(
+                    AccessGrant("user", "u1", AccessLevel.Write),
+                    AccessGrant("group", "g1", AccessLevel.Read),
+                ),
             )
-        val access = NotesLogic.accessOf(grants)
-        assertEquals(AccessLevel.Read, access.everyone)
-        assertEquals(
-            listOf(
-                AccessEntry("user", "u3", AccessLevel.Read),
-                AccessEntry("group", "g1", AccessLevel.Write),
-                AccessEntry("user", "u9", AccessLevel.Write),
-            ),
-            access.entries,
-        )
-        val back = NotesLogic.grantsOf(access).map { "${it.principalType}:${it.principalId}:${it.permission}" }
-        // "Can edit" always carries the read grant too (a write grant alone can't open a note).
-        assertEquals(
-            listOf("user:*:read", "user:u3:read", "group:g1:read", "group:g1:write", "user:u9:read", "user:u9:write"),
-            back,
-        )
+        val state = NotesLogic.shareOf(access)
+        assertEquals(EveryoneAccess.Read, state.everyone)
+        assertEquals(listOf("user:u1:write", "group:g1:read"), state.entries.map { "${it.type}:${it.id}:${it.level}" })
+        assertEquals("Unknown person", state.entries[0].name, "no principal to show")
+        assertEquals(access, NotesLogic.accessOf(state))
+        assertEquals(ShareState(), NotesLogic.shareOf(null))
     }
 
     @Test
-    fun publicEditIsReadPlusWrite() {
-        val grants = NotesLogic.grantsOf(AccessState(everyone = AccessLevel.Write))
-        assertEquals(listOf("read", "write"), grants.map { it.permission })
-        assertTrue(grants.all { it.principalType == "user" && it.principalId == "*" })
-        assertEquals(emptyList(), NotesLogic.grantsOf(AccessState()))
-    }
-
-    @Test
-    fun entriesAreAddedChangedRemoved() {
-        var s = AccessState()
-        s = NotesLogic.withEntry(s, AccessEntry("user", "u1", AccessLevel.Read))
-        s = NotesLogic.withEntry(s, AccessEntry("group", "g1", AccessLevel.Read))
-        s = NotesLogic.withEntry(s, AccessEntry("user", "u1", AccessLevel.Write))
-        assertEquals(listOf(AccessEntry("user", "u1", AccessLevel.Write), AccessEntry("group", "g1", AccessLevel.Read)), s.entries)
-        s = NotesLogic.withoutEntry(s, "user", "u1")
-        assertEquals(listOf("g1"), s.entries.map { it.id })
+    fun shareEditing() {
+        val bea = ShareEntry("user", "u1", "Bea", "bea@x", AccessLevel.Read)
+        var state = NotesLogic.withEntry(ShareState(), bea)
+        state = NotesLogic.withEntry(state, ShareEntry("group", "u1", "Same id, other kind", "", AccessLevel.Read))
+        assertEquals(2, state.entries.size)
+        state = NotesLogic.withEntry(state, bea.copy(level = AccessLevel.Write))
+        assertEquals(AccessLevel.Write, state.entries.first().level, "same principal: level changed in place")
+        state = NotesLogic.withoutEntry(state, "user", "u1")
+        assertEquals(listOf("group"), state.entries.map { it.type })
     }
 
     @Test
     fun accessSummaries() {
-        assertEquals("Private", NotesLogic.accessSummary(emptyList()))
-        assertEquals(
-            "Shared with 2",
-            NotesLogic.accessSummary(
-                listOf(
-                    AccessGrant(principalType = "user", principalId = "a", permission = "read"),
-                    AccessGrant(principalType = "user", principalId = "a", permission = "write"),
-                    AccessGrant(principalType = "group", principalId = "g", permission = "read"),
-                ),
-            ),
-        )
-        assertEquals(
-            "Everyone can edit",
-            NotesLogic.accessSummary(listOf(AccessGrant(principalType = "user", principalId = "*", permission = "write"))),
-        )
+        assertEquals("Private", NotesLogic.accessSummary(EveryoneAccess.None, 0, false))
+        assertEquals("Shared with 1", NotesLogic.accessSummary(EveryoneAccess.None, 1, true))
+        assertEquals("Shared with 3", NotesLogic.accessSummary(EveryoneAccess.None, 3, true))
+        assertEquals("Shared", NotesLogic.accessSummary(EveryoneAccess.None, null, true), "readers don't see the grants")
+        assertEquals("Everyone can read", NotesLogic.accessSummary(EveryoneAccess.Read, 2, true))
+        assertEquals("Everyone can edit", NotesLogic.accessSummary(EveryoneAccess.Write, 0, true))
+        assertEquals("Group · 1 member", NotesLogic.groupSub(1))
+        assertEquals("Group · 4 members", NotesLogic.groupSub(4))
     }
 
     @Test
-    fun seedClientIdIsStablePositiveAndTextBound() {
-        val a = NotesLogic.seedClientId("Day one: harbour walk")
-        assertEquals(a, NotesLogic.seedClientId("Day one: harbour walk"))
-        assertNotEquals(a, NotesLogic.seedClientId("Day one: harbour walk!"))
-        for (text in listOf("", "x", "é漢字🙂", "a".repeat(5000))) {
-            val id = NotesLogic.seedClientId(text)
-            assertTrue(id in 1..0x3fffffff, "id $id for ${text.take(10)}")
-        }
+    fun refusedGrantsByIndex() {
+        val problem =
+            ApiProblem(
+                422,
+                ApiProblem.VALIDATION_FAILED,
+                "Some fields are not valid.",
+                errors =
+                    listOf(
+                        FieldError("access.everyone", "not_allowed", "x"),
+                        FieldError("access.grants[2]", "not_allowed", "x"),
+                        FieldError("access.grants[0]", "not_found", "x"),
+                        FieldError("title", "length", "too long"),
+                    ),
+            )
+        val errors = NotesLogic.shareErrors(problem)
+        assertEquals(setOf(-1, 2, 0), errors.keys)
+        assertEquals("Your account can't share notes with everyone.", errors[-1])
+        assertEquals("Your account can't share with them.", errors[2])
+        assertEquals("This person or group no longer exists.", errors[0])
     }
 
     @Test
-    fun diffFindsTheSmallestChange() {
-        assertNull(NotesLogic.diff("same", "same"))
-        assertEquals(NotesLogic.TextChange(6, 0, "big "), NotesLogic.diff("Hello world", "Hello big world"))
-        assertEquals(NotesLogic.TextChange(6, 4, ""), NotesLogic.diff("Hello big world", "Hello world"))
-        assertEquals(NotesLogic.TextChange(0, 3, "xyz"), NotesLogic.diff("abc", "xyz"))
-        assertEquals(NotesLogic.TextChange(2, 0, "a"), NotesLogic.diff("aa", "aaa"))
-        assertEquals(NotesLogic.TextChange(0, 0, "new"), NotesLogic.diff("", "new"))
+    fun saveStates() {
+        fun st(
+            gone: Boolean = false,
+            canWrite: Boolean = true,
+            joined: Boolean = true,
+            http: Boolean = false,
+            down: Boolean = false,
+            unsaved: Boolean = false,
+            failed: Boolean = false,
+            offline: Boolean = false,
+        ) = NotesLogic.saveState(gone, canWrite, joined, http, down, unsaved, failed, offline)
+        assertEquals(SaveState.Saved, st())
+        assertEquals(SaveState.Saving, st(unsaved = true))
+        assertEquals(SaveState.Connecting, st(joined = false))
+        assertEquals(SaveState.Offline, st(joined = false, unsaved = true), "edits made before the handshake are kept")
+        assertEquals(SaveState.Offline, st(joined = false, down = true))
+        assertEquals(SaveState.Saved, st(joined = false, down = true, http = true), "synced over HTTP")
+        assertEquals(SaveState.Saving, st(joined = false, down = true, http = true, unsaved = true))
+        assertEquals(SaveState.Offline, st(offline = true), "the browser knows it is offline")
+        assertEquals(SaveState.ReadOnly, st(canWrite = false))
+        assertEquals(SaveState.Connecting, st(canWrite = false, joined = false))
+        assertEquals(SaveState.Failed, st(failed = true, unsaved = true))
+        assertEquals(SaveState.Gone, st(gone = true, unsaved = true, offline = true))
+        assertEquals("Live (read-only)", SaveState.ReadOnly.label)
     }
 
     @Test
-    fun externalEditsOnlyByAQuietLeaderThatCanWrite() {
-        assertTrue(NotesLogic.shouldApplyExternal("new", "old", 5000.0, leader = true, canWrite = true))
-        assertFalse(NotesLogic.shouldApplyExternal("same", "same", 5000.0, leader = true, canWrite = true))
-        assertFalse(NotesLogic.shouldApplyExternal("new", "old", 500.0, leader = true, canWrite = true))
-        assertFalse(NotesLogic.shouldApplyExternal("new", "old", 5000.0, leader = false, canWrite = true))
-        assertFalse(NotesLogic.shouldApplyExternal("new", "old", 5000.0, leader = true, canWrite = false))
-    }
-
-    @Test
-    fun leaderIsTheSmallestSession() {
-        assertTrue(NotesLogic.isLeader("a1", listOf("b2", "a1", "c3")))
-        assertFalse(NotesLogic.isLeader("b2", listOf("b2", "a1")))
-        assertTrue(NotesLogic.isLeader("x", emptyList()))
-        assertFalse(NotesLogic.isLeader(null, listOf("a")))
-    }
-
-    @Test
-    fun colorsAreStablePerUser() {
-        assertEquals(NotesLogic.colorFor("u1"), NotesLogic.colorFor("u1"))
+    fun presence() {
+        val own = 7.0
+        val states =
+            listOf(
+                NotePeer(own, "me", "Me", "#fff"),
+                NotePeer(3_000_000_000.0, "u2", "zoe", "#000"),
+                NotePeer(4.0, "u2", "zoe", "#000"),
+                NotePeer(5.0, "u3", "Ada", "#111"),
+            )
+        val peers = NotesLogic.peersOf(states, own)
+        assertEquals(listOf("Ada", "zoe"), peers.map { it.name }, "own client left out, one per user, by name")
+        assertEquals(listOf("zoe"), NotesLogic.leftNames(peers, peers.filter { it.userId == "u3" }))
+        assertEquals(emptyList(), NotesLogic.leftNames(peers, peers))
+        assertEquals(NotesLogic.colorFor("u2"), NotesLogic.colorFor("u2"))
         assertTrue(NotesLogic.colorFor("someone") in NotesLogic.cursorColors)
     }
 
     @Test
-    fun fileNamesAreSafe() {
-        assertEquals("Plan a b.md", NotesLogic.fileName("Plan: a/b"))
-        assertEquals("${NotesLogic.UNTITLED}.md", NotesLogic.fileName(""))
-        assertEquals("note.md", NotesLogic.fileName("///"))
+    fun base64() {
+        val empty = byteArrayOf(0, 0)
+        assertEquals("AAA=", NotesLogic.toBase64(empty))
+        assertTrue(NotesLogic.isEmptyUpdate(NotesLogic.fromBase64("AAA=")))
+        assertFalse(NotesLogic.isEmptyUpdate(byteArrayOf(0)))
+        assertFalse(NotesLogic.isEmptyUpdate(NotesLogic.fromBase64(NotesRecorded.yjsState)))
+        val bytes = byteArrayOf(-5, -1, 62, 63, 0, 127)
+        assertEquals("+/8+PwB/", NotesLogic.toBase64(bytes))
+        assertEquals("-_8-PwB_", NotesLogic.toBase64Url(bytes), "url-safe for the stateVector query")
+        assertEquals("AQ", NotesLogic.toBase64Url(byteArrayOf(1)), "no padding")
+        assertContentEquals(bytes, NotesLogic.fromBase64(NotesLogic.toBase64(bytes)))
+        assertEquals("note:abc", NotesLogic.topic("abc"))
+        assertEquals("c-12", NotesLogic.ref(12))
     }
 
     @Test
-    fun noteFileRecordIsANoteReference() {
-        val record = noteFileRecord(Note("n1", title = ""))
-        assertEquals(JsonPrimitive("note"), record["type"])
-        assertEquals(JsonPrimitive("n1"), record["id"])
-        assertEquals(JsonPrimitive(NotesLogic.UNTITLED), record["name"])
+    fun assistRules() {
+        assertEquals("Say what the model should do.", NotesLogic.assistProblem(AssistChoice.Custom, " ", ""))
+        assertEquals("Name the language to translate into.", NotesLogic.assistProblem(AssistChoice.Translate, "", ""))
+        assertNull(NotesLogic.assistProblem(AssistChoice.Translate, "", "de"))
+        assertNull(NotesLogic.assistProblem(AssistChoice.Shorten, "", "de"))
+
+        val shorten = NotesLogic.assistRequest(AssistChoice.Shorten, "", "  ", "German", null)
+        assertEquals(NoteAssistAction.Shorten, shorten.action)
+        assertNull(shorten.language, "language only with translate (else 422)")
+        assertNull(shorten.instruction)
+        assertNull(shorten.selection, "no selection: the whole note")
+        assertNull(shorten.modelId, "the server chooses")
+        val translate = NotesLogic.assistRequest(AssistChoice.Translate, "Hallo", "", " German ", "mock")
+        assertEquals("German", translate.language)
+        assertEquals("Hallo", translate.selection)
+        assertEquals("mock", translate.modelId)
+        assertEquals("make a list", NotesLogic.assistRequest(AssistChoice.Custom, "", " make a list ", "", null).instruction)
+        assertEquals(20000, NotesLogic.assistRequest(AssistChoice.Improve, "x".repeat(25000), "", "", null).selection?.length)
+    }
+
+    @Test
+    fun insertions() {
+        assertEquals("S", NotesLogic.insertion("S", "", continuing = false))
+        assertEquals("\n\nS", NotesLogic.insertion("S", "text", continuing = false))
+        assertEquals("\nS", NotesLogic.insertion("S", "text\n", continuing = false))
+        assertEquals("S", NotesLogic.insertion("S", "text\n\n", continuing = false))
+        assertEquals("S", NotesLogic.insertion("S", "text", continuing = true), "continue writes on directly")
+    }
+
+    @Test
+    fun files() {
+        assertEquals("![dot.png](/api/v1/files/f1/content)", NotesLogic.fileMarkdown("dot.png", "f1", "image/png"))
+        assertEquals("[report v2.pdf](/api/v1/files/f2/content)", NotesLogic.fileMarkdown("report [v2].pdf", "f2", "application/pdf"))
+        assertEquals("Weekly sync.md", NotesLogic.fileName("Weekly sync"))
+        assertEquals("Untitled.md", NotesLogic.fileName(""))
+        assertEquals("a_b_c.md", NotesLogic.fileName("a/b:c"))
+    }
+
+    @Test
+    fun daysAndPages() {
+        val now = Date("2026-10-14T12:00:00Z").getTime()
+
+        fun row(
+            id: String,
+            updated: String,
+        ) = NoteSummary(
+            id = id,
+            title = id,
+            preview = "",
+            owner = UserRef("u", "U", null),
+            myAccess = MyAccess.Owner,
+            everyoneAccess = EveryoneAccess.None,
+            shared = false,
+            pinned = false,
+            version = 1,
+            createdAt = updated,
+            updatedAt = updated,
+            lastEditedBy = null,
+            lastEditedAt = null,
+        )
+        val rows = listOf(row("a", "2026-10-14T11:00:00Z"), row("b", "2026-10-14T09:00:00Z"), row("c", "2026-09-01T09:00:00Z"))
+        val groups = NotesLogic.groupByDay(rows, now)
+        assertEquals(2, groups.size)
+        assertEquals(listOf("a", "b"), groups[0].notes.map { it.id })
+        assertEquals(listOf("c"), groups[1].notes.map { it.id })
+        assertEquals(listOf("a", "b", "c"), NotesLogic.appendPage(rows.take(2), listOf(rows[1], rows[2])).map { it.id }, "no duplicates")
     }
 }
