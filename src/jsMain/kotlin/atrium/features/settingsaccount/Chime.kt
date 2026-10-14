@@ -1,13 +1,13 @@
 package atrium.features.settingsaccount
 
 import atrium.core.js.browser
-import atrium.core.settings.UserSettings
-import atrium.core.socket.Socket
-import atrium.core.streaming.MessageEvents
+import atrium.core.realtime.Realtime
+import atrium.core.realtime.RealtimeEvents
+import atrium.core.session.MySettings
 
 /**
- * The notification sound: a short two-note chime (Web Audio, no sound file) when a reply finishes while the page is
- * in the background, if the user has the sound on.
+ * The notification sound: a short two-note chime (Web Audio, no sound file) when one of the user's replies finishes
+ * (`run.finished`) while the page is in the background, if the user turned the sound on.
  */
 object Chime {
     private var unsubscribe: (() -> Unit)? = null
@@ -16,14 +16,8 @@ object Chime {
     fun start() {
         stop()
         unsubscribe =
-            Socket.onEvent { call ->
-                if (call.type == "chat:completion" &&
-                    MessageEvents.isTerminal(call.type, call.payload) &&
-                    browser.document.hidden == true &&
-                    UserSettings.notificationSound
-                ) {
-                    play()
-                }
+            Realtime.on(RealtimeEvents.RunFinished) { data, _ ->
+                if (data.status == "completed" && browser.document.hidden == true && MySettings.value?.notificationSound == true) play()
             }
     }
 

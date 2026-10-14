@@ -30,6 +30,12 @@ class BinaryResponse internal constructor(
     suspend fun blob(): dynamic = response.blob()
 
     suspend fun text(): String = response.text()
+
+    /** The body as it arrives (`ReadableStream<Uint8Array>`, e.g. audio played while it streams); then call [close]. */
+    val body: dynamic get() = response.body
+
+    /** Stop reading [body] (aborts the request) and release it. */
+    fun close() = response.close()
 }
 
 /** `filename*=UTF-8''…` or `filename="…"` of a `Content-Disposition` header. */

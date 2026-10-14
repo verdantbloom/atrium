@@ -2,9 +2,9 @@ package atrium.features.settingsaccount
 
 import atrium.app.ATRIUM_VERSION
 import atrium.app.pages.LicenceData
-import atrium.core.config.Config
 import atrium.core.i18n.t
 import atrium.core.nav.Link
+import atrium.core.session.Auth
 import atrium.core.state.useStore
 import atrium.core.ui.Icon
 import atrium.core.ui.IconName
@@ -23,7 +23,7 @@ import react.dom.html.ReactHTML.ul
 /** Settings › About: versions and the third-party notices. */
 val AboutTab =
     FC<Props>("AboutTab") {
-        val config = useStore(Config)
+        val instance = useStore(Auth).instance
         div {
             className = cx("settings-account-stack")
             Section {
@@ -49,7 +49,20 @@ val AboutTab =
                             dt { +t("settings-account.about.server", "Server") }
                             dd {
                                 asDynamic()["data-testid"] = "settings-about-server"
-                                +(config?.version?.takeIf { it.isNotEmpty() } ?: t("settings-account.about.unknown", "unknown"))
+                                +(instance?.serverVersion?.takeIf { it.isNotEmpty() } ?: t("settings-account.about.unknown", "unknown"))
+                            }
+                        }
+                        div {
+                            dt { +t("settings-account.about.api", "API") }
+                            dd {
+                                asDynamic()["data-testid"] = "settings-about-api"
+                                +(instance?.apiVersion?.takeIf { it.isNotEmpty() } ?: t("settings-account.about.unknown", "unknown"))
+                            }
+                        }
+                        instance?.name?.takeIf { it.isNotBlank() && it != "Atrium" }?.let { name ->
+                            div {
+                                dt { +t("settings-account.about.instance", "This server") }
+                                dd { +name }
                             }
                         }
                     }

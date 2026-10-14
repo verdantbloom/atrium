@@ -4,33 +4,27 @@ import atrium.app.Access
 import atrium.app.Feature
 import atrium.app.Layout
 import atrium.app.RouteDef
-import atrium.core.api.SessionUser
 import react.FC
 import react.Props
 
 /**
- * Feature `auth-screens`: every way in and out of a session.
+ * Feature `auth-screens`: every way into a session (features/auth.md).
  *
- * - `/auth` ([AuthPage]): email/password sign-in and sign-up, first-admin onboarding, LDAP, OAuth/OIDC providers
- *   (and the landing of their round trip), trusted-header and no-account servers, `?redirect=` back to the page the
- *   user wanted.
- * - The waiting screen of unapproved accounts ([PendingPage]).
- * - Administrators' banners above every page ([BannerStrip]).
- * - Tabs stay in step ([SessionSync]): signing out or expiring in one tab signs out the others.
+ * - `/auth` ([AuthPage]): first-run setup, email and password sign-in and sign-up, LDAP, single sign-on buttons (and
+ *   the errors of their round trip), "Continue" behind an authenticating proxy, `?redirect=` back to the page the user
+ *   wanted.
+ * - The waiting screen of accounts an admin hasn't approved yet ([PendingPage]).
+ *
+ * Sessions are cookies; the core's session store ends them everywhere (`session.revoked`, 401) and shows its notice here.
  */
 object AuthScreensFeature : Feature {
     override val id = "auth-screens"
+    override val usesServerApi = true
 
     override val routes =
         listOf(
-            RouteDef("/auth", "Sign in", AuthPage, access = Access.Guest, layout = Layout.Bare),
+            RouteDef("/auth", "Sign in", AuthPage, access = Access.Guest, layout = Layout.Bare, inPalette = false),
         )
 
     override val pendingScreen: FC<Props> = PendingPage
-
-    override val shellBanner: FC<Props> = BannerStrip
-
-    override fun onSessionStart(user: SessionUser) {
-        SessionSync.install()
-    }
 }

@@ -5,10 +5,10 @@ import atrium.app.Registry
 import atrium.app.SettingsHash
 import atrium.app.SettingsTab
 import atrium.app.TopBarItemProps
-import atrium.core.auth.Session
 import atrium.core.js.browser
 import atrium.core.nav.Location
 import atrium.core.nav.Nav
+import atrium.core.session.Auth
 import atrium.core.state.useStore
 import atrium.core.ui.Icon
 import atrium.core.ui.Modal
@@ -98,9 +98,9 @@ object SettingsDialog {
 /** Mounted in the top bar of every page (renders nothing there): hosts the settings dialog. */
 val SettingsDialogHost =
     FC<TopBarItemProps>("SettingsDialogHost") { props ->
-        val session = useStore(Session)
+        val auth = useStore(Auth)
         val phone = useStore(PhoneLayout)
-        val user = session.user
+        val user = auth.me
         val requested = SettingsHash.tabOf(props.location.hash)
         useEffect(requested, phone) {
             if (requested != null && phone) Nav.go(if (requested.isEmpty()) "/settings" else "/settings/$requested", replace = true)

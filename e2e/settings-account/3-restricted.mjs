@@ -1,126 +1,69 @@
-// Settings for a regular user whose permissions are cut down, the password change, and the phone page.
-import { launch, signIn, signOut, shots, axe, noSidewaysScroll, apiToken, api, finish, waitFor, pathOf, clickText, clickRetry, waitStill, PHONE, DESKTOP } from '../lib.mjs';
-import { SHOTS, expectText, expectToast, openSettings, selectTab, reloadAt, activate } from './helpers.js';
+// settings-account e2e, part 3: what the settings show when the admin takes rights away (permissions.md §3).
+//   - AUTH-25: without `settings.interface` the General tab says so and its controls are disabled; /me/settings
+//     returns null for every typed field
+//   - AUTH-26: without `chat.system_prompt` the System prompt tab says so (no form)
+//   - without `chat.export`, `chat.import`, `chat.delete` those chat actions are disabled with the reason
+//   - AUTH-28: API keys off on the server: a notice and no create button; an admin keeps every right
+//
+//   node e2e/settings-account/3-restricted.mjs http://127.0.0.1:22450
+import { axe, finish, launch, seeder, signIn, signOut } from '../lib.mjs';
+import { expectText, shotsKeep, toggleState } from '../auth-screens/lib/util.mjs';
+import { openTab } from './helpers.js';
 
-const base = process.argv[2];
-const s = await launch(base, { tag: 'settings-account:restricted', out: SHOTS });
+const s = await launch(process.argv[2], { tag: 'settings-account/restricted' });
 const { page } = s;
-const ROBIN = { name: 'Robin', email: 'robin@atrium.test', password: 'robin-pass-1' };
-const NEW_PASSWORD = 'robin-pass-2';
+const seed = await seeder(s.BASE);
 
-const signinStatus = async (password) =>
-  (
-    await fetch(`${base}/api/v1/auths/signin`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: ROBIN.email, password }),
-    })
-  ).status;
-
-let err;
-let token;
-let defaults;
 try {
-  token = await apiToken(base);
-  await api(base, token, 'POST', '/api/v1/auths/add', { ...ROBIN, role: 'user' });
-  const cfg = await api(base, token, 'GET', '/api/v1/auths/admin/config');
-  await api(base, token, 'POST', '/api/v1/auths/admin/config', { ...cfg, ENABLE_API_KEYS: true });
-  defaults = await api(base, token, 'GET', '/api/v1/users/default/permissions');
-  const cut = structuredClone(defaults);
-  Object.assign(cut.chat, { export: false, import: false, delete: false, system_prompt: false });
-  cut.settings = { ...cut.settings, interface: false };
-  cut.features = { ...cut.features, api_keys: false };
-  await api(base, token, 'POST', '/api/v1/users/default/permissions', cut);
+  const dora = await seed.user({ name: 'Dora Limited' });
+  await seed.call('PATCH', '/api/v1/permissions/defaults', {
+    permissions: { 'settings.interface': false, 'chat.system_prompt': false, 'chat.export': false, 'chat.import': false, 'chat.delete': false },
+  });
 
-  await s.step('sign in as a regular user', () => signIn(s, ROBIN));
+  await s.step('AUTH-25: without settings.interface the General tab is read-only', async () => {
+    await signIn(s, dora);
+    const st = await page.evaluate(async () => (await fetch('/api/v1/me/settings')).json());
+    if (st.sendWithEnter !== null || st.defaultModelIds !== null || st.voice.speed !== null) throw new Error(`typed fields: ${JSON.stringify(st)}`);
+    await openTab(s, 'general', '[data-testid="settings-general-chat"]');
+    await expectText(page, /Your administrator manages these settings/);
+    if (!(await toggleState(page, 'Send with Enter')).disabled) throw new Error('the toggle is enabled');
+    if (!(await page.$eval('[data-testid="settings-default-model"] select', (e) => e.disabled))) throw new Error('the model select is enabled');
+    await shotsKeep(s, 'settings-restricted');
+    await axe(s, 'settings-restricted');
+  });
 
-  await s.step('what the user may not do is explained, not hidden', async () => {
-    await reloadAt(s, '/', '#composer-input');
-    await openSettings(s);
-    await expectText(s, /Your account isn't allowed to create API keys/);
-    await selectTab(s, 'general');
-    await expectText(s, /Your administrator manages some interface settings/);
-    const enter = await page.$eval('button[role="switch"][aria-label="Send with Enter"]', (e) => e.getAttribute('aria-disabled'));
-    if (enter !== 'true') throw new Error('Send with Enter should be locked');
-    await selectTab(s, 'prompt');
-    await expectText(s, /doesn't allow custom system prompts/);
-    await selectTab(s, 'chats');
-    await expectText(s, /turned off chat export/);
-    await expectText(s, /turned off chat import/);
-    await expectText(s, /turned off deleting chats/);
-    for (const id of ['export', 'import', 'delete-all']) {
-      if (!(await page.$eval(`[data-testid="settings-chats-${id}"]`, (e) => e.disabled))) throw new Error(`${id} should be disabled`);
+  await s.step('AUTH-26: without chat.system_prompt there is no prompt form', async () => {
+    await openTab(s, 'prompt', '[data-testid="settings-prompt"]');
+    await expectText(page, /doesn't allow custom system prompts/);
+    if (await page.$('#settings-system-prompt')) throw new Error('the form is shown');
+  });
+
+  await s.step('chat export, import and delete are disabled with the reason', async () => {
+    await openTab(s, 'chats', '[data-testid="settings-chats-export"]');
+    for (const id of ['settings-chats-export', 'settings-chats-import', 'settings-chats-delete-all']) {
+      if (!(await page.$eval(`[data-testid="${id}"]`, (e) => e.disabled))) throw new Error(`${id} is enabled`);
     }
-    if (await page.$eval('[data-testid="settings-chats-archive-all"]', (e) => e.disabled)) throw new Error('archive all is allowed');
-    await shots(s, SHOTS, 'restricted-chats');
-    await axe(s, 'restricted-chats');
+    await expectText(page, /turned off chat export/);
+    await expectText(page, /turned off chat import/);
+    await expectText(page, /turned off deleting chats/);
   });
 
-  await s.step('password: a wrong current password shows the server message', async () => {
-    s.expectHttp(400, /^\/api\/v1\/auths\/update\/password$/, 'POST');
-    await reloadAt(s, '/#settings/account', '#settings-password-current');
-    await page.type('#settings-password-current', 'not-my-password');
-    await page.type('#settings-password-new', NEW_PASSWORD);
-    await page.type('#settings-password-confirm', NEW_PASSWORD);
-    await activate(s, '[data-testid="settings-password-save"]');
-    await expectText(s, /The password provided is incorrect/);
+  await s.step('AUTH-28: API keys off on the server: a notice, no create button', async () => {
+    await openTab(s, 'account', '[data-testid="settings-api-keys"]');
+    await expectText(page, /API keys are turned off on this server/);
+    if (await page.$('[data-testid="api-key-create"]')) throw new Error('create offered');
   });
 
-  await s.step('password: mismatched new passwords are caught before sending', async () => {
-    await reloadAt(s, '/#settings/account', '#settings-password-current');
-    await page.type('#settings-password-current', ROBIN.password);
-    await page.type('#settings-password-new', NEW_PASSWORD);
-    await page.type('#settings-password-confirm', 'something-else');
-    await activate(s, '[data-testid="settings-password-save"]');
-    await expectText(s, /The passwords don't match\./);
-    const invalid = await page.$eval('#settings-password-confirm', (e) => e.getAttribute('aria-invalid'));
-    if (invalid !== 'true') throw new Error('the field is not marked invalid');
+  await s.step('an admin keeps every right', async () => {
+    await s.goto('/', { waitFor: '[data-testid="user-menu"]' });
+    await signOut(s);
+    await signIn(s);
+    await openTab(s, 'prompt', '#settings-system-prompt');
+    await openTab(s, 'general', '[data-testid="settings-general-chat"]');
+    if ((await toggleState(page, 'Send with Enter')).disabled) throw new Error('disabled for the admin');
   });
 
-  await s.step('password: change it; the old one stops working', async () => {
-    await reloadAt(s, '/#settings/account', '#settings-password-current');
-    await page.type('#settings-password-current', ROBIN.password);
-    await page.type('#settings-password-new', NEW_PASSWORD);
-    await page.type('#settings-password-confirm', NEW_PASSWORD);
-    await activate(s, '[data-testid="settings-password-save"]');
-    await expectToast(s, /Password changed/);
-    if ((await page.$eval('#settings-password-new', (e) => e.value)) !== '') throw new Error('the form was not cleared');
-    if ((await signinStatus(NEW_PASSWORD)) !== 200) throw new Error('the new password does not work');
-    if ((await signinStatus(ROBIN.password)) !== 400) throw new Error('the old password still works');
-    await shots(s, SHOTS, 'restricted-account', {
-      prepare: () => page.$eval('[data-testid="settings-password"]', (e) => e.scrollIntoView({ block: 'start' })),
-    });
-  });
-
-  await s.step('phone: settings is a page with the tabs on top', async () => {
-    await page.setViewport(PHONE);
-    await reloadAt(s, '/', '#composer-input');
-    await page.click('[data-testid="drawer-open"]');
-    await waitStill(s, '[data-testid="user-menu"]');
-    await openSettingsPhone();
-    await waitFor(() => pathOf(s) === '/settings/account', { what: 'the settings page' });
-    if (await page.$('[data-testid="settings-dialog"]')) throw new Error('phones should get the page, not the dialog');
-    await page.waitForSelector('[data-testid="settings-profile"]', { visible: true });
-    await clickRetry(s, '[data-testid="frame-tab-general"]');
-    await waitFor(() => pathOf(s) === '/settings/general', { what: 'the General page' });
-    await page.waitForSelector('[data-testid="settings-general-chat"]', { visible: true });
-    await axe(s, 'phone-settings');
-    // a dialog link opened on a phone becomes the page
-    await s.goto('/#settings/about');
-    await waitFor(() => pathOf(s) === '/settings/about', { what: 'the About page' });
-    await page.waitForSelector('[data-testid="settings-about"]', { visible: true });
-    await page.setViewport(DESKTOP);
-    await noSidewaysScroll(s, 'phone-settings-page', [320, 390, 760]);
-  });
-
-  await s.step('sign out', () => signOut(s));
-} catch (e) {
-  err = e;
-}
-if (defaults && token) await api(base, token, 'POST', '/api/v1/users/default/permissions', defaults).catch(() => {});
-await finish(s, err);
-
-async function openSettingsPhone() {
-  await clickRetry(s, '[data-testid="user-menu"]');
-  await clickText(s, '[role="menuitem"]', /^Settings$/);
+  await finish(s);
+} catch (err) {
+  await finish(s, err);
 }

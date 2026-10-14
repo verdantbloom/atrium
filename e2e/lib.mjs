@@ -59,6 +59,7 @@ export async function launch(base, { tag = 'e2e', out = null, viewport = DESKTOP
   const steps = [];
   // A signed-out page load asks `GET /me` and gets 401: that is how the app learns there is no session.
   const expected = [{ status: 401, path: /^\/api\/v1\/me$/, method: 'GET', seen: 0 }];
+  const expectedAborts = [];
   const inflight = new Map();
   let current = 'start';
   let navigating = 0;
@@ -122,8 +123,10 @@ export async function launch(base, { tag = 'e2e', out = null, viewport = DESKTOP
     if (!r) return;
     if (e.canceled || e.errorText === 'net::ERR_ABORTED') {
       // Cancelled by a navigation, a closed event stream, or the app dropping a read it no longer needs (an effect
-      // re-run aborts its superseded GET). An aborted write (POST/PUT/PATCH/DELETE) is still a problem.
+      // re-run aborts its superseded GET). An aborted write (POST/PUT/PATCH/DELETE) is still a problem, unless the
+      // test declared it (s.expectAbort: e.g. speech streamed by a POST that "Stop" cuts off).
       if (navigating > 0 || r.stream || r.path === '/api/v1/realtime' || r.method === 'GET' || r.method === 'HEAD') return;
+      if (expectedAborts.some((x) => x.path.test(r.path) && (!x.method || x.method === r.method))) return;
     }
     problem(`request failed (${e.errorText}): ${r.method} ${r.path}`);
   });
@@ -203,6 +206,10 @@ export async function launch(base, { tag = 'e2e', out = null, viewport = DESKTOP
     /** Wait for a realtime frame (received or sent: `f.dir`) matching `pred`, seen after `since` (a Date.now() value). */
     async frame(pred, { since = 0, timeout = 15000, what = 'realtime frame' } = {}) {
       return waitFor(() => frames.find((f) => f.at >= since && pred(f)), { timeout, what });
+    },
+    /** Declare requests the app cuts off on purpose (e.g. a streamed `POST /audio/speech` that "Stop" ends). */
+    expectAbort(pathRe, method) {
+      expectedAborts.push({ path: pathRe, method });
     },
     /** Declare an HTTP error the test causes on purpose (e.g. 400 on a wrong password). */
     expectHttp(status, pathRe, method) {

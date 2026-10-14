@@ -48,32 +48,13 @@
 .auth-screens-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .auth-screens-actions .ui-btn { flex: 1 1 140px; }
 
-/* markdown from the server (pending message, banners) */
-.auth-screens-md p { margin: 0; }
-.auth-screens-md p + p { margin-top: 6px; }
-.auth-screens-md a { color: var(--accent); }
-.auth-screens-md code { font-size: .95em; }
+/* the admin's waiting message is plain text: keep its line breaks */
+.auth-screens-pre { white-space: pre-line; }
 
-/* banners above the page in the shell */
-.auth-screens-banners { display: flex; flex-direction: column; gap: 6px; padding: 0 14px 8px; flex: none; min-width: 0; }
-.auth-screens-banner {
-  display: flex; align-items: flex-start; gap: 10px; min-width: 0; padding: 9px 10px 9px 12px;
-  font-size: var(--fs-md); color: var(--ink); border-radius: var(--radius);
-  background: var(--accent-soft); border: 1px solid var(--accent-line);
-}
-.auth-screens-banner > .ui-icon { flex: none; margin-top: 2px; color: var(--accent); }
-.auth-screens-banner--warning { background: var(--warn-soft); border-color: var(--warn-line); }
-.auth-screens-banner--warning > .ui-icon { color: var(--warn); }
-.auth-screens-banner--error { background: var(--danger-soft); border-color: var(--danger-line); }
-.auth-screens-banner--error > .ui-icon { color: var(--danger); }
-.auth-screens-banner--success { background: var(--ok-soft); border-color: var(--ok-line); }
-.auth-screens-banner--success > .ui-icon { color: var(--ok); }
-.auth-screens-banner-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
-.auth-screens-banner-text strong { font-weight: 600; }
-.auth-screens-banner .ui-icon-btn { flex: none; margin: -2px -2px 0 0; }
+/* behind an authenticating proxy: "Continue" */
+.auth-screens-trusted { display: flex; flex-direction: column; gap: 10px; }
 
 @media (max-width: 760px) {
   .auth-screens { padding: 16px; }
   .auth-screens-card { padding: 22px 18px 18px; }
-  .auth-screens-banners { padding: 0 10px 8px; }
 }

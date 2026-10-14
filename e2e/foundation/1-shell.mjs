@@ -51,7 +51,8 @@ try {
       await page.click('[data-testid="auth-submit"]');
       await page.waitForSelector('[data-testid="sidebar"]', { visible: true });
     });
-    await waitPath(s, /^\/settings$/);
+    // The settings frame opens its first tab once features register tabs (/settings/account).
+    await waitPath(s, /^\/settings(\/[\w-]+)?$/);
     await waitConnected(s);
     await s.idle();
   });
