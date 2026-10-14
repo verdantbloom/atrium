@@ -7,7 +7,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { axe, finish, launch, noSidewaysScroll, seeder, shots, signIn, sleep, waitFor, waitPath } from '../lib.mjs';
+import { DESKTOP, axe, finish, launch, noSidewaysScroll, seeder, shots, signIn, sleep, waitFor, waitPath } from '../lib.mjs';
 import {
   FAILS,
   PICTURE,
@@ -113,7 +113,8 @@ try {
     await page.type('#workspace-models-param-stop', '###');
     await choose(s, '#workspace-models-param-reasoningEffort', 'low');
     await page.type('#workspace-models-extra', '{"repeat_penalty": 1.1}');
-    await shots(s, SHOTS, shotName('editor-new'));
+    // desktop only: switching to the phone (touch) viewport reloads the page, which would drop the unsaved form
+    await shots(s, SHOTS, shotName('editor-new'), { sizes: [['1440', DESKTOP]] });
     await noSidewaysScroll(s, 'editor (new)');
     await axe(s, 'editor (new)');
     await saveAndBack(s);
@@ -213,13 +214,13 @@ try {
 
   await s.step('edit: a cleared parameter and another voice are stored', async () => {
     await openEditor(s, ID);
+    await shots(s, SHOTS, shotName('editor'), { prepare: () => page.waitForSelector('#workspace-models-param-temperature', { visible: true }) });
     if ((await valueOf(s, '#workspace-models-param-temperature')) !== '0.3') throw new Error('the stored temperature is not shown');
     if ((await valueOf(s, '#workspace-models-voice-mode')) !== 'Blend') throw new Error('the stored voice mix is not shown');
     await fill(s, '#workspace-models-param-temperature', '');
     await choose(s, '#workspace-models-voice-mode', 'Single');
     await choose(s, '#workspace-models-voice-id', 'af_heart');
     await fill(s, '#workspace-models-voice-speed', '');
-    await shots(s, SHOTS, shotName('editor'));
     await saveAndBack(s);
     await expectToast(s, /Model saved/);
     const m = await model(ID);
