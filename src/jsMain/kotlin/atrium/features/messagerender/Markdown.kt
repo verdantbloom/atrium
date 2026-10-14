@@ -38,13 +38,19 @@ object Markdown {
 
     private val md: MarkdownIt by lazy { create() }
 
+    /**
+     * [citationTitles]: source n's title at `n - 1` (null: no source n, its marker stays text). [runOutputs]: when not
+     * null, Python code blocks get a Run button, and the output HTML of the block with fence index i is
+     * `runOutputs[i]` (from [CodeRuns]).
+     */
     fun render(
         source: String,
-        citationTitles: List<String> = emptyList(),
+        citationTitles: List<String?> = emptyList(),
         caret: Boolean = false,
         hljs: Hljs? = null,
         katex: Katex? = null,
         allowedImages: Set<String> = emptySet(),
+        runOutputs: Map<Int, String>? = null,
     ): Rendered {
         val env: dynamic = js("({})")
         env.mrImages = allowedImages.toTypedArray()
@@ -53,6 +59,9 @@ object Markdown {
         env.mrKatex = katex
         env.mrCode = false
         env.mrMath = false
+        env.mrFence = 0
+        env.mrRun = runOutputs != null
+        env.mrOutputs = runOutputs.orEmpty()
         var html = md.render(source, env)
         if (caret) html = withCaret(html)
         return Rendered(sanitize(html), env.mrCode == true, env.mrMath == true)
@@ -112,7 +121,7 @@ object Markdown {
         }
         rules.mr_cite = { tokens: dynamic, idx: Int, _: dynamic, env: dynamic, _: dynamic ->
             val nums = tokens[idx].meta.unsafeCast<Array<Int>>()
-            val titles = env.mrTitles.unsafeCast<Array<String>>()
+            val titles = env.mrTitles.unsafeCast<Array<String?>>()
             nums.joinToString("", "<span class=\"message-render-cites\">", "</span>") { n ->
                 val raw = titles.getOrNull(n - 1) ?: ""
                 val title = escape(raw)
@@ -147,6 +156,8 @@ object Markdown {
         env: dynamic,
     ): String {
         env.mrCode = true
+        val fence = env.mrFence.unsafeCast<Int>()
+        env.mrFence = fence + 1
         val hljs = env.mrHljs.unsafeCast<Hljs?>()
         val language = lang.lowercase().filter { it.isLetterOrDigit() || it in "+#-_." }
         val known = hljs != null && language.isNotEmpty() && hljs.getLanguage(language) != null
@@ -167,9 +178,21 @@ object Markdown {
         val downloadLabel = escape(t("message-render.code.download-label", "Download as {file}", "file" to CodeFiles.fileName(language)))
         val regionLabel = escape(t("message-render.code.region", "Code: {lang}", "lang" to label))
         val codeClass = if (language.isEmpty()) "hljs" else "hljs language-${escape(language)}"
-        return "<div class=\"message-render-code\" data-testid=\"mr-code\" data-lang=\"${escape(language)}\">" +
+        val runnable = env.mrRun == true && CodeRuns.runnable(language)
+        val output = if (runnable) env.mrOutputs.unsafeCast<Map<Int, String>>()[fence] else null
+        val run =
+            if (runnable) {
+                val text = escape(t("message-render.code.run", "Run"))
+                val runLabel = escape(t("message-render.code.run-label", "Run this code"))
+                "<button type=\"button\" class=\"message-render-code-btn message-render-code-run\" data-mr-action=\"run\" " +
+                    "aria-label=\"$runLabel\" data-testid=\"mr-code-run\">${iconSvg(IconName.Terminal)}" +
+                    "<span class=\"message-render-code-btn-text\">$text</span></button>"
+            } else {
+                ""
+            }
+        return "<div class=\"message-render-code\" data-testid=\"mr-code\" data-lang=\"${escape(language)}\" data-mr-fence=\"$fence\">" +
             "<div class=\"message-render-code-head\">" +
-            "<span class=\"message-render-code-lang\">${escape(label)}</span>" +
+            "<span class=\"message-render-code-lang\">${escape(label)}</span>" + run +
             "<button type=\"button\" class=\"message-render-code-btn\" data-mr-action=\"copy\" aria-label=\"$copyLabel\" " +
             "data-testid=\"mr-code-copy\">${iconSvg(IconName.Copy)}<span class=\"message-render-code-btn-text\">$copy</span></button>" +
             "<button type=\"button\" class=\"message-render-code-btn\" data-mr-action=\"download\" aria-label=\"$downloadLabel\" " +
@@ -177,7 +200,7 @@ object Markdown {
             "<span class=\"message-render-code-btn-text\">$download</span></button>" +
             "</div>" +
             "<pre tabindex=\"0\" aria-label=\"$regionLabel\"><code class=\"$codeClass\">" +
-            body + "</code></pre></div>\n"
+            body + "</code></pre>" + (output ?: "") + "</div>\n"
     }
 
     private const val MAX_HIGHLIGHT = 100_000
@@ -312,12 +335,12 @@ object Markdown {
         val pos = state.pos as Int
         val max = state.posMax as Int
         if (src[pos] != '[') return false
-        val titles = state.env.mrTitles.unsafeCast<Array<String>?>() ?: return false
+        val titles = state.env.mrTitles.unsafeCast<Array<String?>?>() ?: return false
         if (titles.isEmpty()) return false
         val end = src.indexOf(']', pos)
         if (end < 0 || end >= max) return false
         val nums = Citations.markerNumbers(src.substring(pos + 1, end)) ?: return false
-        if (nums.any { it < 1 || it > titles.size }) return false
+        if (nums.any { it < 1 || it > titles.size || titles[it - 1] == null }) return false
         if (end + 1 < max && src[end + 1] == '(') return false
         val refs = state.env.references
         if (refs != null && refs[src.substring(pos + 1, end).uppercase()] != null) return false

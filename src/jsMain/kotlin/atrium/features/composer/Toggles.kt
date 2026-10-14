@@ -1,6 +1,8 @@
 package atrium.features.composer
 
-import atrium.core.seams.ComposerController
+import atrium.core.conversation.DraftController
+import atrium.core.server.Model
+import atrium.core.session.Auth
 import atrium.core.state.useStore
 import atrium.core.ui.Icon
 import atrium.core.ui.IconName
@@ -19,28 +21,31 @@ import react.useEffect
 import web.dom.Element
 import web.html.ButtonType
 
-fun ComposerController.toggleTool(
+/** Turn a tool on or off for the next message. */
+fun DraftController.toggleTool(
     id: String,
     on: Boolean,
-) = updateOptions { o -> o.copy(toolIds = if (on) (o.toolIds - id) + id else o.toolIds - id) }
+) = setToolIds(if (on) (value.toolIds - id) + id else value.toolIds - id)
 
 external interface OptionsPanelProps : Props {
-    var controller: ComposerController
+    var controller: DraftController
     var open: Boolean
     var onClose: () -> Unit
     var anchor: Element?
-    var toggles: List<FeatureToggle>
+    var switches: List<Switch>
+    var model: Model?
 
     /** Insert `#` to pick knowledge (closes the panel); null hides the action. */
     var onKnowledge: (() -> Unit)?
 }
 
-/** The "Tools and features" panel: feature switches, tools, and the knowledge picker. */
+/** The "Tools and features" panel: the switches, the tools the user may turn on, and the knowledge picker. */
 val OptionsPanel =
     FC<OptionsPanelProps>("OptionsPanel") { props ->
-        val state = useStore(props.controller)
+        val draft = useStore(props.controller)
         val tools = useStore(ToolCache)
-        useEffect(props.open) { if (props.open) ToolCache.refresh() }
+        useEffect(props.open, props.model?.id) { if (props.open) ToolCache.refresh(props.model?.id) }
+        val list = ComposerLogic.choosableTools(tools.items.orEmpty(), Auth.can("chat.tools"))
         Popover {
             open = props.open
             onClose = props.onClose
@@ -51,24 +56,24 @@ val OptionsPanel =
             div {
                 className = cx("composer-options-body")
                 asDynamic()["data-testid"] = "composer-options"
-                if (props.toggles.isNotEmpty()) {
+                if (props.switches.isNotEmpty()) {
                     div {
                         className = cx("ui-section-label")
                         +"Features"
                     }
-                    for (t in props.toggles) {
+                    for (sw in props.switches) {
                         div {
-                            key = react.Key(t.feature)
+                            key = react.Key(sw.name)
                             className = cx("composer-options-row")
+                            asDynamic()["data-testid"] = "composer-switch-${sw.name}"
                             Toggle {
-                                label = t.label
-                                checked = t.feature in state.options.features
-                                onChange = { on -> props.controller.setFeature(t.feature, on) }
+                                label = sw.label
+                                checked = ComposerLogic.isOn(sw, draft.features, props.model)
+                                onChange = { on -> props.controller.setFeatures { ComposerLogic.set(it, sw, on) } }
                             }
                         }
                     }
                 }
-                val list = tools.items.orEmpty()
                 if (list.isNotEmpty() || tools.loading) {
                     div {
                         className = cx("ui-section-label")
@@ -76,18 +81,28 @@ val OptionsPanel =
                     }
                     if (list.isEmpty()) Spinner { small = true }
                     for (tool in list) {
+                        val why = ComposerLogic.unavailableText(tool)
                         div {
                             key = react.Key(tool.id)
-                            className = cx("composer-options-row")
+                            className = cx("composer-options-row", "composer-options-row--off".takeIf { why != null })
+                            asDynamic()["data-testid"] = "composer-tool"
+                            asDynamic()["data-tool"] = tool.id
                             Toggle {
                                 label = tool.name
-                                checked = tool.id in state.options.toolIds
+                                checked = tool.id in draft.toolIds
+                                disabled = why != null && tool.id !in draft.toolIds
                                 onChange = { on -> props.controller.toggleTool(tool.id, on) }
                             }
-                            tool.description?.let {
+                            (why ?: tool.description?.takeIf { it.isNotBlank() })?.let {
                                 span {
                                     className = cx("composer-options-hint")
                                     +it
+                                }
+                            }
+                            if (tool.confirm) {
+                                span {
+                                    className = cx("composer-options-hint")
+                                    +"Asks before each use."
                                 }
                             }
                         }
@@ -110,7 +125,7 @@ val OptionsPanel =
                             onKnowledge()
                         }
                         Icon { name = IconName.Book }
-                        span { +"Add knowledge or files" }
+                        span { +"Add knowledge, files or a web page" }
                         span {
                             className = cx("composer-options-key")
                             ariaHidden = true
@@ -123,33 +138,36 @@ val OptionsPanel =
     }
 
 external interface ActiveTagsProps : Props {
-    var controller: ComposerController
-    var toggles: List<FeatureToggle>
+    var controller: DraftController
+    var switches: List<Switch>
+    var model: Model?
 }
 
 /** The switched-on features as small tags inside the docked box (click one to switch it off). */
 val ActiveTags =
     FC<ActiveTagsProps>("ActiveTags") { props ->
-        val state = useStore(props.controller)
-        val on = props.toggles.filter { it.feature in state.options.features }
-        val toolCount = state.options.toolIds.size
+        val draft = useStore(props.controller)
+        val on = props.switches.filter { ComposerLogic.isOn(it, draft.features, props.model) }
+        val toolCount = draft.toolIds.size
         if (on.isEmpty() && toolCount == 0) return@FC
         div {
             className = cx("composer-tags")
-            for (t in on) {
+            for (sw in on) {
                 button {
-                    key = react.Key(t.feature)
+                    key = react.Key(sw.name)
                     type = "button".unsafeCast<ButtonType>()
                     className = cx("ui-tag", "composer-tag")
-                    ariaLabel = "${t.label}: on. Switch off"
-                    onClick = { props.controller.setFeature(t.feature, false) }
-                    Icon { name = iconFor(t.feature) }
-                    +t.short
+                    ariaLabel = "${sw.label}: on. Switch off"
+                    asDynamic()["data-testid"] = "composer-tag-${sw.name}"
+                    onClick = { props.controller.setFeatures { ComposerLogic.set(it, sw, false) } }
+                    Icon { name = iconFor(sw) }
+                    +sw.short
                 }
             }
             if (toolCount > 0) {
                 span {
                     className = cx("ui-tag", "composer-tag")
+                    asDynamic()["data-testid"] = "composer-tag-tools"
                     Icon { name = IconName.Plug }
                     +(if (toolCount == 1) "1 tool" else "$toolCount tools")
                 }
@@ -157,9 +175,8 @@ val ActiveTags =
         }
     }
 
-fun iconFor(feature: String): IconName =
-    when (feature) {
-        ComposerLogic.WEB_SEARCH -> IconName.Globe
-        ComposerLogic.CODE_INTERPRETER -> IconName.Code
-        else -> IconName.Spark
+fun iconFor(sw: Switch): IconName =
+    when (sw) {
+        Switch.WebSearch -> IconName.Globe
+        Switch.CodeInterpreter -> IconName.Code
     }

@@ -2,24 +2,19 @@ package atrium.features.composer
 
 import atrium.app.Seams
 import atrium.app.Shortcuts
-import atrium.core.api.str
-import atrium.core.auth.Session
-import atrium.core.config.Config
-import atrium.core.config.Models
+import atrium.core.conversation.ComposerView
+import atrium.core.conversation.DraftController
+import atrium.core.conversation.DraftExtension
 import atrium.core.js.browser
 import atrium.core.js.mediaMatches
-import atrium.core.seams.ComposerComponent
-import atrium.core.seams.ComposerController
-import atrium.core.seams.ComposerExtension
-import atrium.core.seams.ComposerFile
 import atrium.core.seams.ComposerPlacement
-import atrium.core.seams.ComposerProps
 import atrium.core.seams.ComposerSlot
-import atrium.core.seams.SendOptions
+import atrium.core.session.Auth
+import atrium.core.session.ModelCatalog
+import atrium.core.session.MySettings
 import atrium.core.state.AppScope
 import atrium.core.state.useStore
 import atrium.core.state.useStoreSelect
-import atrium.core.streaming.CompletionRequest
 import atrium.core.ui.Chip
 import atrium.core.ui.Icon
 import atrium.core.ui.IconButton
@@ -50,6 +45,7 @@ import web.html.HTMLDivElement
 import web.html.HTMLInputElement
 import web.html.HTMLTextAreaElement
 import web.html.InputType
+import kotlin.js.Date
 import kotlin.js.Promise
 
 private const val INPUT_ID = "composer-input"
@@ -57,25 +53,26 @@ private const val SUGGEST_ID = "composer-suggest-list"
 private const val HINT_ID = "composer-hint"
 
 /**
- * The message composer: the centred "Ask anything" bar on an empty chat and the docked bar under a thread.
+ * The message composer (the `ComposerView` seam): the centred "Ask anything" bar on an empty chat and the docked bar
+ * under a thread.
  *
- * - Multiline input that grows; Enter sends and Shift+Enter adds a line (Ctrl+Enter with `ui.ctrlEnterToSend`).
- * - Attach files with the button, by dropping them anywhere on the page, or by pasting; upload progress, reading
- *   status, "Try again" and remove.
- * - `#` picks knowledge bases and files, `/` inserts a saved prompt.
- * - Feature toggles (web search, code) when the server and the model allow them, tools, and the extension slots.
- * - While a reply streams the send button becomes Stop.
+ * - Multiline input that grows; Enter sends and Shift+Enter adds a line (Ctrl+Enter when "send with Enter" is off).
+ * - Attach files with the button, by dropping them anywhere on the page, or by pasting; upload progress, the server
+ *   reading documents, "Try again" and remove. `#` attaches knowledge bases, earlier files and web pages; `/` inserts
+ *   a saved prompt with its variables filled.
+ * - "Search the web" and "Run code" when the server, the user's rights and the model allow them; tools; the
+ *   extension slots of other features.
+ * - While a reply is written the send button becomes Stop.
  */
-val Composer: ComposerComponent =
+val Composer: ComposerView =
     FC("Composer") { props ->
         val controller = props.controller
-        val state = useStore(controller)
-        val prefs = useStore(ComposerPrefs)
-        val config = useStore(Config)
-        val user = useStoreSelect(Session) { it.user }
-        val chatModels = useStoreSelect(Seams.chatStore.state) { it.models }
-        val chatId = useStoreSelect(Seams.chatStore.state) { it.chatId }
-        useStore(Models)
+        val draft = useStore(controller)
+        val settings = useStore(MySettings)
+        useStore(Auth)
+        useStore(ModelCatalog)
+        val reading = useStore(FileReading)
+        val chatModels = useStoreSelect(Seams.conversationStore.state) { it.models }
         val textRef = useRef<HTMLTextAreaElement>(null)
         val fileRef = useRef<HTMLInputElement>(null)
         val optionsAnchor = useRef<HTMLDivElement>(null)
@@ -89,16 +86,19 @@ val Composer: ComposerComponent =
 
         val centered = props.placement == ComposerPlacement.Centered
         val disabled = props.disabled == true
-        val model = Models.byId(chatModels.firstOrNull() ?: Models.defaultIds().firstOrNull())
-        val toggles = ComposerLogic.featureToggles(config, user, model)
-        val canAttach = user?.can("chat", "file_upload") == true
-        val rawTrigger = if (focused && !disabled) ComposerLogic.findTrigger(state.text, caret) else null
+        val model = ModelCatalog.byId(chatModels.firstOrNull() ?: ModelCatalog.defaultIds().firstOrNull())
+        val gates = Gates(Auth.me?.features ?: Auth.instance?.features.orEmpty()) { Auth.can(it) }
+        val switches = ComposerLogic.switches(gates, model)
+        val canAttach = Attachments.allowed()
+        val rawTrigger = if (focused && !disabled) ComposerLogic.findTrigger(draft.text, caret) else null
         val trigger = rawTrigger?.takeIf { it.start != dismissedAt }
         val suggestions = useSuggestions(trigger)
         val options = suggestions.items
         val activeRow = active.coerceIn(0, (options.size - 1).coerceAtLeast(0))
+        val busyReading = Attachments.reading(draft.attachments, reading)
+        val canSend = draft.canSend && !busyReading && !disabled
 
-        fun extensions(slot: ComposerSlot): List<ComposerExtension> = props.extensions.filter { it.slot == slot }
+        fun extensions(slot: ComposerSlot): List<DraftExtension> = props.extensions.filter { it.slot == slot }
 
         fun ChildrenBuilder.renderSlot(slot: ComposerSlot) {
             for (ext in extensions(slot)) {
@@ -112,7 +112,7 @@ val Composer: ComposerComponent =
         }
 
         // Grow with the text (CSS caps the height; then it scrolls).
-        useEffect(state.text) {
+        useEffect(draft.text) {
             val el = textRef.current.asDynamic() ?: return@useEffect
             el.style.height = "auto"
             el.style.height = "${el.scrollHeight}px"
@@ -124,20 +124,10 @@ val Composer: ComposerComponent =
                 setCaret(sel.last + 1)
             }
         }
-        // A new chat gets its own URL after the first message, and the page (with a new controller) mounts again:
-        // keep the switched-on features and tools.
-        useEffect(chatId) {
-            if (chatId == null) return@useEffect
-            val carried = CarryOver.take(controller) ?: return@useEffect
-            controller.updateOptions { o ->
-                if (o.features.isEmpty() && o.toolIds.isEmpty()) o.copy(features = carried.features, toolIds = carried.toolIds) else o
-            }
-        }
-        // The chat page mounts the composer again once the chat has loaded: never pull focus out of an open dialog
-        // (Ctrl+K pressed while the chat was loading).
+        // The chat page mounts the composer again once the chat has loaded: never pull focus out of an open dialog.
         useEffect(props.autoFocus) {
-            val active: dynamic = browser.document.activeElement
-            val inDialog = active?.closest("[role=dialog]") != null
+            val activeEl: dynamic = browser.document.activeElement
+            val inDialog = activeEl?.closest("[role=dialog]") != null
             if (props.autoFocus == true && !inDialog) textRef.current?.focus()
         }
         // Stop turns back into Send (a different button) when the reply ends: if Stop had the focus, the text field
@@ -146,16 +136,15 @@ val Composer: ComposerComponent =
         useEffect(props.streaming) {
             if (props.streaming || stopFocused.current != true) return@useEffect
             stopFocused.current = false
-            val active: dynamic = browser.document.activeElement
-            if (active == null || active == browser.document.body) textRef.current?.focus()
+            val activeEl: dynamic = browser.document.activeElement
+            if (activeEl == null || activeEl == browser.document.body) textRef.current?.focus()
         }
         useEffect(trigger?.kind, trigger?.query) { setActive(0) }
         useEffect(rawTrigger == null) { if (rawTrigger == null) setDismissedAt(-1) }
-        // Drop managed feature flags the current model or server no longer offers.
-        val offered = toggles.map { it.feature }.toSet()
-        useEffect(offered.sorted().joinToString(",")) {
-            val stale = state.options.features.filter { it in ComposerLogic.managedFeatures && it !in offered }
-            stale.forEach { controller.setFeature(it, false) }
+        // Drop switches the current model or server no longer offers.
+        useEffect(switches.joinToString(",")) {
+            val f = ComposerLogic.withoutStale(controller.value.features, switches)
+            if (f != controller.value.features) controller.setFeatures { f }
         }
         // Files dropped anywhere on the page while the composer is shown.
         useEffect(canAttach, controller) {
@@ -208,13 +197,9 @@ val Composer: ComposerComponent =
         }
 
         fun send() {
-            if (props.streaming || disabled || !state.canSend) return
-            val submission = controller.submission()
-            val chat = Seams.chatStore.state.value
-            CarryOver.keep(submission.options.takeIf { chat.chatId == null && !chat.temporary }, controller)
-            props.onSend(submission.copy(files = submission.files.filter { it.status == ComposerFile.Status.Ready }))
-            controller.clearDraft()
-            controller.updateOptions { it.copy(knowledge = emptyList()) }
+            if (props.streaming || !canSend) return
+            props.onSend(controller.value)
+            controller.clearMessage()
         }
 
         /** Replace the trigger token and put the caret (or a selection) at [select] (default: after the insertion). */
@@ -233,7 +218,7 @@ val Composer: ComposerComponent =
             when (s) {
                 is PromptSuggestion -> {
                     AppScope.launch {
-                        val vars = CompletionRequest.variables(user).toMutableMap()
+                        val vars = promptVariables().toMutableMap()
                         if ("{{CLIPBOARD}}" in s.prompt.content) vars["{{CLIPBOARD}}"] = readClipboard()
                         val content = ComposerLogic.fillPrompt(s.prompt.content, vars)
                         replaceToken(t, content, ComposerLogic.firstPlaceholder(content))
@@ -241,15 +226,17 @@ val Composer: ComposerComponent =
                 }
 
                 is KnowledgeSuggestion -> {
-                    val record = ComposerLogic.knowledgeRecord(s.kb)
-                    controller.updateOptions { o ->
-                        if (o.knowledge.any { it["id"].str == s.kb.id }) o else o.copy(knowledge = o.knowledge + record)
-                    }
+                    Attachments.attachKnowledge(controller, s.kb)
                     replaceToken(t, "")
                 }
 
                 is FileSuggestion -> {
-                    Attachments.attachExisting(controller, s.file)
+                    Attachments.attachFile(controller, s.file)
+                    replaceToken(t, "")
+                }
+
+                is PageSuggestion -> {
+                    Attachments.attachPage(controller, s.url)
                     replaceToken(t, "")
                 }
             }
@@ -265,16 +252,21 @@ val Composer: ComposerComponent =
             controller.setText(text.substring(0, at) + prefix + text.substring(at))
         }
 
+        val sendWithEnter = settings?.sendWithEnter ?: true
         val touch = mediaMatches("(pointer: coarse)")
         val hint =
             when {
-                prefs.ctrlEnterToSend -> "${Shortcuts.label("Mod+Enter")} to send, Enter for a new line."
+                !sendWithEnter -> "${Shortcuts.label("Mod+Enter")} to send, Enter for a new line."
                 touch -> "Use the send button to send."
                 else -> "Enter to send, Shift+Enter for a new line."
-            } + " Type / for prompts, # for knowledge and files."
-        val images = state.files.any { it.type == "image" }
+            } + " Type / for prompts, # for knowledge, files and web pages."
+        val images = draft.attachments.any { it.isImage }
         val warning =
-            if (images && model != null && !ComposerLogic.capable(model, "vision")) "${model.name} can't read images." else null
+            when {
+                images && model != null && !model.capabilities.vision -> "${model.name} can't see images: they will be left out."
+                busyReading -> "Waiting for the server to read your files…"
+                else -> null
+            }
 
         div {
             className = cx("composer", "composer--${if (centered) "centered" else "docked"}", "composer--disabled".takeIf { disabled })
@@ -358,7 +350,7 @@ val Composer: ComposerComponent =
                     id = id(INPUT_ID)
                     rows = 1
                     placeholder = props.placeholder ?: "Ask anything…"
-                    value = state.text
+                    value = draft.text
                     this.disabled = disabled
                     asDynamic()["data-testid"] = "composer-input"
                     asDynamic()["aria-describedby"] = HINT_ID
@@ -413,7 +405,7 @@ val Composer: ComposerComponent =
                             }
 
                             e.key == "Enter" -> {
-                                val action = ComposerLogic.enterAction(prefs.ctrlEnterToSend, e.shiftKey, e.ctrlKey || e.metaKey, touch)
+                                val action = ComposerLogic.enterAction(sendWithEnter, e.shiftKey, e.ctrlKey || e.metaKey, touch)
                                 if (action == ComposerLogic.EnterAction.Send) {
                                     e.preventDefault()
                                     send()
@@ -425,7 +417,8 @@ val Composer: ComposerComponent =
                 if (!centered) {
                     ActiveTags {
                         this.controller = controller
-                        this.toggles = toggles
+                        this.switches = switches
+                        this.model = model
                     }
                 }
                 renderSlot(ComposerSlot.Trailing)
@@ -443,10 +436,10 @@ val Composer: ComposerComponent =
                 } else {
                     button {
                         type = "submit".unsafeCast<ButtonType>()
-                        className = cx("composer-send", "composer-send--ready".takeIf { state.canSend && !disabled })
+                        className = cx("composer-send", "composer-send--ready".takeIf { canSend })
                         ariaLabel = "Send"
                         title = "Send"
-                        this.disabled = !state.canSend || disabled
+                        this.disabled = !canSend
                         asDynamic()["data-testid"] = "composer-send"
                         Icon { name = IconName.Up }
                     }
@@ -467,14 +460,17 @@ val Composer: ComposerComponent =
             if (centered) {
                 div {
                     className = cx("composer-below")
-                    for (t in toggles) {
+                    for (sw in switches) {
                         Chip {
-                            key = react.Key(t.feature)
-                            label = t.label
-                            icon = iconFor(t.feature)
-                            pressed = t.feature in state.options.features
-                            testId = "composer-chip-${t.feature}"
-                            onClick = { controller.toggleFeature(t.feature) }
+                            key = react.Key(sw.name)
+                            label = sw.label
+                            icon = iconFor(sw)
+                            pressed = ComposerLogic.isOn(sw, draft.features, model)
+                            testId = "composer-chip-${sw.name}"
+                            onClick = {
+                                val on = ComposerLogic.isOn(sw, controller.value.features, model)
+                                controller.setFeatures { ComposerLogic.set(it, sw, !on) }
+                            }
                         }
                     }
                     Chip {
@@ -485,6 +481,7 @@ val Composer: ComposerComponent =
                     }
                     ToolsChip {
                         this.controller = controller
+                        this.model = model
                     }
                     renderSlot(ComposerSlot.Below)
                 }
@@ -494,7 +491,8 @@ val Composer: ComposerComponent =
                 open = optionsOpen && !centered
                 onClose = { setOptionsOpen(false) }
                 anchor = optionsAnchor.current
-                this.toggles = toggles
+                this.switches = switches
+                this.model = model
                 onKnowledge = { startKnowledge() }
             }
             if (dragging) {
@@ -514,29 +512,27 @@ val Composer: ComposerComponent =
         }
     }
 
-/** The options of the first message of a new chat, for the composer that mounts on the chat's new URL. */
-private object CarryOver {
-    private var options: SendOptions? = null
-    private var source: ComposerController? = null
-    private var at = 0.0
+/** The values of the prompt variables the client fills (features/prompts.md rule 7), except the clipboard. */
+fun promptVariables(): Map<String, String> {
+    val now = Date()
 
-    fun keep(
-        value: SendOptions?,
-        from: ComposerController,
-    ) {
-        options = value
-        source = from
-        at = kotlin.js.Date.now()
-    }
-
-    /** The kept options for another controller than the one that sent them (then they are used up). */
-    fun take(to: ComposerController): SendOptions? {
-        if (to === source) return null
-        val v = options?.takeIf { kotlin.js.Date.now() - at < 60_000 }
-        options = null
-        source = null
-        return v
-    }
+    fun two(n: Int) = n.toString().padStart(2, '0')
+    val date = "${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}"
+    val time = "${two(now.getHours())}:${two(now.getMinutes())}"
+    val zone = js("Intl.DateTimeFormat().resolvedOptions().timeZone").unsafeCast<String?>() ?: "UTC"
+    val weekday = listOf("Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday")[now.getDay()]
+    val me = Auth.me
+    return mapOf(
+        "{{USER_NAME}}" to (me?.name ?: ""),
+        "{{USER_EMAIL}}" to (me?.email ?: ""),
+        "{{USER_LANGUAGE}}" to (browser.navigator.language as String? ?: "en"),
+        "{{USER_LOCATION}}" to "unknown",
+        "{{CURRENT_DATE}}" to date,
+        "{{CURRENT_TIME}}" to time,
+        "{{CURRENT_DATETIME}}" to "$date $time $zone",
+        "{{CURRENT_WEEKDAY}}" to weekday,
+        "{{CURRENT_TIMEZONE}}" to zone,
+    )
 }
 
 private suspend fun readClipboard(): String =
@@ -550,18 +546,20 @@ private suspend fun readClipboard(): String =
     }
 
 external interface ToolsChipProps : react.Props {
-    var controller: ComposerController
+    var controller: DraftController
+    var model: atrium.core.server.Model?
 }
 
-/** The centred composer's "Tools" chip (only when the user has tools). */
+/** The centred composer's "Tools" chip (only when the user has tools to choose). */
 private val ToolsChip =
     FC<ToolsChipProps>("ToolsChip") { props ->
         val tools = useStore(ToolCache)
-        val state = useStore(props.controller)
+        val draft = useStore(props.controller)
         val (open, setOpen) = useState(false)
         val anchor = useRef<HTMLDivElement>(null)
-        if (tools.items.isNullOrEmpty()) return@FC
-        val count = state.options.toolIds.size
+        useEffect(props.model?.id) { ToolCache.refresh(props.model?.id) }
+        if (ComposerLogic.choosableTools(tools.items.orEmpty(), Auth.can("chat.tools")).isEmpty()) return@FC
+        val count = draft.toolIds.size
         div {
             this.ref = anchor
             className = cx("composer-chip-wrap")
@@ -578,7 +576,8 @@ private val ToolsChip =
             this.open = open
             onClose = { setOpen(false) }
             this.anchor = anchor.current
-            toggles = emptyList()
+            switches = emptyList()
+            model = props.model
             onKnowledge = null
         }
     }

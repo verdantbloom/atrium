@@ -1,371 +1,297 @@
 package atrium.features.chatthread
 
-import atrium.core.api.ApiJson
-import atrium.core.api.ChatHistory
-import atrium.core.api.ChatMessage
-import atrium.core.api.arr
-import atrium.core.api.bool
-import atrium.core.api.jsonObject
-import atrium.core.api.obj
-import atrium.core.api.str
-import atrium.core.chat.MessageTree
-import atrium.core.seams.ChatState
-import atrium.core.streaming.MessageEvents
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonObject
+import atrium.core.conversation.ConversationState
+import atrium.core.conversation.Draft
+import atrium.core.runs.RunView
+import atrium.core.runs.toMessage
+import atrium.core.server.Attachment
+import atrium.core.server.ChatThread
+import atrium.core.server.FileAttachment
+import atrium.core.server.FinishReason
+import atrium.core.server.KnowledgeAttachment
+import atrium.core.server.Message
+import atrium.core.server.MessageRole
+import atrium.core.server.MessageStatus
+import atrium.core.server.Model
+import atrium.core.server.NoteAttachment
+import atrium.core.server.Suggestion
+import atrium.core.server.TemporaryCompletionRequestMessagesItem
+import atrium.core.server.WebPageAttachment
 
-/** Where one message sits among its siblings (regenerated answers, edited questions). */
-data class Siblings(
-    val ids: List<String>,
-    val index: Int,
-) {
-    val count: Int get() = ids.size
-    val previous: String? get() = ids.getOrNull(index - 1)
-    val next: String? get() = ids.getOrNull(index + 1)
-}
+// Pure thread logic (no DOM, no server calls): unit-tested in src/jsTest/kotlin/atrium/features/chatthread.
 
-/** One socket `events` envelope, decoupled from the socket client so the reducer can be tested. */
-data class ThreadEvent(
-    val type: String,
-    val chatId: String?,
-    val messageId: String?,
-    val payload: JsonElement?,
-)
-
-/** What a chat-level event asks the store to do besides changing the state. */
-enum class EventEffect { None, RefreshList, Reconcile, Refresh }
-
-/** The pure parts of the thread: tree edits, event reduction, task-result parsing. Unit-tested. */
-object ThreadLogic {
-    const val TEMPORARY_PREFIX = "temporary:"
-
-    fun siblings(
-        history: ChatHistory,
-        id: String,
-    ): Siblings {
-        val ids = MessageTree.siblings(history, id).filter { it in history.messages }
-        return Siblings(ids, ids.indexOf(id).coerceAtLeast(0))
-    }
-
-    /**
-     * Remove [id] and its direct replies; their replies move up to [id]'s parent. Mirrors the server's
-     * `DELETE /api/v1/chats/{id}/messages/{message_id}`, so a temporary chat behaves like a saved one. The current
-     * branch moves to the newest leaf under the parent.
-     */
-    fun deleteMessage(
-        history: ChatHistory,
-        id: String,
-    ): ChatHistory {
-        val messages = history.messages.toMutableMap()
-        val message = messages[id] ?: return history
-        val parentId = message.parentId?.takeIf { it in messages }
-        val childIds = message.childrenIds.filter { it in messages }
-        val grandchildIds = childIds.flatMap { messages.getValue(it).childrenIds }.filter { it in messages }
-        if (parentId != null) {
-            val parent = messages.getValue(parentId)
-            messages[parentId] = parent.copy(childrenIds = parent.childrenIds.filter { it != id } + grandchildIds)
-        }
-        for (g in grandchildIds) messages[g] = messages.getValue(g).copy(parentId = parentId)
-        messages.remove(id)
-        childIds.forEach { messages.remove(it) }
-
-        var current: String? = parentId
-        var children =
-            if (current == null) {
-                messages.values.filter { it.parentId == null }.map { it.id }
-            } else {
-                messages.getValue(current).childrenIds
-            }
-        val seen = HashSet<String>()
-        while (children.isNotEmpty() && seen.add(children.last())) {
-            current = children.last()
-            children = messages[current]?.childrenIds.orEmpty()
-        }
-        return ChatHistory(messages, current?.takeIf { it in messages })
-    }
-
-    /** Ids of assistant messages that were left unfinished (`done: false`): a reply still running on the server. */
-    fun unfinished(history: ChatHistory): Set<String> =
-        history.messages.values
-            .filter { it.isAssistant && it.done == false && it.error == null }
-            .map { it.id }
-            .toSet()
-
-    /**
-     * Does [event] belong to the conversation on screen? Message events match by message id (ids are random
-     * UUIDs we created), so the first deltas of a new chat are kept even before the server's chat id is known.
-     * Chat-level events need the chat id.
-     */
-    fun accepts(
-        state: ChatState,
-        event: ThreadEvent,
-    ): Boolean {
-        val chatId = event.chatId
-        val sameChat = chatId != null && chatId == state.chatId
-        val known = event.messageId != null && event.messageId in state.history.messages
-        if (event.type in MessageEvents.chatLevel) return sameChat || (state.chatId == null && known)
-        return known && (sameChat || state.chatId == null)
-    }
-
-    /**
-     * Apply one event to the state. Message events go through the shared reducer ([MessageEvents]); terminal ones
-     * end the stream. A new chat adopts the server's chat id from its first event.
-     */
-    fun apply(
-        state: ChatState,
-        event: ThreadEvent,
-    ): ChatState {
-        if (!accepts(state, event)) return state
-        val type = event.type
-        var s = state
-        val chatId = event.chatId
-        if (s.chatId == null && !s.temporary && chatId != null && !chatId.startsWith(TEMPORARY_PREFIX)) {
-            s = s.copy(chatId = chatId, title = s.title.ifEmpty { "New Chat" })
-        }
-        when (type) {
-            "chat:title" -> {
-                val title =
-                    event.payload.str
-                        ?.trim()
-                        .orEmpty()
-                return if (title.isEmpty()) s else s.copy(title = title)
-            }
-
-            "chat:tags", "chat:list", "chat:active", "chat:reload" -> {
-                return s
-            }
-        }
-        if (type == "chat:outlet") {
-            return s.copy(
-                history =
-                    applyOutlet(
-                        s.history,
-                        event.payload.obj
-                            ?.get("messages")
-                            .arr,
-                    ),
-            )
-        }
-        val messageId = event.messageId ?: return s
-        val payload = event.payload
-        var history = MessageTree.update(s.history, messageId) { MessageEvents.apply(it, type, payload) }
-        var streaming = s.streaming
-        if (MessageEvents.isTerminal(type, payload)) {
-            streaming = streaming - messageId
-            history = MessageTree.update(history, messageId) { it.copy(done = true) }
-        }
-        if (type == "chat:tasks:cancel") {
-            // Stopping cancels every reply of the chat: the answers to the same question are done too.
-            val parent = history.messages[messageId]?.parentId
-            val siblings =
-                history.messages[parent]
-                    ?.childrenIds
-                    .orEmpty()
-                    .toSet()
-            for (id in streaming.filter { it in siblings }) history = MessageTree.update(history, id) { it.copy(done = true) }
-            streaming = streaming - siblings
-        }
-        var title = s.title
-        if (type == "chat:completion" && payload.obj?.get("done").bool == true) {
-            payload.obj
-                ?.get("title")
-                ?.str
-                ?.takeIf { it.isNotBlank() }
-                ?.let { title = it }
-        }
-        return s.copy(history = history, streaming = streaming, title = title)
-    }
-
-    /** What else a chat-level event of the open chat asks for. */
-    fun effect(
-        state: ChatState,
-        event: ThreadEvent,
-    ): EventEffect {
-        val ours = event.chatId != null && event.chatId == state.chatId
-        return when (event.type) {
-            "chat:list", "chat:title", "chat:tags" -> {
-                EventEffect.RefreshList
-            }
-
-            "chat:reload" -> {
-                if (ours) EventEffect.Refresh else EventEffect.None
-            }
-
-            "chat:active" -> {
-                val active =
-                    event.payload.obj
-                        ?.get("active")
-                        .bool == true
-                val known = event.messageId != null && event.messageId in state.history.messages
-                // An unsaved chat (temporary, or new before its id is known) can only be reconciled locally.
-                if (!ours) {
-                    return if (state.chatId == null && known && !active &&
-                        state.streaming.isNotEmpty()
-                    ) {
-                        EventEffect.Reconcile
-                    } else {
-                        EventEffect.RefreshList
-                    }
-                }
-                when {
-                    // A reply started from another tab or device: load it, its deltas follow.
-                    active && !known -> EventEffect.Refresh
-
-                    // Everything finished on the server; if we still think something streams, we missed the end.
-                    !active && state.streaming.isNotEmpty() -> EventEffect.Reconcile
-
-                    !active && !known -> EventEffect.Refresh
-
-                    else -> EventEffect.RefreshList
-                }
-            }
-
-            else -> {
-                EventEffect.None
-            }
-        }
-    }
-
-    /** The tags of a `chat:tags` payload. */
-    fun tags(payload: JsonElement?): List<String>? = payload.arr?.mapNotNull { it.str }
-
-    /** Merge a freshly loaded tree into the open one: server data wins, but replies we know are finished stay so. */
-    fun mergeHistory(
-        local: ChatHistory,
-        server: ChatHistory,
-        keepCurrent: Boolean,
-    ): ChatHistory {
-        val messages =
-            server.messages.mapValues { (id, m) ->
-                val mine = local.messages[id]
-                if (mine != null && mine.done == true && m.done == false) mine else m
-            }
-        val current = if (keepCurrent && local.currentId in messages) local.currentId else server.currentId
-        return ChatHistory(messages, current)
-    }
-
-    /** `[{role, content}]` for a branch (temporary and direct-mode chats send the whole conversation). */
-    fun promptMessages(branch: List<ChatMessage>): List<JsonObject> =
-        branch
-            .filter { it.isUser || (it.content.isNotEmpty() && it.error == null) }
-            .map { jsonObject("role" to it.role, "content" to it.content) }
-
-    /** The JSON object inside a task completion's text (`{"title": ...}`), the way the server parses it. */
-    fun taskObject(response: JsonElement?): JsonObject? {
-        val choices = response.obj?.get("choices").arr ?: return null
-        val text =
-            choices
-                .firstOrNull()
-                .obj
-                ?.get("message")
-                .obj
-                ?.get("content")
-                .str ?: return null
-        val a = text.indexOf('{')
-        val b = text.lastIndexOf('}')
-        if (a < 0 || b <= a) return null
-        return runCatching { ApiJson.parseToJsonElement(text.substring(a, b + 1)) }.getOrNull().obj
-    }
-
-    /** A title from a title task (falls back to the question, shortened, like the server's background task). */
-    fun titleFrom(
-        response: JsonElement?,
-        question: String,
-    ): String {
-        val title =
-            taskObject(response)
-                ?.get("title")
-                .str
-                ?.trim()
-                .orEmpty()
-        if (title.isNotEmpty()) return title
-        val q = question.trim().replace(Regex("\\s+"), " ")
-        return if (q.length > 100) q.take(100) + "..." else q
-    }
-
-    fun tagsFrom(response: JsonElement?): List<String> =
-        taskObject(response)
-            ?.get("tags")
-            .arr
-            ?.mapNotNull { it.str?.trim()?.takeIf(String::isNotEmpty) }
-            .orEmpty()
-
-    fun followUpsFrom(response: JsonElement?): List<String> =
-        taskObject(response)
-            ?.get("follow_ups")
-            .arr
-            ?.mapNotNull { it.str?.trim()?.takeIf(String::isNotEmpty) }
-            .orEmpty()
-
-    /** Prefix of throw-away chat ids for hooks on chats the server doesn't store (it skips the ownership check). */
-    const val LOCAL_PREFIX = "local:"
-
-    /** The body of `/api/chat/completed` and `/api/chat/actions/{id}` for the reply [messageId] of [branch]. */
-    fun hookBody(
-        model: String,
-        branch: List<ChatMessage>,
-        chatId: String,
-        messageId: String,
-        sessionId: String,
-    ): JsonObject =
-        jsonObject(
-            "model" to model,
-            "messages" to branch.map { jsonObject("id" to it.id, "role" to it.role, "content" to it.content) },
-            "chat_id" to chatId,
-            "id" to messageId,
-            "session_id" to sessionId,
-        )
-
-    /** Apply the messages an outlet returned (`chat:outlet`, `/api/chat/completed`): their content replaces ours. */
-    fun applyOutlet(
-        history: ChatHistory,
-        messages: JsonArray?,
-    ): ChatHistory {
-        var h = history
-        for (item in messages.orEmpty()) {
-            val m = item.obj ?: continue
-            val id = m["id"].str ?: continue
-            val content = m["content"].str ?: continue
-            h = MessageTree.update(h, id) { if (it.content == content) it else it.copy(content = content) }
-        }
-        return h
-    }
-
-    /** A user-facing error text for a failed reply. */
-    fun errorObject(text: String): JsonObject = jsonObject("content" to text)
-
-    /** The text to copy for a message: its visible content. */
-    fun copyText(message: ChatMessage): String = message.content.trim()
-
-    /** Model output kept as JSON (`output` items) for the files of a user message to send back. */
-    fun fileRecords(files: JsonArray?): List<JsonObject> = files?.mapNotNull { it as? JsonObject }.orEmpty()
-
-    /**
-     * The prompt suggestions a new chat offers: the model's own (`meta.suggestion_prompts`), else the server's
-     * (`default_prompt_suggestions`). Each is `{title: [line, line] | "line", content}`; ones without content are dropped.
-     */
-    fun suggestions(
-        model: List<JsonObject>?,
-        server: JsonElement?,
-        max: Int = 4,
-    ): List<PromptSuggestion> {
-        fun parse(items: List<JsonElement>) =
-            items.mapNotNull { it.obj }.mapNotNull { o ->
-                val content = o["content"].str?.trim().orEmpty()
-                if (content.isEmpty()) return@mapNotNull null
-                val lines = o["title"].arr?.mapNotNull { it.str?.trim() }
-                val title = lines?.filter { it.isNotEmpty() } ?: listOfNotNull(o["title"].str?.trim())
-                PromptSuggestion(title.getOrNull(0) ?: content.lineSequence().first().take(60), title.getOrNull(1), content)
-            }
-        val own = parse(model.orEmpty())
-        return (own.ifEmpty { parse(server.arr.orEmpty()) }).take(max)
-    }
-}
-
-/** A suggestion card under the centred composer: a title, an optional second line, and the prompt it fills in. */
+/** A suggestion card under the centred composer of a new chat. */
 data class PromptSuggestion(
     val title: String,
     val detail: String?,
     val content: String,
 )
+
+/** Replies being written now: in a run that has not ended, and still pending or streaming. */
+val ConversationState.writingIds: Set<String>
+    get() =
+        runs.values
+            .filter { !it.finished }
+            .flatMap { r -> r.messages.filter { it.status == MessageStatus.Pending || it.status == MessageStatus.Streaming }.map { it.id } }
+            .toSet()
+
+/**
+ * A reply is being written (or a run has not announced its replies yet): the composer shows Stop and changes to the
+ * tree wait. A run whose replies are done but that still writes the title or follow-ups does not count.
+ */
+val ConversationState.writing: Boolean
+    get() =
+        runs.values.any { r ->
+            !r.finished &&
+                (r.replyIds.isEmpty() || r.messages.any { it.status == MessageStatus.Pending || it.status == MessageStatus.Streaming })
+        }
+
+object ThreadLogic {
+    /** How many messages one page of the thread holds (the server's default and the "show earlier" step). */
+    const val PAGE = 60
+
+    /** The state with a freshly loaded branch (`GET /chats/{id}/thread`). */
+    fun withThread(
+        s: ConversationState,
+        thread: ChatThread,
+    ): ConversationState =
+        s.copy(
+            messages = thread.items.map { it.toMessage() },
+            siblings = thread.items.associate { it.id to it.siblingIds },
+            earlierCount = thread.earlierCount,
+        )
+
+    /**
+     * Older messages of the branch (`before=<first>`) put in front, if the branch still starts where they end (the
+     * branch may have changed while they loaded).
+     */
+    fun withEarlier(
+        s: ConversationState,
+        older: ChatThread,
+    ): ConversationState {
+        val first = s.messages.firstOrNull() ?: return s
+        val items = older.items.filter { o -> s.messages.none { it.id == o.id } }
+        if (items.isEmpty() || items.last().id != first.parentId) return s
+        return s.copy(
+            messages = items.map { it.toMessage() } + s.messages,
+            siblings = s.siblings + items.associate { it.id to it.siblingIds },
+            earlierCount = older.earlierCount,
+        )
+    }
+
+    /**
+     * A run's replies merged into the branch:
+     * - its user message (from `run.created`) replaces our local copy (same id), cutting what followed;
+     * - its first reply replaces a message with the same id in place (continue, a resumed reply), or follows its
+     *   parent (cutting what followed it: a regenerated answer replaces the old one on the branch);
+     * - the other replies of a multi-model run are versions of the first ([ConversationState.siblings]); the store
+     *   adds the versions of a regenerated answer or an edited question itself (it chose their ids).
+     * [ignoreUser]: temporary chats keep their local user message (the server makes up new ids per call).
+     */
+    fun mergeRun(
+        s: ConversationState,
+        view: RunView,
+        ignoreUser: Boolean = false,
+    ): ConversationState {
+        var list = s.messages
+        val user = view.userMessage.takeUnless { ignoreUser }
+        if (user != null) {
+            val i = list.indexOfFirst { it.id == user.id }
+            list = if (i >= 0) list.subList(0, i) + user else list + user
+        }
+        val replies = view.messages
+        val first = replies.firstOrNull()
+        if (first != null) {
+            val same = list.indexOfFirst { it.id == first.id }
+            list =
+                when {
+                    same >= 0 -> {
+                        val m = if (ignoreUser) first.copy(parentId = list.getOrNull(same - 1)?.id) else first
+                        list.subList(0, same) + m + list.subList(same + 1, list.size)
+                    }
+
+                    ignoreUser -> {
+                        list + first.copy(parentId = list.lastOrNull()?.id)
+                    }
+
+                    else -> {
+                        val parent = list.indexOfFirst { it.id == (first.parentId ?: user?.id) }
+                        val sibling = list.indexOfFirst { m -> replies.any { it.id == m.id } }
+                        when {
+                            sibling >= 0 -> list.subList(0, sibling) + first
+                            parent >= 0 -> list.subList(0, parent + 1) + first
+                            else -> list + first
+                        }
+                    }
+                }
+        }
+        var siblings = s.siblings
+        if (replies.size > 1) {
+            val ids = replies.map { it.id }
+            for (r in replies) siblings = siblings + (r.id to ((siblings[r.id].orEmpty() - ids.toSet()) + ids).distinct())
+        }
+        return s.copy(
+            messages = list,
+            siblings = siblings,
+            runs = s.runs + (view.runId to view),
+            chat = if (view.title != null && s.chat != null) s.chat.copy(title = view.title) else s.chat,
+        )
+    }
+
+    /** The versions to compare side by side with [reply]: the other replies of its multi-model run, in order. */
+    fun compareGroup(
+        s: ConversationState,
+        known: Map<String, Message>,
+        reply: Message,
+    ): List<Message> {
+        if (reply.role != MessageRole.Assistant) return emptyList()
+        val live = s.runs.values.firstOrNull { reply.id in it.replyIds }
+        if (live != null && live.replyIds.size > 1) {
+            return live.replyIds.mapNotNull { id -> if (id == reply.id) reply else live.replies[id] ?: known[id] }
+        }
+        val runId = reply.runId ?: return emptyList()
+        val versions = s.siblings[reply.id].orEmpty()
+        if (versions.size < 2) return emptyList()
+        val group = versions.mapNotNull { id -> if (id == reply.id) reply else known[id]?.takeIf { it.runId == runId } }
+        return if (group.size > 1) group else emptyList()
+    }
+
+    /** Replace one message (an edit in place) wherever it is on the branch. */
+    fun replaceMessage(
+        s: ConversationState,
+        m: Message,
+    ): ConversationState = s.copy(messages = s.messages.map { if (it.id == m.id) m else it })
+
+    /**
+     * A temporary chat's message removed locally: a question goes with the answers to it; what followed moves up to
+     * its parent (as the server does for stored chats, chats.md rule 19).
+     */
+    fun deleteLocal(
+        messages: List<Message>,
+        id: String,
+    ): List<Message> {
+        val m = messages.firstOrNull { it.id == id } ?: return messages
+        val gone = mutableSetOf(id)
+        if (m.role == MessageRole.User) messages.filter { it.parentId == id && it.role == MessageRole.Assistant }.forEach { gone += it.id }
+        val anchor = m.parentId
+        return messages.filter { it.id !in gone }.map { if (it.parentId in gone) it.copy(parentId = anchor) else it }
+    }
+
+    /** "Continue" makes sense for a reply that stopped before it was done (length, stop, a cut-off error). */
+    fun canContinue(m: Message): Boolean {
+        if (m.role != MessageRole.Assistant || m.content.isBlank()) return false
+        return m.finishReason == FinishReason.Length ||
+            m.finishReason == FinishReason.Cancelled ||
+            m.status == MessageStatus.Cancelled
+    }
+
+    /** Still marked as being written, but no run is writing it any more (shown as interrupted, streaming.md §4). */
+    fun interrupted(
+        m: Message,
+        s: ConversationState,
+    ): Boolean =
+        m.role == MessageRole.Assistant &&
+            (m.status == MessageStatus.Pending || m.status == MessageStatus.Streaming) &&
+            m.id !in s.streamingIds &&
+            !s.loading &&
+            s.runs.values.none { m.id in it.replyIds && !it.finished }
+
+    /** The conversation a temporary chat sends with each turn: user messages and finished replies, oldest first. */
+    fun temporaryHistory(messages: List<Message>): List<TemporaryCompletionRequestMessagesItem> =
+        messages
+            .filter { it.role == MessageRole.User || (it.status != MessageStatus.Failed && it.content.isNotBlank()) }
+            .map { TemporaryCompletionRequestMessagesItem(it.role, it.content, it.attachments.ifEmpty { null }) }
+
+    /** What "Copy" puts on the clipboard. */
+    fun copyText(m: Message): String = m.content.trim()
+
+    /** A user message shown at once while the send request is on its way (replaced by the server's copy). */
+    fun localUserMessage(
+        id: String,
+        chatId: String,
+        parentId: String?,
+        draft: Draft,
+    ): Message =
+        Message(
+            id = id,
+            chatId = chatId,
+            parentId = parentId,
+            role = MessageRole.User,
+            content = draft.text,
+            parts = emptyList(),
+            attachments = draft.ready,
+            model = null,
+            modelName = null,
+            arena = null,
+            status = MessageStatus.Completed,
+            finishReason = null,
+            error = null,
+            citations = emptyList(),
+            statusSteps = emptyList(),
+            usage = null,
+            followUps = emptyList(),
+            rating = null,
+            runId = null,
+            edited = false,
+            createdAt = "",
+            updatedAt = "",
+            completedAt = null,
+        )
+
+    /** The name an attachment chip shows. */
+    fun attachmentName(a: Attachment): String =
+        when (a) {
+            is FileAttachment -> a.name ?: "File"
+            is KnowledgeAttachment -> a.name ?: "Knowledge"
+            is NoteAttachment -> a.title ?: "Note"
+            is WebPageAttachment -> a.title ?: a.url
+            else -> "Attachment"
+        }
+
+    /** True when the attachment's item is gone (deleted, or no longer readable). */
+    fun attachmentDeleted(a: Attachment): Boolean =
+        when (a) {
+            is FileAttachment -> a.deleted == true
+            is KnowledgeAttachment -> a.deleted == true
+            is NoteAttachment -> a.deleted == true
+            else -> false
+        }
+
+    /**
+     * Suggestions for a new chat: the model's own when it has some, else the server's list (`GET /suggestions`).
+     * At most [max].
+     */
+    fun suggestions(
+        model: Model?,
+        server: List<Suggestion>,
+        max: Int = 4,
+    ): List<PromptSuggestion> {
+        val own =
+            model
+                ?.suggestions
+                .orEmpty()
+                .mapNotNull { card(it.title, it.subtitle, it.prompt) }
+        if (own.isNotEmpty()) return own.take(max)
+        return server.mapNotNull { card(it.title, it.subtitle, it.prompt) }.take(max)
+    }
+
+    private fun card(
+        title: String,
+        subtitle: String?,
+        prompt: String,
+    ): PromptSuggestion? {
+        val text = prompt.trim()
+        if (text.isEmpty()) return null
+        return PromptSuggestion(title.trim().ifEmpty { text }, subtitle?.trim()?.ifEmpty { null }, text)
+    }
+
+    /** "3 versions" navigation: the 1-based position of [id] among [versions], or null when there is only one. */
+    fun position(
+        versions: List<String>,
+        id: String,
+    ): Pair<Int, Int>? {
+        if (versions.size < 2) return null
+        val i = versions.indexOf(id)
+        return if (i < 0) null else (i + 1) to versions.size
+    }
+}

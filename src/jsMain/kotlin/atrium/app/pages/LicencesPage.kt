@@ -33,6 +33,11 @@ object LicenceData {
             Notice("KaTeX", "MIT", "math rendering"),
             Notice("Yjs, y-protocols, y-codemirror.next", "MIT", "collaborative notes"),
             Notice("CodeMirror 6 and Lezer", "MIT", "the notes editor"),
+            Notice(
+                "Pyodide",
+                "MPL-2.0",
+                "Python in the browser (Run on code blocks, the code interpreter); loaded from this server's /pyodide/, source at pyodide.org",
+            ),
         )
 
     /** The server Atrium runs against. */

@@ -1,9 +1,13 @@
 package atrium.features.composer
 
-import atrium.core.api.str
+import atrium.core.conversation.DraftAttachment
+import atrium.core.conversation.DraftController
 import atrium.core.format.Format
-import atrium.core.seams.ComposerController
-import atrium.core.seams.ComposerFile
+import atrium.core.server.FileAttachment
+import atrium.core.server.FileStatus
+import atrium.core.server.KnowledgeAttachment
+import atrium.core.server.NoteAttachment
+import atrium.core.server.WebPageAttachment
 import atrium.core.state.useStore
 import atrium.core.ui.ButtonSize
 import atrium.core.ui.Icon
@@ -20,51 +24,48 @@ import react.dom.html.ReactHTML.span
 import react.dom.html.ReactHTML.ul
 
 external interface AttachmentListProps : Props {
-    var controller: ComposerController
+    var controller: DraftController
 
-    /** Shown under the list (e.g. the model can't read images). */
+    /** Shown under the list (e.g. the model can't see images). */
     var warning: String?
 }
 
-/** Attached files (upload progress, reading, failed with "Try again") and knowledge, each removable. */
+/** What the message will carry: files (upload progress, reading, failed with "Try again"), knowledge, pages, notes. */
 val AttachmentList =
     FC<AttachmentListProps>("AttachmentList") { props ->
-        val state = useStore(props.controller)
-        val progress = useStore(UploadProgress)
-        val knowledge = state.options.knowledge
-        if (state.files.isEmpty() && knowledge.isEmpty()) return@FC
+        val draft = useStore(props.controller)
+        val reading = useStore(FileReading)
+        if (draft.attachments.isEmpty()) return@FC
         ul {
             className = cx("composer-files")
             ariaLabel = "Attachments"
             asDynamic()["data-testid"] = "composer-attachments"
-            for (f in state.files) {
-                val phase = progress[f.localId]
+            for (f in draft.attachments) {
+                val fileId = (f.attachment as? FileAttachment)?.fileId
+                val read = fileId?.let { reading[it] }
+                val phase = phaseOf(f, read)
                 li {
                     key = react.Key(f.localId)
-                    className = cx("composer-file", "composer-file--${f.status.name.lowercase()}")
+                    className = cx("composer-file", "composer-file--$phase")
                     asDynamic()["data-testid"] = "composer-file"
-                    asDynamic()["data-status"] = f.status.name.lowercase()
+                    asDynamic()["data-status"] = phase
                     div {
                         className = cx("composer-file-thumb")
-                        val url = f.url
+                        val url = f.previewUrl
                         when {
-                            f.status == ComposerFile.Status.Failed -> {
+                            phase == "failed" -> {
                                 Icon { name = IconName.Alert }
                             }
 
-                            f.type == "image" && url != null -> {
+                            f.isImage && url != null -> {
                                 img {
                                     src = url
                                     alt = ""
                                 }
                             }
 
-                            f.type == "image" -> {
-                                Icon { name = IconName.Image }
-                            }
-
                             else -> {
-                                Icon { name = IconName.Clip }
+                                Icon { name = iconOf(f) }
                             }
                         }
                     }
@@ -78,16 +79,17 @@ val AttachmentList =
                         span {
                             className = cx("composer-file-status", "truncate")
                             asDynamic()["data-testid"] = "composer-file-status"
-                            +statusText(f, phase)
+                            +statusText(f, read)
                         }
                     }
-                    if (f.status == ComposerFile.Status.Uploading) {
-                        val pct = ((phase?.progress ?: 0.0) * 100).toInt()
+                    if (phase == "uploading" || phase == "reading") {
+                        val pct = ((f.progress ?: 0.0) * 100).toInt()
+                        val busy = phase == "reading"
                         div {
-                            className = cx("composer-file-bar", "composer-file-bar--busy".takeIf { phase?.processing == true })
+                            className = cx("composer-file-bar", "composer-file-bar--busy".takeIf { busy })
                             role = role("progressbar")
-                            ariaLabel = "Uploading ${f.name}"
-                            if (phase?.processing != true) {
+                            ariaLabel = if (busy) "Reading ${f.name}" else "Uploading ${f.name}"
+                            if (!busy) {
                                 ariaValueNow = pct.toDouble()
                                 ariaValueMin = 0.0
                                 ariaValueMax = 100.0
@@ -95,12 +97,12 @@ val AttachmentList =
                             div {
                                 className = cx("composer-file-bar-fill")
                                 val style = js("({})")
-                                style.width = "${if (phase?.processing == true) 100 else pct}%"
+                                style.width = "${if (busy) 100 else pct}%"
                                 asDynamic().style = style
                             }
                         }
                     }
-                    if (f.status == ComposerFile.Status.Failed) {
+                    if (phase == "failed") {
                         IconButton {
                             icon = IconName.Refresh
                             label = "Try again"
@@ -114,40 +116,7 @@ val AttachmentList =
                         label = "Remove ${f.name}"
                         size = ButtonSize.Sm
                         testId = "composer-file-remove"
-                        onClick = { Attachments.remove(props.controller, f) }
-                    }
-                }
-            }
-            for (kb in knowledge) {
-                val kbId = kb["id"].str ?: continue
-                val kbName = kb["name"].str ?: "Knowledge"
-                li {
-                    key = react.Key("kb:$kbId")
-                    className = cx("composer-file", "composer-file--kb")
-                    asDynamic()["data-testid"] = "composer-knowledge"
-                    div {
-                        className = cx("composer-file-thumb")
-                        Icon { name = IconName.Book }
-                    }
-                    div {
-                        className = cx("composer-file-text")
-                        span {
-                            className = cx("composer-file-name", "truncate")
-                            +kbName
-                        }
-                        span {
-                            className = cx("composer-file-status")
-                            +"Knowledge"
-                        }
-                    }
-                    IconButton {
-                        icon = IconName.Close
-                        label = "Remove $kbName"
-                        size = ButtonSize.Sm
-                        testId = "composer-knowledge-remove"
-                        onClick = {
-                            props.controller.updateOptions { o -> o.copy(knowledge = o.knowledge.filterNot { it["id"].str == kbId }) }
-                        }
+                        onClick = { Attachments.remove(props.controller, f.localId) }
                     }
                 }
             }
@@ -156,30 +125,58 @@ val AttachmentList =
             div {
                 className = cx("composer-warning")
                 role = role("status")
+                asDynamic()["data-testid"] = "composer-warning"
                 Icon { name = IconName.Alert }
                 span { +it }
             }
         }
     }
 
-/** The second line of an attachment: progress, reading, size, or the error. */
-fun statusText(
-    f: ComposerFile,
-    phase: UploadPhase?,
+/** `uploading`, `reading` (the server extracts the text), `ready` or `failed`. */
+fun phaseOf(
+    f: DraftAttachment,
+    read: Reading?,
 ): String =
-    when (f.status) {
-        ComposerFile.Status.Failed -> {
-            f.error ?: "Upload failed"
+    when {
+        f.status == DraftAttachment.Status.Failed -> "failed"
+        f.status == DraftAttachment.Status.Uploading -> "uploading"
+        read?.status == FileStatus.Failed -> "failed"
+        read?.status == FileStatus.Pending || read?.status == FileStatus.Processing -> "reading"
+        else -> "ready"
+    }
+
+private fun iconOf(f: DraftAttachment): IconName =
+    when (f.attachment) {
+        is KnowledgeAttachment -> IconName.Book
+        is NoteAttachment -> IconName.Note
+        is WebPageAttachment -> IconName.Globe
+        else -> if (f.isImage) IconName.Image else IconName.Clip
+    }
+
+/** The second line of an attachment: progress, reading, size or kind, or what went wrong. */
+fun statusText(
+    f: DraftAttachment,
+    read: Reading?,
+): String =
+    when (phaseOf(f, read)) {
+        "failed" -> {
+            f.error?.text ?: read?.error ?: "Couldn't read this file"
         }
 
-        ComposerFile.Status.Ready -> {
-            if (f.size > 0) Format.bytes(f.size) else "Ready"
+        "uploading" -> {
+            "Uploading ${((f.progress ?: 0.0) * 100).toInt()}%"
         }
 
-        ComposerFile.Status.Uploading -> {
-            when {
-                phase?.processing == true -> "Reading…"
-                else -> "Uploading ${((phase?.progress ?: 0.0) * 100).toInt()}%"
+        "reading" -> {
+            "Reading…"
+        }
+
+        else -> {
+            when (f.attachment) {
+                is KnowledgeAttachment -> "Knowledge"
+                is NoteAttachment -> "Note"
+                is WebPageAttachment -> "Web page, read when sent"
+                else -> if (f.sizeBytes > 0) Format.bytes(f.sizeBytes.toLong()) else "Ready"
             }
         }
     }

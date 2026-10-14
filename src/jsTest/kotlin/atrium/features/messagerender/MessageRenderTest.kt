@@ -1,8 +1,10 @@
 package atrium.features.messagerender
 
-import atrium.core.api.ApiJson
-import atrium.core.api.ChatMessage
-import kotlinx.serialization.json.JsonArray
+import atrium.core.server.Message
+import atrium.core.server.ServerJson
+import atrium.core.server.StatusStep
+import atrium.core.server.ToolCallStatus
+import kotlinx.serialization.builtins.ListSerializer
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -11,258 +13,245 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-private fun arr(s: String): JsonArray = ApiJson.parseToJsonElement(s) as JsonArray
+/** A reply as `GET /chats/{id}/thread` returned it from atrium-server (an imported `atrium.chats.v1` record). */
+private const val REPLY =
+    """{"id": "01a1395e-fddd-70b4-9caf-cf344b506fad", "chatId": "01a1395e-fddd-70b2-b113-621a48672524", "parentId": "01a1395e-fddd-70b3-a8ec-6d9548d2092a", "role": "assistant", "content": "Alpha [1] and beta [2].", "parts": [{"type": "reasoning", "text": "Let me think", "durationMs": 2300, "redacted": false}, {"type": "text", "text": "Alpha [1] and beta [2]."}, {"type": "tool_call", "id": "c1", "toolId": "builtin:web_search", "name": "web_search", "displayName": "Search the web", "arguments": {"query": "alpha"}, "status": "succeeded", "result": {"text": "[]", "files": [], "isError": false, "truncated": false}, "startedAt": "2026-10-14T07:00:00.000Z", "finishedAt": "2026-10-14T07:00:00.000Z"}, {"type": "code_execution", "id": "x1", "language": "python", "code": "print(2)", "status": "succeeded", "stdout": "2\n", "stderr": "", "result": null, "files": [], "durationMs": 120, "executedBy": "browser"}, {"type": "file", "file": {"id": "f9", "name": "plot.png", "mediaType": "image/png", "sizeBytes": 2048, "contentUrl": "/api/v1/files/f9/content"}, "origin": "code"}, {"type": "hologram", "beams": 3}], "attachments": [], "model": "mock", "modelName": "Mock", "arena": null, "status": "completed", "finishReason": "stop", "error": null, "citations": [{"index": 2, "sourceType": "knowledge", "sourceId": "f", "title": "beta.md", "url": null, "fileId": "f", "knowledgeBaseId": "kb", "snippets": [{"text": "Beta is an electron", "score": 0.5, "page": 3, "location": "Results > Q3"}]}, {"index": 1, "sourceType": "web", "sourceId": "https://www.example.org/a", "title": "", "url": null, "fileId": null, "knowledgeBaseId": null, "snippets": [{"text": "Alpha is helium", "score": 0.8, "page": null, "location": null}]}], "statusSteps": [{"id": "s1", "kind": "web_search", "text": "Searched", "done": true, "error": false, "hidden": false, "queries": ["alpha"], "links": [{"url": "https://example.org/a", "title": "Alpha page"}], "count": 1, "startedAt": "2026-10-14T07:00:00.000Z", "finishedAt": "2026-10-14T07:00:00.000Z"}], "usage": {"inputTokens": 10, "outputTokens": 20, "reasoningTokens": 5, "cachedInputTokens": 0, "estimated": false, "modelCalls": 2, "durationMs": 1500, "timeToFirstTokenMs": 300}, "followUps": ["What about gamma?"], "rating": null, "runId": null, "edited": false, "createdAt": "2026-10-14T07:00:00.000Z", "updatedAt": "2026-10-14T07:00:00.000Z", "completedAt": null}"""
 
-private fun msg(s: String): ChatMessage = ApiJson.decodeFromString(ChatMessage.serializer(), s)
+private fun reply(json: String = REPLY): Message = ServerJson.decodeFromString(Message.serializer(), json)
 
-class CitationsTest {
-    // contract/fixtures/pipeline-rag/knowledge.json (persisted sources of a knowledge-base reply), trimmed
-    private val knowledge =
-        arr(
-            """[{"source": {"id": "k1", "type": "collection", "name": "Physics"},
-               "document": ["# Radiation\nAlpha particles are helium nuclei.", "## Beta\nBeta particles are electrons."],
-               "metadata": [{"name": "radiation.md", "file_id": "f1", "source": "radiation.md"},
-                            {"name": "radiation.md", "file_id": "f1", "source": "radiation.md"}],
-               "distances": [0.5062, 0.5025]}]""",
-        )
-
-    // contract/fixtures/pipeline-rag/web.json: one web_search source, three pages
-    private val web =
-        arr(
-            """[{"source": {"name": "radiation", "type": "web_search", "urls": ["http://h/page/gamma", "http://h/page/beta"]},
-               "document": ["Gamma rays are photons.", "Beta particles are electrons."],
-               "metadata": [{"title": "Gamma page", "source": "http://h/page/gamma"}, {"title": "Beta page", "source": "http://h/page/beta"}],
-               "distances": [0.54, 0.50]},
-              {"source": {"type": "file", "id": "f2", "name": "particles.md"},
-               "document": ["Neutrons are uncharged."], "metadata": [{"source": "particles.md", "name": "particles.md", "file_id": "f2"}]}]""",
-        )
-
-    @Test
-    fun documentsOfOneKeyShareANumber() {
-        val list = Citations.of(knowledge)
-        assertEquals(1, list.size)
-        val s = list[0]
-        assertEquals(1, s.n)
-        assertEquals("radiation.md", s.title)
-        assertEquals(SourceKind.Knowledge, s.kind)
-        assertEquals(2, s.passages.size)
-        assertEquals(0.5062, s.passages[0].score)
-        assertNull(s.url)
-    }
-
-    @Test
-    fun distinctKeysAreNumberedInOrderLikeTheServerContext() {
-        val list = Citations.of(web)
-        assertEquals(listOf(1, 2, 3), list.map { it.n })
-        assertEquals(listOf("Gamma page", "Beta page", "particles.md"), list.map { it.title })
-        assertEquals("http://h/page/gamma", list[0].url)
-        assertEquals(SourceKind.Web, list[0].kind)
-        assertEquals(SourceKind.File, list[2].kind)
-    }
-
-    @Test
-    fun urlCitationAndToolResultSources() {
-        // contract/fixtures/pipeline-rag/socket.json (url_citation annotation) and pipeline-tools/legacy.json (tool result)
-        val list =
-            Citations.of(
-                arr(
-                    """[{"source": {"name": "Alpha page", "url": "http://h/page/alpha"}, "document": ["Alpha page"],
-                         "metadata": [{"source": "http://h/page/alpha", "name": "Alpha page"}]},
-                        {"source": {"name": "server:pt/get_weather"}, "document": ["{\"temp\": 21}"],
-                         "metadata": [{"source": "server:pt/get_weather", "parameters": {"city": "Rome"}}], "tool_result": true}]""",
-                ),
-            )
-        assertEquals("Alpha page", list[0].title)
-        assertEquals(SourceKind.Web, list[0].kind)
-        assertEquals(SourceKind.Tool, list[1].kind)
-        assertEquals("server:pt/get_weather", list[1].title)
-    }
-
-    @Test
-    fun emptyAndOddInput() {
-        assertTrue(Citations.of(null).isEmpty())
-        assertTrue(Citations.of(arr("""[1, "x", {"source": {}}]""")).isEmpty())
-        val noDocs = Citations.of(arr("""[{"source": {"id": "s1", "name": "Doc"}}]"""))
-        assertEquals("Doc", noDocs.single().title)
-        // a falsy metadata.source falls back to source.id
-        val fallback = Citations.of(arr("""[{"source": {"id": "abc"}, "document": ["t"], "metadata": [{"source": ""}]}]"""))
-        assertEquals("abc", fallback.single().key)
-    }
-
-    @Test
-    fun markersAndHosts() {
-        assertEquals(listOf(1), Citations.markerNumbers("1"))
-        assertEquals(listOf(1, 3), Citations.markerNumbers("1, 3"))
-        assertNull(Citations.markerNumbers("a"))
-        assertNull(Citations.markerNumbers(""))
-        assertNull(Citations.markerNumbers("1,,2"))
-        assertEquals("example.org", Citations.host("https://www.example.org/a?b"))
-        assertNull(Citations.host("javascript:alert(1)"))
-    }
-}
-
-class StatusTest {
-    @Test
-    fun webSearchSteps() {
-        // contract/fixtures/pipeline-rag/web.json status events, in order
-        val steps =
-            Status.steps(
-                arr(
-                    """[{"action": "web_search", "description": "Searching the web", "done": false},
-                        {"action": "web_search_queries_generated", "queries": ["radiation"], "done": false},
-                        {"action": "web_search", "description": "Searched {{count}} sites", "urls": ["http://h/a", "http://h/b"],
-                         "items": [{"link": "http://h/a", "title": "Alpha page"}, {"link": "http://h/b", "title": "Beta page"}], "done": true},
-                        {"action": "knowledge_search", "query": "q", "done": true, "hidden": true}]""",
-                ),
-            )
-        assertEquals(3, steps.size)
-        assertEquals("Searching the web", steps[0].text)
-        assertEquals("Searching the web for “radiation”", steps[1].text)
-        assertEquals("Searched 2 sites", steps[2].text)
-        assertEquals(listOf("Alpha page", "Beta page"), steps[2].links.map { it.title })
-        assertTrue(steps[2].done)
-    }
-
-    @Test
-    fun retrievalStepsAndErrors() {
-        val steps =
-            Status.steps(
-                arr(
-                    """[{"action": "queries_generated", "queries": [], "done": false},
-                        {"action": "sources_retrieved", "count": 1, "done": true},
-                        {"action": "sources_retrieved", "count": 3, "done": true},
-                        {"action": "web_search", "description": "No search results found", "done": true, "error": true},
-                        {"action": "context_compaction", "description": "Compacting", "done": false},
-                        {"description": "Custom {{count}}", "done": true}]""",
-                ),
-            )
-        assertEquals(
-            listOf("Reading your files", "Found 1 source", "Found 3 sources", "No search results found", "Compacting", "Custom 0"),
-            steps.map { it.text },
-        )
-        assertTrue(steps[3].error)
-    }
-
-    @Test
-    fun unsafeLinksAreDropped() {
-        val steps = Status.steps(arr("""[{"action": "web_search", "urls": ["javascript:alert(1)", "https://ok.example"], "done": true}]"""))
-        assertEquals(listOf("https://ok.example"), steps.single().links.map { it.url })
-    }
-}
+private fun steps(json: String): List<StatusStep> = ServerJson.decodeFromString(ListSerializer(StatusStep.serializer()), json)
 
 class BlocksTest {
     @Test
-    fun outputItemsInOrderWithToolResults() {
-        // contract/fixtures/pipeline-tools/native.json and streaming.md §4.3 item shapes
-        val m =
-            msg(
-                """{"id": "a", "role": "assistant", "content": "It is 21 degrees.", "done": true, "output": [
-                    {"type": "reasoning", "id": "r_1", "status": "completed", "content": [{"type": "output_text", "text": "Check weather."}],
-                     "summary": null, "started_at": 1760011200.1, "ended_at": 1760011203.3, "duration": 3},
-                    {"type": "function_call", "id": "call_w1", "call_id": "call_w1", "name": "get_weather",
-                     "arguments": "{\"city\":\"Paris\"}", "status": "completed"},
-                    {"type": "function_call_output", "id": "fco_1", "call_id": "call_w1",
-                     "output": [{"type": "input_text", "text": "{\"temp\": 21}"}], "status": "completed"},
-                    {"type": "message", "id": "msg_1", "status": "completed", "role": "assistant",
-                     "content": [{"type": "output_text", "text": "It is 21 degrees."}]}]}""",
-            )
-        val blocks = Blocks.of(m, streaming = false)
-        assertEquals(3, blocks.size)
-        val r = assertIs<Block.Reasoning>(blocks[0])
-        assertEquals("Check weather.", r.text)
-        assertTrue(r.done)
-        assertEquals(3L, r.seconds)
-        val call = assertIs<Block.ToolCall>(blocks[1])
-        assertEquals("get_weather", call.name)
-        assertEquals("{\"temp\": 21}", call.result?.text)
-        assertFalse(call.result!!.failed)
-        assertEquals("It is 21 degrees.", assertIs<Block.Text>(blocks[2]).markdown)
+    fun partsInOrderUnknownOnesSkipped() {
+        val blocks = Blocks.of(reply())
+        assertEquals(listOf("p0", "p1", "p2", "p3", "p4"), blocks.map { it.key })
+        val reasoning = assertIs<Block.Reasoning>(blocks[0])
+        assertTrue(reasoning.done)
+        assertEquals(2L, reasoning.seconds)
+        assertEquals("Alpha [1] and beta [2].", assertIs<Block.Text>(blocks[1]).markdown)
+        val tool = assertIs<Block.ToolCall>(blocks[2])
+        assertEquals("Search the web", tool.name)
+        assertEquals(ToolCallStatus.Succeeded, tool.status)
+        assertTrue("\"query\": \"alpha\"" in tool.arguments, tool.arguments)
+        assertFalse(tool.failed)
+        val run = assertIs<Block.CodeRun>(blocks[3])
+        assertEquals("2\n", run.stdout)
+        assertEquals("browser", run.executedBy)
+        assertFalse(run.running)
+        assertTrue(assertIs<Block.File>(blocks[4]).isImage)
     }
 
     @Test
-    fun streamingReasoningHasNoDurationYet() {
+    fun argumentsBeingWrittenShowTheDraft() {
         val m =
-            msg(
-                """{"id": "a", "role": "assistant", "content": "", "output": [
-                    {"type": "reasoning", "id": "r_1", "status": "in_progress", "content": [{"type": "output_text", "text": "hmm"}]}]}""",
+            reply(
+                REPLY.replace("\"arguments\": {\"query\": \"alpha\"}, \"status\": \"succeeded\"", "\"arguments\": {}, \"status\": \"running\""),
             )
-        val r = assertIs<Block.Reasoning>(Blocks.of(m, streaming = true).single())
+        val tool = Blocks.of(m, mapOf("c1" to "{\"que")).filterIsInstance<Block.ToolCall>().single()
+        assertEquals("{\"que", tool.arguments)
+        assertEquals(ToolCallStatus.Running, tool.status)
+    }
+
+    @Test
+    fun contentWithoutTextPartsStillShows() {
+        val m = reply().copy(parts = emptyList(), content = "Imported text")
+        assertEquals(listOf("Imported text"), Blocks.of(m).filterIsInstance<Block.Text>().map { it.markdown })
+        val empty = reply().copy(parts = emptyList(), content = "")
+        assertTrue(Blocks.of(empty).isEmpty())
+    }
+
+    @Test
+    fun reasoningStillRunningHasNoDuration() {
+        val m = reply(REPLY.replace("\"durationMs\": 2300", "\"durationMs\": null"))
+        val r = assertIs<Block.Reasoning>(Blocks.of(m).first())
         assertFalse(r.done)
         assertNull(r.seconds)
-        assertEquals("Thinking…", reasoningLabel(r))
-        assertTrue(assertIs<Block.Reasoning>(Blocks.of(m, streaming = false).single()).done)
     }
 
     @Test
-    fun failedToolAndCodeInterpreter() {
-        val m =
-            msg(
-                """{"id": "a", "role": "assistant", "content": "", "output": [
-                    {"type": "function_call", "id": "c_fail", "call_id": "c_fail", "name": "failing", "arguments": "{}", "status": "completed"},
-                    {"type": "function_call_output", "call_id": "c_fail", "output": [{"type": "input_text", "text": "boom"}], "status": "failed"},
-                    {"type": "srv:code_interpreter", "id": "ci_1", "status": "completed", "attributes": {"type": "code", "lang": "python"},
-                     "lang": "python", "code": "\nprint(1)\n", "output": {"stdout": "1\n", "stderr": "", "result": null}, "duration": 2}]}""",
-            )
-        val blocks = Blocks.of(m, streaming = false)
-        assertTrue(assertIs<Block.ToolCall>(blocks[0]).result!!.failed)
-        val run = assertIs<Block.CodeRun>(blocks[1])
-        assertEquals("print(1)", run.code)
-        assertEquals("1\n", run.output?.stdout)
-        assertEquals("", run.output?.result)
-        assertEquals(2L, run.seconds)
-    }
-
-    @Test
-    fun codeExecutionEvents() {
-        val m =
-            msg(
-                """{"id": "a", "role": "assistant", "content": "Done.", "code_executions": [
-                    {"type": "code_execution", "id": "x1", "code": "1+1", "language": "python", "result": {"output": "2"}}]}""",
-            )
-        val blocks = Blocks.of(m, streaming = false)
-        assertEquals("Done.", assertIs<Block.Text>(blocks[0]).markdown)
-        assertEquals("2", assertIs<Block.CodeRun>(blocks[1]).output?.stdout)
-    }
-
-    @Test
-    fun contentWithReasoningTags() {
-        val closed = Blocks.fromContent("<think>plan</think>\nHello", streaming = false)
-        assertEquals("plan", assertIs<Block.Reasoning>(closed[0]).text)
-        assertEquals("\nHello", assertIs<Block.Text>(closed[1]).markdown)
-        val open = Blocks.fromContent("<thinking>still going", streaming = true)
-        assertFalse(assertIs<Block.Reasoning>(open.single()).done)
-        assertTrue(Blocks.fromContent("  ", streaming = false).isEmpty())
-        assertEquals("a <think> b", assertIs<Block.Text>(Blocks.fromContent("a <think> b", false).single()).markdown)
-    }
-
-    @Test
-    fun editedContentWinsOverOldItems() {
-        val m =
-            msg(
-                """{"id": "a", "role": "assistant", "content": "Edited text", "done": true, "output": [
-                    {"type": "message", "id": "msg_1", "content": [{"type": "output_text", "text": "Original"}]}]}""",
-            )
-        assertEquals("Edited text", assertIs<Block.Text>(Blocks.of(m, streaming = false).single()).markdown)
+    fun failedToolCalls() {
+        val m = reply(REPLY.replace("\"isError\": false", "\"isError\": true"))
+        val tool = Blocks.of(m).filterIsInstance<Block.ToolCall>().single()
+        assertTrue(tool.failed)
+        assertEquals("error", toolCallLabel(tool, active = false).second)
+        assertEquals("Search the web failed", toolCallLabel(tool, active = false).first)
+        val waiting = tool.copy(status = ToolCallStatus.PendingApproval, failed = false)
+        assertEquals("waiting", toolCallLabel(waiting, active = true).second)
+        assertEquals("Search the web was declined", toolCallLabel(tool.copy(status = ToolCallStatus.Denied), true).first)
     }
 
     @Test
     fun jsonHelpers() {
+        assertTrue(Blocks.isJson("{\"a\": 1}"))
+        assertFalse(Blocks.isJson("{not json"))
         assertEquals("{\n  \"a\": 1\n}", Blocks.prettyJson("{\"a\":1}"))
-        assertEquals("not json", Blocks.prettyJson("not json"))
-        assertTrue(Blocks.isJson("[1]"))
-        assertFalse(Blocks.isJson("{oops"))
-        assertEquals("````\na ``` b\n````", fenced("a ``` b", ""))
+        assertEquals("plain", Blocks.prettyJson("plain"))
     }
 
     @Test
     fun reasoningLabels() {
-        fun r(s: Long?) = Block.Reasoning("k", "", true, s)
+        fun r(s: Long?) = Block.Reasoning("k", "", true, s, false)
         assertEquals("Thought for under a second", reasoningLabel(r(0)))
         assertEquals("Thought for 1 second", reasoningLabel(r(1)))
         assertEquals("Thought for 12 seconds", reasoningLabel(r(12)))
         assertEquals("Thought for 2 min", reasoningLabel(r(120)))
         assertEquals("Thought for 1 min 5 s", reasoningLabel(r(65)))
-        assertEquals("Thought it through", reasoningLabel(r(null)))
+        assertEquals("Thinking…", reasoningLabel(r(null).copy(done = false)))
+    }
+}
+
+class CitationsTest {
+    @Test
+    fun numberedByIndexWithTitlesAndLinks() {
+        val sources = Citations.of(reply().citations)
+        assertEquals(listOf(1, 2), sources.map { it.n })
+        assertEquals("example.org", sources[0].title, "a web source without a title is named after its site")
+        assertEquals("https://www.example.org/a", sources[0].url)
+        assertEquals(SourceKind.Web, sources[0].kind)
+        assertEquals(SourceKind.Knowledge, sources[1].kind)
+        assertEquals(3, sources[1].passages.single().page)
+        assertEquals("Results > Q3", sources[1].passages.single().location)
+        assertEquals("f", sources[1].fileId)
+        assertEquals(listOf("example.org", "beta.md"), Citations.titlesByNumber(sources))
+    }
+
+    @Test
+    fun gapsInTheNumbering() {
+        val sources = Citations.of(reply().citations).filter { it.n == 2 }
+        assertEquals(listOf(null, "beta.md"), Citations.titlesByNumber(sources))
+        assertTrue(Citations.titlesByNumber(emptyList()).isEmpty())
+    }
+
+    @Test
+    fun markersAndHosts() {
+        assertEquals(listOf(1, 3), Citations.markerNumbers("1, 3"))
+        assertNull(Citations.markerNumbers("a"))
+        assertNull(Citations.markerNumbers("1000"))
+        assertEquals("example.org", Citations.host("https://www.example.org/x?y"))
+        assertNull(Citations.host("ftp://x"))
+        assertEquals(SourceKind.Memory, Citations.kindOf("memory"))
+        assertEquals(SourceKind.Other, Citations.kindOf("hologram"))
+    }
+}
+
+class StatusTest {
+    private val now = "2026-10-14T07:00:00.000Z"
+
+    private fun step(
+        kind: String,
+        done: Boolean,
+        text: String = "",
+        queries: String = "[]",
+        count: String = "null",
+        error: Boolean = false,
+        hidden: Boolean = false,
+    ) = """{"id": "$kind-$done", "kind": "$kind", "text": "$text", "done": $done, "error": $error, "hidden": $hidden, "queries": $queries, "links": [], "count": $count, "startedAt": "$now", "finishedAt": null}"""
+
+    @Test
+    fun ourWordsForKnownKinds() {
+        val lines =
+            Status.lines(
+                steps(
+                    "[" +
+                        listOf(
+                            step("query_generation", true, queries = "[\"alpha decay\"]"),
+                            step("web_search", false, queries = "[\"alpha\"]"),
+                            step("web_search", true, count = "3"),
+                            step("knowledge_search", true, count = "1"),
+                            step("knowledge_search", true, count = "0"),
+                            step("tool", false, text = "Running Stamp"),
+                            step("other", true, text = "Found {{count}} rows", count = "4"),
+                            step("memory", true, hidden = true),
+                        ).joinToString(",") + "]",
+                ),
+            )
+        assertEquals(
+            listOf(
+                "Searching for “alpha decay”",
+                "Searching the web for “alpha”",
+                "Searched 3 sites",
+                "Found 1 source",
+                "No matching sources",
+                "Running Stamp",
+                "Found 4 rows",
+            ),
+            lines.map { it.text },
+        )
+    }
+
+    @Test
+    fun errorsUseTheServersWords() {
+        val line = Status.lines(steps("[" + step("web_search", true, text = "The search service failed", error = true) + "]")).single()
+        assertTrue(line.error)
+        assertEquals("The search service failed", line.text)
+    }
+
+    @Test
+    fun linksFromTheRecordedReply() {
+        val line = Status.lines(reply().statusSteps).single()
+        assertEquals("Searched 1 site", line.text)
+        assertEquals("Alpha page", line.links.single().title)
+    }
+}
+
+class CodeRunsTest {
+    @Test
+    fun onlyPythonRuns() {
+        assertTrue(CodeRuns.runnable("python"))
+        assertTrue(CodeRuns.runnable("Py"))
+        assertFalse(CodeRuns.runnable("js"))
+        assertFalse(CodeRuns.runnable(""))
+    }
+
+    @Test
+    fun outputIsEscapedAndImagesAreOurs() {
+        val html =
+            CodeRuns.outputHtml(
+                CodeRunState(
+                    running = false,
+                    status = "error",
+                    stdout = "<script>x</script>",
+                    stderr = "Traceback\nZeroDivisionError: division by zero",
+                    error = "ZeroDivisionError: division by zero",
+                    images = listOf("data:image/png;base64,AAAA", "https://evil.example/x.png", "/api/v1/files/f1/content"),
+                    durationMs = 1520,
+                ),
+            )
+        assertFalse("<script>" in html, html)
+        assertTrue("&lt;script&gt;" in html, html)
+        assertTrue("data-state=\"error\"" in html, html)
+        assertTrue("Finished with an error" in html, html)
+        assertTrue("1.5 s" in html, html)
+        assertEquals(2, Regex("<img").findAll(html).count(), html)
+        assertFalse("evil.example" in html, html)
+    }
+
+    @Test
+    fun statesOfARun() {
+        assertTrue("Starting Python" in CodeRuns.outputHtml(CodeRunState(running = true, starting = true)))
+        assertTrue("Running" in CodeRuns.outputHtml(CodeRunState(running = true)))
+        assertTrue("ran too long" in CodeRuns.outputHtml(CodeRunState(running = false, status = "timeout")))
+        assertTrue("12 ms" in CodeRuns.outputHtml(CodeRunState(running = false, status = "ok", result = "4", durationMs = 12)))
+    }
+
+    @Test
+    fun outputsBelongToTheirBlock() {
+        val all = mapOf("m1:p1#0" to CodeRunState(running = true), "m1:p1#2" to CodeRunState(running = false, status = "ok"), "m1:p3#0" to CodeRunState(true))
+        assertEquals(setOf(0, 2), CodeRuns.outputsFor("m1:p1", all).keys)
+        assertEquals(setOf(0), CodeRuns.outputsFor("m1:p3", all).keys)
+    }
+}
+
+class ErrorTextTest {
+    @Test
+    fun plainWordsForKnownCodes() {
+        val m = reply(REPLY.replace("\"error\": null", "\"error\": {\"type\": \"x\", \"title\": \"Upstream\", \"status\": 502, \"code\": \"upstream_timeout\", \"detail\": null, \"requestId\": \"r\", \"errors\": []}"))
+        assertNotNull(m.error)
+        assertEquals("The model did not answer in time.", errorText(m.error))
+        assertEquals("The reply failed.", errorText(null))
+        val other = m.error.copy(code = "upstream_error", detail = "HTTP 500 from the model")
+        assertEquals("HTTP 500 from the model", errorText(other))
     }
 }
 
@@ -344,6 +333,28 @@ class MarkdownTest {
         assertTrue("aria-label=\"Source 1: A\"" in r.html, r.html)
         val none = Markdown.render("See [1].")
         assertFalse("data-mr-cite" in none.html, none.html)
+    }
+
+    @Test
+    fun numbersWithoutASourceStayText() {
+        // Sources 1 and 3 exist, 2 does not (streaming.md §5.4: markers with no citation are left as typed).
+        val r = Markdown.render("One [1], two [2], three [3].", listOf("A", null, "C"))
+        assertEquals(2, Regex("data-mr-cite=").findAll(r.html).count(), r.html)
+        assertTrue("two [2]" in r.html, r.html)
+    }
+
+    @Test
+    fun pythonBlocksGetARunButtonAndTheirOutput() {
+        val src = "```python\nprint(1)\n```\n\n```js\nx\n```\n\n```py\n2+2\n```"
+        val plain = Markdown.render(src)
+        assertFalse("data-mr-action=\"run\"" in plain.html, plain.html)
+        val out = CodeRuns.outputHtml(CodeRunState(running = false, status = "ok", stdout = "1\n<b>", durationMs = 12))
+        val r = Markdown.render(src, runOutputs = mapOf(0 to out))
+        assertEquals(2, Regex("data-mr-action=\"run\"").findAll(r.html).count(), r.html)
+        assertTrue("data-mr-fence=\"0\"" in r.html && "data-mr-fence=\"2\"" in r.html, r.html)
+        assertTrue("data-testid=\"mr-code-output\"" in r.html, r.html)
+        assertTrue("1\n&lt;b&gt;" in r.html, r.html)
+        assertEquals(1, Regex("mr-code-output").findAll(r.html).count(), r.html)
     }
 
     @Test

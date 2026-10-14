@@ -1,450 +1,246 @@
 package atrium.features.chatthread
 
-import atrium.core.api.ApiJson
-import atrium.core.api.Chat
-import atrium.core.api.ChatHistory
-import atrium.core.api.ChatMessage
-import atrium.core.api.obj
-import atrium.core.api.str
-import atrium.core.chat.MessageTree
-import atrium.core.seams.ChatState
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonObject
+import atrium.core.conversation.ConversationState
+import atrium.core.conversation.Draft
+import atrium.core.runs.RecordedStreams
+import atrium.core.runs.RunReducer
+import atrium.core.runs.RunView
+import atrium.core.server.Chat
+import atrium.core.server.ChatThread
+import atrium.core.server.FinishReason
+import atrium.core.server.Message
+import atrium.core.server.MessageCompletedEvent
+import atrium.core.server.MessageRole
+import atrium.core.server.MessageStatus
+import atrium.core.server.Model
+import atrium.core.server.RunEvent
+import atrium.core.server.ServerJson
+import atrium.core.server.SseParser
+import atrium.core.server.Suggestion
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-private fun j(s: String): JsonElement = ApiJson.parseToJsonElement(s)
+private fun events(sse: String): List<RunEvent> = SseParser().feed(sse + "\n\n").map { ServerJson.decodeFromString(RunEvent.serializer(), it.data) }
 
-private fun user(
-    id: String,
-    parent: String?,
-    vararg children: String,
-) = ChatMessage(id = id, parentId = parent, childrenIds = children.toList(), role = "user", content = "q $id", timestamp = 1)
-
-private fun ai(
-    id: String,
-    parent: String?,
-    vararg children: String,
-) = ChatMessage(id = id, parentId = parent, childrenIds = children.toList(), role = "assistant", content = "a $id", done = true, model = "mock")
-
-private fun tree(
-    current: String,
-    vararg ms: ChatMessage,
-) = ChatHistory(ms.associateBy { it.id }, current)
-
-/** u1 → a1 → u2 → (a2 | a2b); a2b is the current branch. */
-private val branched =
-    tree(
-        "a2b",
-        user("u1", null, "a1"),
-        ai("a1", "u1", "u2"),
-        user("u2", "a1", "a2", "a2b"),
-        ai("a2", "u2"),
-        ai("a2b", "u2"),
-    )
-
-class SiblingsTest {
-    @Test
-    fun answersToTheSameQuestionAreSiblings() {
-        val s = ThreadLogic.siblings(branched, "a2b")
-        assertEquals(listOf("a2", "a2b"), s.ids)
-        assertEquals(1, s.index)
-        assertEquals("a2", s.previous)
-        assertNull(s.next)
-        assertEquals(1, ThreadLogic.siblings(branched, "a1").count)
-    }
-
-    @Test
-    fun rootQuestionsAreSiblingsToo() {
-        val h =
-            tree(
-                "a9",
-                user("u1", null, "a1"),
-                ai("a1", "u1"),
-                user("u9", null, "a9").copy(timestamp = 2),
-                ai("a9", "u9"),
-            )
-        val s = ThreadLogic.siblings(h, "u9")
-        assertEquals(listOf("u1", "u9"), s.ids)
-        assertEquals(1, s.index)
-    }
-
-    @Test
-    fun switchingToASiblingFollowsItsLatestBranch() {
-        val h = branched.copy(currentId = MessageTree.latestLeaf(branched, "a2"))
-        assertEquals("a2", h.currentId)
-        assertEquals(listOf("u1", "a1", "u2", "a2"), MessageTree.branch(h).map { it.id })
-    }
+private fun play(
+    sse: String,
+    upTo: Int = Int.MAX_VALUE,
+): RunView {
+    val all = events(sse).take(upTo)
+    return RunReducer.applyAll(RunReducer.empty(all.first().runId), all)
 }
 
-class DeleteMessageTest {
+private fun msg(
+    id: String,
+    role: MessageRole,
+    parentId: String?,
+    content: String = id,
+    status: MessageStatus = MessageStatus.Completed,
+    runId: String? = null,
+) = ThreadLogic.localUserMessage(id, "c1", parentId, Draft(text = content)).copy(role = role, status = status, runId = runId)
+
+private fun thread(json: String): ChatThread = ServerJson.decodeFromString(ChatThread.serializer(), json)
+
+private fun item(
+    id: String,
+    parent: String?,
+    role: String,
+    siblings: String = "[\"$id\"]",
+) = """{"id":"$id","chatId":"c1","parentId":${parent?.let { "\"$it\"" } ?: "null"},"role":"$role","content":"$id","parts":[],"attachments":[],"model":null,"modelName":null,"arena":null,"status":"completed","finishReason":null,"error":null,"citations":[],"statusSteps":[],"usage":null,"followUps":[],"rating":null,"runId":null,"edited":false,"createdAt":"2026-10-14T07:00:00Z","updatedAt":"2026-10-14T07:00:00Z","completedAt":null,"siblingIds":$siblings,"childIds":[]}"""
+
+class MergeRunTest {
     @Test
-    fun deletingAQuestionRemovesItsAnswersAndKeepsLaterTurns() {
-        val h = ThreadLogic.deleteMessage(branched, "u2")
-        assertEquals(setOf("u1", "a1"), h.messages.keys)
-        assertEquals(emptyList(), h.messages.getValue("a1").childrenIds)
-        assertEquals("a1", h.currentId)
+    fun aSentMessageIsReplacedByTheServersCopyAndTheReplyFollows() {
+        val view = play(RecordedStreams.basic)
+        val userId = view.userMessage!!.id
+        val local = msg(userId, MessageRole.User, null, "Hello there")
+        val s = ThreadLogic.mergeRun(ConversationState(messages = listOf(local)), view)
+        assertEquals(listOf(userId, view.replyIds.single()), s.messages.map { it.id })
+        assertEquals("Hello there", s.messages[0].content)
+        assertTrue(s.messages[0].createdAt.isNotEmpty(), "the server's copy replaced the local one")
+        assertEquals(MessageStatus.Completed, s.messages[1].status)
+        assertEquals(view, s.runs[view.runId])
     }
 
     @Test
-    fun deletingAnAnswerMovesTheNextQuestionUp() {
-        // Same rule as the server: the message and its direct replies go, their replies move to the parent.
-        val h =
-            tree(
-                "a2",
-                user("u1", null, "a1"),
-                ai("a1", "u1", "u2"),
-                user("u2", "a1", "a2"),
-                ai("a2", "u2"),
-            )
-        val out = ThreadLogic.deleteMessage(h, "a1")
-        assertEquals(setOf("u1", "a2"), out.messages.keys)
-        assertEquals(listOf("a2"), out.messages.getValue("u1").childrenIds)
-        assertEquals("u1", out.messages.getValue("a2").parentId)
-        assertEquals("a2", out.currentId)
-    }
-
-    @Test
-    fun deletingOneOfTwoAnswersKeepsTheOther() {
-        val out = ThreadLogic.deleteMessage(branched, "a2b")
-        assertEquals(listOf("a2"), out.messages.getValue("u2").childrenIds)
-        assertEquals("a2", out.currentId)
-    }
-
-    @Test
-    fun deletingTheOnlyRootEmptiesTheChat() {
-        val h = tree("a1", user("u1", null, "a1"), ai("a1", "u1"))
-        val out = ThreadLogic.deleteMessage(h, "u1")
-        assertTrue(out.messages.isEmpty())
-        assertNull(out.currentId)
-    }
-
-    @Test
-    fun unknownIdChangesNothing() {
-        assertEquals(branched, ThreadLogic.deleteMessage(branched, "nope"))
-    }
-}
-
-class EventReducerTest {
-    private val streamingState =
-        ChatState(
-            chatId = "c1",
-            history =
-                tree(
-                    "a1",
-                    user("u1", null, "a1"),
-                    ChatMessage(id = "a1", parentId = "u1", role = "assistant", done = false, model = "mock"),
-                ),
-            streaming = setOf("a1"),
-        )
-
-    private fun ev(
-        type: String,
-        data: String?,
-        chat: String? = "c1",
-        message: String? = "a1",
-    ) = ThreadEvent(type, chat, message, data?.let { j(it) })
-
-    private fun delta(text: String) =
-        ev(
-            "response:completion",
-            """{"type":"response.output_text.delta","item_id":"msg_1","output_index":0,"content_index":0,"delta":"$text"}""",
-        )
-
-    @Test
-    fun deltasAppendAndTheFinalEventEndsTheStream() {
-        var s = streamingState
-        for (d in listOf("The", " latency", " is", " so.")) s = ThreadLogic.apply(s, delta(d))
-        assertEquals(
-            "The latency is so.",
-            s.history.messages
-                .getValue("a1")
-                .content,
-        )
+    fun whileStreamingTheReplyGrowsInPlace() {
+        val early = play(RecordedStreams.basic, upTo = 6)
+        val late = play(RecordedStreams.basic, upTo = 12)
+        val userId = early.userMessage!!.id
+        var s = ThreadLogic.mergeRun(ConversationState(messages = listOf(msg(userId, MessageRole.User, null))), early)
+        val first = s.messages.last().content
+        s = ThreadLogic.mergeRun(s, late)
+        assertEquals(2, s.messages.size)
+        val grown = s.messages.last().content
+        assertTrue(grown.startsWith(first) && grown.length > first.length)
         assertTrue(s.isStreaming)
-        s =
-            ThreadLogic.apply(
-                s,
-                ev(
-                    "chat:completion",
-                    """{"done":true,"title":"Latency","output":[{"type":"message","id":"msg_1","status":"completed","role":"assistant","content":[{"type":"output_text","text":"The latency is so."}]}]}""",
-                ),
-            )
-        assertFalse(s.isStreaming)
-        assertEquals(
-            true,
-            s.history.messages
-                .getValue("a1")
-                .done,
-        )
-        assertEquals("Latency", s.title)
+        assertEquals(setOf(late.replyIds.single()), s.streamingIds)
     }
 
     @Test
-    fun eventsOfOtherChatsAndUnknownMessagesAreIgnored() {
-        assertEquals(streamingState, ThreadLogic.apply(streamingState, delta("x").copy(chatId = "c2")))
-        assertEquals(streamingState, ThreadLogic.apply(streamingState, delta("x").copy(messageId = "other")))
-        assertEquals(streamingState, ThreadLogic.apply(streamingState, ev("chat:title", "\"Other\"", chat = "c2")))
+    fun aRegeneratedAnswerTakesTheOldOnesPlace() {
+        val basic = play(RecordedStreams.basic)
+        val user = basic.userMessage!!
+        val old = basic.messages.single()
+        val regen = play(RecordedStreams.regenerate)
+        // The store cut the branch at the old answer before following the new run.
+        val s = ThreadLogic.mergeRun(ConversationState(messages = listOf(user)), regen)
+        assertEquals(listOf(user.id, regen.replyIds.single()), s.messages.map { it.id })
+        assertTrue(regen.replyIds.single() != old.id)
+        assertEquals(user.id, s.messages.last().parentId)
     }
 
     @Test
-    fun aNewChatAdoptsTheServerIdFromItsFirstEvent() {
-        val fresh = streamingState.copy(chatId = null)
-        val s = ThreadLogic.apply(fresh, delta("Hi").copy(chatId = "server-id"))
-        assertEquals("server-id", s.chatId)
-        assertEquals(
-            "Hi",
-            s.history.messages
-                .getValue("a1")
-                .content,
-        )
-        // An early title event (before the HTTP response) is kept too.
-        val titled = ThreadLogic.apply(fresh, ev("chat:title", "\"Greeting\"", chat = "server-id"))
-        assertEquals("server-id", titled.chatId)
-        assertEquals("Greeting", titled.title)
+    fun continuingAReplyKeepsWhatFollowsIt() {
+        val view = play(RecordedStreams.basic)
+        val user = view.userMessage!!
+        val reply = view.messages.single()
+        val next = msg("q2", MessageRole.User, reply.id)
+        val s0 = ConversationState(messages = listOf(user, reply.copy(content = "short"), next))
+        val s = ThreadLogic.mergeRun(s0, view.copy(userMessage = null))
+        assertEquals(listOf(user.id, reply.id, "q2"), s.messages.map { it.id })
+        assertEquals(reply.content, s.messages[1].content)
     }
 
     @Test
-    fun temporaryChatsNeverAdoptAnId() {
-        val temp = streamingState.copy(chatId = null, temporary = true)
-        val s = ThreadLogic.apply(temp, delta("Hi").copy(chatId = "temporary:sid"))
-        assertNull(s.chatId)
-        assertEquals(
-            "Hi",
-            s.history.messages
-                .getValue("a1")
-                .content,
-        )
+    fun severalModelsAreVersionsOfEachOther() {
+        val view = play(RecordedStreams.compare)
+        val user = view.userMessage!!
+        val s = ThreadLogic.mergeRun(ConversationState(messages = listOf(user)), view)
+        assertEquals(2, s.messages.size, "one reply on the branch")
+        val ids = view.replyIds
+        assertEquals(2, ids.size)
+        assertEquals(ids, s.siblings[ids[0]])
+        assertEquals(ids, s.siblings[ids[1]])
+        val group = ThreadLogic.compareGroup(s, emptyMap(), s.messages.last())
+        assertEquals(ids, group.map { it.id })
     }
 
     @Test
-    fun emptyTitlesAreIgnored() {
-        val s = ThreadLogic.apply(streamingState.copy(title = "Kept"), ev("chat:title", "\"\""))
-        assertEquals("Kept", s.title)
+    fun temporaryChatsKeepTheirLocalQuestion() {
+        val view = play(RecordedStreams.basic)
+        val local = msg("local-q", MessageRole.User, null, "Hello there")
+        val s = ThreadLogic.mergeRun(ConversationState(messages = listOf(local), temporary = true), view, ignoreUser = true)
+        assertEquals(listOf("local-q", view.replyIds.single()), s.messages.map { it.id })
+        assertEquals("local-q", s.messages.last().parentId)
+        assertEquals(listOf("local-q"), ThreadLogic.deleteLocal(s.messages, view.replyIds.single()).map { it.id })
+        assertTrue(ThreadLogic.deleteLocal(s.messages, "local-q").isEmpty(), "a question goes with its answer")
     }
 
     @Test
-    fun errorsEndTheStreamWithTheMessage() {
-        val s = ThreadLogic.apply(streamingState, ev("chat:message:error", """{"error":{"content":"Upstream said no"},"done":true}"""))
-        assertFalse(s.isStreaming)
-        assertEquals(
-            "Upstream said no",
-            s.history.messages
-                .getValue("a1")
-                .errorText,
-        )
-    }
-
-    @Test
-    fun cancelKeepsThePartialOutputAndStopsEveryAnswerToTheQuestion() {
-        var s = ThreadLogic.apply(streamingState, delta("Partial"))
-        s =
-            s.copy(
-                history = MessageTree.append(s.history, ChatMessage(id = "a1b", parentId = "u1", role = "assistant", done = false)),
-                streaming = s.streaming + "a1b",
-            )
-        s =
-            ThreadLogic.apply(
-                s,
-                ev(
-                    "chat:tasks:cancel",
-                    """{"output":[{"type":"message","id":"msg_1","status":"incomplete","role":"assistant","content":[{"type":"output_text","text":"Partial"}]}]}""",
-                ),
-            )
-        assertFalse(s.isStreaming)
-        assertEquals(
-            "Partial",
-            s.history.messages
-                .getValue("a1")
-                .content,
-        )
-        assertEquals(
-            true,
-            s.history.messages
-                .getValue("a1b")
-                .done,
-        )
-    }
-
-    @Test
-    fun followUpsLandOnTheAnswer() {
-        val s = ThreadLogic.apply(streamingState, ev("chat:message:follow_ups", """{"follow_ups":["Why?","How?"]}"""))
-        assertEquals(
-            listOf("Why?", "How?"),
-            s.history.messages
-                .getValue("a1")
-                .followUps,
-        )
-    }
-
-    @Test
-    fun outletsReplaceTheContentOfTheMessagesTheyReturn() {
-        val done = ThreadLogic.apply(streamingState, delta("raw answer"))
-        val s =
-            ThreadLogic.apply(
-                done,
-                ev("chat:outlet", """{"messages":[{"id":"u1","role":"user","content":"q u1"},{"id":"a1","role":"assistant","content":"raw answer (filtered)"},{"id":"zz","content":"x"}]}"""),
-            )
-        assertEquals(
-            "raw answer (filtered)",
-            s.history.messages
-                .getValue("a1")
-                .content,
-        )
-        assertTrue(s.history.messages.getValue("u1") === done.history.messages.getValue("u1"), "unchanged messages keep their identity")
-        assertFalse("zz" in s.history.messages)
-    }
-
-    @Test
-    fun effectsOfChatLevelEvents() {
-        val idle = streamingState.copy(streaming = emptySet())
-        assertEquals(EventEffect.RefreshList, ThreadLogic.effect(idle, ev("chat:list", """{"chat_id":"c1"}""")))
-        // A reply started elsewhere for the open chat: load it.
-        assertEquals(EventEffect.Refresh, ThreadLogic.effect(idle, ev("chat:active", """{"active":true}""", message = "elsewhere")))
-        // The server finished but we still think it streams: settle.
-        assertEquals(EventEffect.Reconcile, ThreadLogic.effect(streamingState, ev("chat:active", """{"active":false}""")))
-        assertEquals(EventEffect.RefreshList, ThreadLogic.effect(idle, ev("chat:active", """{"active":false}""")))
-        assertEquals(EventEffect.RefreshList, ThreadLogic.effect(idle, ev("chat:active", """{"active":true}""", chat = "c2")))
-        assertEquals(EventEffect.Refresh, ThreadLogic.effect(idle, ev("chat:reload", null)))
-        assertEquals(EventEffect.None, ThreadLogic.effect(idle, delta("x")))
-    }
-
-    @Test
-    fun tagsPayload() {
-        assertEquals(listOf("science", "space"), ThreadLogic.tags(j("""["science","space"]""")))
-        assertNull(ThreadLogic.tags(j("{}")))
+    fun aGeneratedTitleReachesTheChat() {
+        val view = play(RecordedStreams.basic)
+        val chat = ServerJson.decodeFromString(Chat.serializer(), CHAT)
+        val s = ThreadLogic.mergeRun(ConversationState(chat = chat, messages = listOf(view.userMessage!!)), view)
+        assertEquals("Hello there", s.title)
     }
 }
 
-class TreeHelpersTest {
+class CompareGroupTest {
     @Test
-    fun unfinishedRepliesAreThoseNotDone() {
-        val h =
-            tree(
-                "a2",
-                user("u1", null, "a1", "a2"),
-                ai("a1", "u1"),
-                ChatMessage(id = "a2", parentId = "u1", role = "assistant", done = false),
+    fun storedVersionsOfTheSameRunAreComparedAfterAReload() {
+        val a = msg("a1", MessageRole.Assistant, "q", runId = "r1")
+        val b = msg("a2", MessageRole.Assistant, "q", runId = "r1")
+        val c = msg("a3", MessageRole.Assistant, "q", runId = "r2")
+        val s = ConversationState(messages = listOf(msg("q", MessageRole.User, null), a), siblings = mapOf("a1" to listOf("a1", "a2", "a3")))
+        assertEquals(listOf("a1", "a2"), ThreadLogic.compareGroup(s, mapOf("a2" to b, "a3" to c), a).map { it.id })
+        assertTrue(ThreadLogic.compareGroup(s, emptyMap(), a).isEmpty(), "until the versions are loaded")
+        assertTrue(ThreadLogic.compareGroup(s, mapOf("a3" to c), a).isEmpty(), "a regenerated version is not compared")
+    }
+}
+
+class BranchTest {
+    @Test
+    fun threadAndEarlierMessages() {
+        val newest =
+            thread(
+                """{"chatId":"c1","leafId":"a2","activeLeafId":"a2","earlierCount":2,"activeRunIds":[],"items":[${item("q2", "a1", "user")},${item("a2", "q2", "assistant", "[\"a2\",\"a2b\"]")}]}""",
             )
-        assertEquals(setOf("a2"), ThreadLogic.unfinished(h))
+        var s = ThreadLogic.withThread(ConversationState(), newest)
+        assertEquals(listOf("q2", "a2"), s.messages.map { it.id })
+        assertEquals(2, s.earlierCount)
+        assertEquals(listOf("a2", "a2b"), s.siblings["a2"])
+        assertEquals(1 to 2, ThreadLogic.position(s.siblings["a2"]!!, "a2"))
+        assertNull(ThreadLogic.position(listOf("q2"), "q2"))
+        val older =
+            thread(
+                """{"chatId":"c1","leafId":"a1","activeLeafId":"a2","earlierCount":0,"activeRunIds":[],"items":[${item("q1", null, "user")},${item("a1", "q1", "assistant")}]}""",
+            )
+        s = ThreadLogic.withEarlier(s, older)
+        assertEquals(listOf("q1", "a1", "q2", "a2"), s.messages.map { it.id })
+        assertEquals(0, s.earlierCount)
+        // A page that does not end where the branch starts (the branch changed meanwhile) is not used.
+        val stale = thread("""{"chatId":"c1","leafId":"x","activeLeafId":"a2","earlierCount":0,"activeRunIds":[],"items":[${item("x", null, "user")}]}""")
+        assertEquals(s, ThreadLogic.withEarlier(s, stale))
     }
 
     @Test
-    fun mergeKeepsFinishedRepliesAndCanKeepTheVisibleBranch() {
-        val local = branched.copy(currentId = "a2")
-        val server = branched.copy(messages = branched.messages + ("a2" to ai("a2", "u2").copy(done = false)), currentId = "a2b")
-        val merged = ThreadLogic.mergeHistory(local, server, keepCurrent = true)
-        assertEquals(true, merged.messages.getValue("a2").done)
-        assertEquals("a2", merged.currentId)
-        assertEquals("a2b", ThreadLogic.mergeHistory(local, server, keepCurrent = false).currentId)
+    fun replaceOneMessage() {
+        val s = ConversationState(messages = listOf(msg("q", MessageRole.User, null), msg("a", MessageRole.Assistant, "q")))
+        val edited = s.messages[1].copy(content = "fixed", edited = true)
+        assertEquals("fixed", ThreadLogic.replaceMessage(s, edited).messages[1].content)
+    }
+}
+
+class RepliesTest {
+    @Test
+    fun continueIsOfferedForRepliesThatStoppedEarly() {
+        val done = msg("a", MessageRole.Assistant, "q")
+        assertFalse(ThreadLogic.canContinue(done.copy(finishReason = FinishReason.Stop)))
+        assertTrue(ThreadLogic.canContinue(done.copy(finishReason = FinishReason.Length)))
+        assertTrue(ThreadLogic.canContinue(done.copy(status = MessageStatus.Cancelled, finishReason = FinishReason.Cancelled)))
+        assertFalse(ThreadLogic.canContinue(done.copy(status = MessageStatus.Cancelled, content = "")))
+        assertFalse(ThreadLogic.canContinue(msg("q", MessageRole.User, null).copy(finishReason = FinishReason.Length)))
     }
 
     @Test
-    fun promptMessagesSkipFailedAndEmptyAnswers() {
-        val branch =
+    fun aReplyNobodyWritesAnyMoreIsInterrupted() {
+        val stuck = msg("a", MessageRole.Assistant, "q", status = MessageStatus.Streaming)
+        assertTrue(ThreadLogic.interrupted(stuck, ConversationState(messages = listOf(stuck))))
+        assertFalse(ThreadLogic.interrupted(stuck, ConversationState(messages = listOf(stuck), loading = true)))
+        val view = play(RecordedStreams.basic, upTo = 6)
+        val live = view.messages.single()
+        assertFalse(ThreadLogic.interrupted(live, ConversationState(messages = listOf(live), runs = mapOf(view.runId to view))))
+    }
+
+    @Test
+    fun temporaryHistoryLeavesOutFailedReplies() {
+        val list =
             listOf(
-                user("u1", null),
-                ai("a1", "u1").copy(content = "", error = j("""{"content":"x"}""")),
-                user("u2", "a1"),
+                msg("q1", MessageRole.User, null, "first"),
+                msg("a1", MessageRole.Assistant, "q1", "answer"),
+                msg("q2", MessageRole.User, "a1", "second"),
+                msg("a2", MessageRole.Assistant, "q2", "", status = MessageStatus.Failed),
+                msg("q3", MessageRole.User, "a2", "third"),
             )
-        val out = ThreadLogic.promptMessages(branch)
-        assertEquals(listOf("user", "user"), out.map { it["role"].str })
-        assertEquals("q u2", out[1]["content"].str)
+        assertEquals(listOf("first", "answer", "second", "third"), ThreadLogic.temporaryHistory(list).map { it.content })
+    }
+
+    @Test
+    fun finalTextIsWhatTheServerStored() {
+        val view = play(RecordedStreams.basic)
+        val completed = events(RecordedStreams.basic).filterIsInstance<MessageCompletedEvent>().single().message
+        assertEquals(completed.content.trim(), ThreadLogic.copyText(view.messages.single()))
     }
 }
 
-class HookBodyTest {
+class SuggestionsTest {
     @Test
-    fun completedAndActionBodiesCarryTheBranch() {
-        val branch = MessageTree.branch(branched)
-        val body = ThreadLogic.hookBody("mock", branch, "c1", "a2b", "sid-1")
-        // Shape of contract/fixtures/inference/completed.json ("echo").
-        assertEquals(setOf("model", "messages", "chat_id", "id", "session_id"), body.keys)
-        assertEquals("a2b", body["id"].str)
-        val msgs = body["messages"] as kotlinx.serialization.json.JsonArray
-        assertEquals(listOf("u1", "a1", "u2", "a2b"), msgs.map { it.obj!!["id"].str })
-        assertEquals(setOf("id", "role", "content"), msgs[0].obj!!.keys)
+    fun theModelsOwnWinOverTheServers() {
+        val server = listOf(Suggestion("Plan a trip", "to Lisbon", "Plan a 3-day trip to Lisbon"), Suggestion(" ", null, "  "))
+        assertEquals(listOf("Plan a trip"), ThreadLogic.suggestions(null, server).map { it.title })
+        assertEquals("to Lisbon", ThreadLogic.suggestions(null, server).single().detail)
+        val model = ServerJson.decodeFromString(Model.serializer(), MODEL)
+        assertEquals(listOf("Explain"), ThreadLogic.suggestions(model, server).map { it.title })
+        assertEquals(4, ThreadLogic.suggestions(null, List(6) { Suggestion("t$it", null, "p$it") }).size)
     }
 }
 
-class TaskResultTest {
-    private fun completion(content: String): JsonElement =
-        JsonObject(
-            mapOf(
-                "object" to j("\"chat.completion\""),
-                "choices" to
-                    j("""[{"index":0,"message":{"role":"assistant","content":${ApiJson.encodeToString(kotlinx.serialization.json.JsonPrimitive(content))}}}]"""),
-            ),
-        )
+private const val CHAT =
+    """{"id":"01a13917-3a86-7108-be3a-7407b96cf439","owner":{"id":"u1","name":"Ann","avatarUrl":null},"title":null,"pinned":false,"archived":false,"archivedAt":null,"projectId":null,"tags":[],"models":["mock"],"systemPrompt":null,"params":{},"toolIds":[],"features":null,"activeLeafId":null,"messageCount":0,"lastMessageAt":null,"lastReadAt":null,"unread":false,"active":false,"createdAt":"2026-10-14T06:26:26Z","updatedAt":"2026-10-14T06:26:26Z"}"""
 
-    @Test
-    fun readsTheJsonInsideTheText() {
-        val res = completion("Sure! {\"title\": \"Rust vs Kotlin\"} hope that helps")
-        assertEquals("Rust vs Kotlin", ThreadLogic.titleFrom(res, "question"))
-        assertEquals(listOf("tech", "lang"), ThreadLogic.tagsFrom(completion("{\"tags\": [\"tech\", \" lang \", \"\"]}")))
-        assertEquals(listOf("Why?", "How?"), ThreadLogic.followUpsFrom(completion("{\"follow_ups\": [\"Why?\", \"How?\"]}")))
-    }
-
-    @Test
-    fun fallsBackToTheQuestionWhenTheModelSaysNothingUseful() {
-        // The mock model answers with prose; the fixture's echo model with an object without "title".
-        assertEquals("What is up", ThreadLogic.titleFrom(completion("no json here"), "What is  up"))
-        assertEquals("What is up", ThreadLogic.titleFrom(completion("{\"max_tokens\":1000}"), "  What is\nup "))
-        assertEquals("a".repeat(100) + "...", ThreadLogic.titleFrom(null, "a".repeat(150)))
-        assertEquals(emptyList(), ThreadLogic.tagsFrom(j("""{"detail":"Tags generation is disabled"}""")))
-        assertEquals(emptyList(), ThreadLogic.followUpsFrom(completion("{broken")))
-    }
-}
-
-/** `GET /api/v1/chats/{id}` as recorded in contract/fixtures/inference/socket.json ("history has both turns"). */
-private const val CHAT_FIXTURE = """{"id": "c0000000-0000-0000-0000-000000000001", "user_id": "00000000-0000-0000-0000-000000000001", "title": "Existing", "chat": {"id": "c0000000-0000-0000-0000-000000000001", "title": "Existing", "models": ["mock"], "params": {}, "history": {"currentId": "a0000000-0000-0000-0000-000000000002", "messages": {"b0000000-0000-0000-0000-000000000001": {"id": "b0000000-0000-0000-0000-000000000001", "parentId": null, "childrenIds": ["a0000000-0000-0000-0000-000000000001"], "role": "user", "content": "first question", "timestamp": 1700001000, "models": ["mock"]}, "a0000000-0000-0000-0000-000000000001": {"id": "a0000000-0000-0000-0000-000000000001", "parentId": "b0000000-0000-0000-0000-000000000001", "childrenIds": ["b0000000-0000-0000-0000-000000000002"], "role": "assistant", "content": "first answer", "model": "mock", "done": true, "timestamp": 1700001001}, "b0000000-0000-0000-0000-000000000002": {"id": "b0000000-0000-0000-0000-000000000002", "parentId": "a0000000-0000-0000-0000-000000000001", "childrenIds": ["a0000000-0000-0000-0000-000000000002"], "role": "user", "content": "second question", "timestamp": 1700000000, "models": ["mock"]}, "a0000000-0000-0000-0000-000000000002": {"id": "a0000000-0000-0000-0000-000000000002", "parentId": "b0000000-0000-0000-0000-000000000002", "childrenIds": [], "role": "assistant", "content": "Server load returns. Under.", "done": true, "model": "mock", "timestamp": 1700001002, "modelIdx": 0, "output": [{"type": "message", "id": "msg_0123456789abcdef01234567", "status": "completed", "role": "assistant", "content": [{"type": "output_text", "text": "Server load returns. Under."}]}], "usage": {"prompt_tokens": 4, "completion_tokens": 4, "total_tokens": 8, "input_tokens": 4, "output_tokens": 4}}}}, "messages": [], "tags": [], "files": [], "timestamp": 1700001000000}, "updated_at": 1700001002, "created_at": 1700001000, "share_id": null, "archived": false, "pinned": false, "meta": {}, "variables": {}, "folder_id": null, "tasks": null, "summary": null, "current_message_id": "a0000000-0000-0000-0000-000000000002", "context_usage": null}"""
-
-class ChatFixtureTest {
-    @Test
-    fun aRecordedChatDecodesIntoTheVisibleBranch() {
-        val chat = ApiJson.decodeFromString(Chat.serializer(), CHAT_FIXTURE)
-        val branch = MessageTree.branch(chat.chat.history)
-        assertEquals(listOf("first question", "first answer", "second question", "Server load returns. Under."), branch.map { it.content })
-        assertEquals(emptySet(), ThreadLogic.unfinished(chat.chat.history))
-        assertEquals("mock", modelLabel(branch.last()))
-        assertEquals(
-            "message",
-            branch
-                .last()
-                .output!!
-                .first()
-                .obj!!["type"]
-                .str,
-        )
-    }
-}
-
-class PromptSuggestionsTest {
-    private fun json(s: String): JsonElement = ApiJson.parseToJsonElement(s)
-
-    @Test
-    fun serverDefaultsWithTwoLineTitles() {
-        val server = json("""[{"title": ["Plan a trip", "to the coast"], "content": "Plan a weekend trip."}, {"title": [], "content": "  "}]""")
-        val list = ThreadLogic.suggestions(null, server)
-        assertEquals(listOf(PromptSuggestion("Plan a trip", "to the coast", "Plan a weekend trip.")), list)
-    }
-
-    @Test
-    fun theModelsOwnWinAndAtMostFour() {
-        val own = (1..6).map { json("""{"title": "Idea $it", "content": "Do $it"}""").obj!! }
-        val server = json("""[{"title": ["Server"], "content": "x"}]""")
-        val list = ThreadLogic.suggestions(own, server)
-        assertEquals(4, list.size)
-        assertEquals(PromptSuggestion("Idea 1", null, "Do 1"), list.first())
-    }
-
-    @Test
-    fun aMissingTitleUsesTheTextsFirstLine() {
-        val list = ThreadLogic.suggestions(null, json("""[{"content": "Summarise this\nin three points"}]"""))
-        assertEquals("Summarise this", list.single().title)
-        assertTrue(ThreadLogic.suggestions(null, null).isEmpty())
-    }
-}
+private const val MODEL =
+    """{"id":"m1","kind":"custom","name":"Tutor","description":null,"baseModelId":"mock","connection":null,"otherConnections":[],"upstreamId":null,"ownedBy":null,"owner":null,"tags":[],"iconUrl":null,"enabled":true,"hidden":false,"available":true,"unavailableReason":null,"overridden":false,"isDefault":false,"position":0,"capabilities":{"vision":false,"fileUpload":true,"fileContext":true,"webSearch":true,"imageGeneration":false,"codeInterpreter":true,"citations":true,"statusUpdates":true,"builtinTools":true,"usage":true,"reasoning":false,"toolCalling":true},"defaultFeatures":{"webSearch":false,"imageGeneration":false,"codeInterpreter":false},"params":null,"systemPrompt":null,"suggestions":[{"title":"Explain","prompt":"Explain this to me"}],"knowledgeIds":[],"toolServerIds":[],"builtinTools":null,"skillIds":[],"voice":null,"access":null,"accessInherited":true,"myAccess":"read","arena":null,"contextWindowTokens":null,"maxOutputTokens":null,"meta":{},"version":0,"createdAt":"2026-10-14T06:26:26Z","updatedAt":"2026-10-14T06:26:26Z"}"""

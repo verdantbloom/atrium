@@ -2,14 +2,15 @@ package atrium.features.composer
 
 import atrium.app.RouteProps
 import atrium.app.Seams
-import atrium.core.api.ApiError
-import atrium.core.api.Model
-import atrium.core.auth.Session
-import atrium.core.config.Models
 import atrium.core.nav.Nav
+import atrium.core.server.ApiProblem
+import atrium.core.server.Model
+import atrium.core.server.UserSettingsUpdate
+import atrium.core.session.Auth
+import atrium.core.session.ModelCatalog
+import atrium.core.session.MySettings
 import atrium.core.state.AppScope
 import atrium.core.state.useStore
-import atrium.core.state.useStoreSelect
 import atrium.core.ui.Button
 import atrium.core.ui.ButtonSize
 import atrium.core.ui.ButtonVariant
@@ -46,30 +47,32 @@ import web.html.InputType
 private const val LIST_ID = "composer-models"
 
 /**
- * The chat's model picker (top bar): search, recently used models, the user's default model, and several models at
- * once ("Compare") when the user may (`permissions.chat.multiple_models`). Drives `ChatStore.selectModels`.
+ * The chat's model picker (top bar): search, recently used models, the user's default models, and several models at
+ * once ("Compare") when the user may (`chat.multiple_models`). Drives `ConversationStore.selectModels`.
  */
 val ModelPicker =
     FC<RouteProps>("ModelPicker") {
-        val store = Seams.chatStore
+        val store = Seams.conversationStore
         val chat = useStore(store.state)
-        val models = useStore(Models)
-        val prefs = useStore(ComposerPrefs)
-        val user = useStoreSelect(Session) { it.user }
+        val catalog = useStore(ModelCatalog)
+        val models = catalog.models
+        val settings = useStore(MySettings)
+        useStore(Auth)
+        val defaultModels = settings?.defaultModelIds.orEmpty()
         val (open, setOpen) = useState(false)
         val anchor = useRef<HTMLButtonElement>(null)
         val picked = useRef(false)
 
         // A new chat starts with the user's default models (until they pick another one).
         useEffect(chat.chatId) { picked.current = false }
-        useEffect(chat.chatId, chat.isEmpty, prefs.defaultModels, models) {
+        useEffect(chat.chatId, chat.isEmpty, defaultModels, models) {
             if (chat.chatId != null || !chat.isEmpty || picked.current == true) return@useEffect
-            val defaults = prefs.defaultModels.filter { id -> models.any { it.id == id } }
+            val defaults = ModelCatalog.defaultIds()
             if (defaults.isNotEmpty() && store.state.value.models != defaults) store.selectModels(defaults)
         }
 
-        val selected = chat.models.ifEmpty { Models.defaultIds() }
-        val first = Models.byId(selected.firstOrNull())
+        val selected = chat.models.ifEmpty { ModelCatalog.defaultIds() }
+        val first = ModelCatalog.byId(selected.firstOrNull())
         button {
             this.ref = anchor
             type = "button".unsafeCast<ButtonType>()
@@ -118,8 +121,8 @@ val ModelPicker =
             extraClass = "composer-models"
             ModelPanel {
                 this.selected = selected
-                multiAllowed = user?.can("chat", "multiple_models") == true
-                isAdmin = user?.isAdmin == true
+                multiAllowed = Auth.can("chat.multiple_models")
+                isAdmin = Auth.isAdmin
                 onPick = { ids, close ->
                     picked.current = true
                     store.selectModels(ids)
@@ -148,9 +151,9 @@ external interface ModelPanelProps : Props {
 
 private val ModelPanel =
     FC<ModelPanelProps>("ModelPanel") { props ->
-        val models = useStore(Models)
+        val models = useStore(ModelCatalog).models
         val recent = useStore(RecentModels)
-        val prefs = useStore(ComposerPrefs)
+        val settings = useStore(MySettings)
         val (query, setQuery) = useState("")
         val (active, setActive) = useState(0)
         val (compare, setCompare) = useState(props.multiAllowed && props.selected.size > 1)
@@ -158,7 +161,8 @@ private val ModelPanel =
         val inputRef = useRef<HTMLInputElement>(null)
         val sections = ComposerLogic.modelSections(models, query, recent)
         val flat = sections.flat
-        val defaults = prefs.defaultModels.ifEmpty { Models.defaultIds() }
+        val saved = settings?.defaultModelIds.orEmpty()
+        val defaults = saved.ifEmpty { ModelCatalog.defaultIds() }
 
         useEffect(Unit) {
             // The popover is invisible until positioned: focus the search field once it can take focus.
@@ -227,7 +231,7 @@ private val ModelPanel =
                     className = cx("composer-models-selected")
                     asDynamic()["data-testid"] = "model-selected"
                     for (sid in props.selected) {
-                        val m = Models.byId(sid)
+                        val m = ModelCatalog.byId(sid)
                         span {
                             key = react.Key(sid)
                             className = cx("ui-chip", "ui-chip--sm")
@@ -314,7 +318,7 @@ private val ModelPanel =
                                         +"Default"
                                     }
                                 }
-                                (m.ownedBy ?: m.connectionType)?.let {
+                                (m.ownedBy ?: m.connection?.name)?.let {
                                     span {
                                         className = cx("composer-models-meta")
                                         +it
@@ -332,7 +336,7 @@ private val ModelPanel =
                     className = cx("composer-models-empty")
                     role = role("status")
                     when {
-                        models.none { !it.isHidden } -> {
+                        models.none { !it.hidden } -> {
                             span { +"No models yet." }
                             if (props.isAdmin) {
                                 Button {
@@ -368,7 +372,7 @@ private val ModelPanel =
                     }
                 }
                 span { className = cx("spacer") }
-                val isDefault = props.selected.isNotEmpty() && props.selected == prefs.defaultModels
+                val isDefault = props.selected.isNotEmpty() && props.selected == saved
                 Button {
                     variant = ButtonVariant.Ghost
                     size = ButtonSize.Sm
@@ -379,9 +383,9 @@ private val ModelPanel =
                         setSaving(true)
                         AppScope.launch {
                             try {
-                                ComposerPrefs.saveDefaultModels(props.selected)
+                                MySettings.patch(UserSettingsUpdate(defaultModelIds = props.selected))
                                 toast("Default model saved", ToastKind.Ok)
-                            } catch (e: ApiError) {
+                            } catch (e: ApiProblem) {
                                 toastError(e)
                             } finally {
                                 setSaving(false)

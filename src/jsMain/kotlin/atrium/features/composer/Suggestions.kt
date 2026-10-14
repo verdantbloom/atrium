@@ -1,8 +1,11 @@
 package atrium.features.composer
 
-import atrium.core.api.ApiError
-import atrium.core.api.FileItem
 import atrium.core.format.Format
+import atrium.core.server.ApiProblem
+import atrium.core.server.File
+import atrium.core.server.KnowledgeBase
+import atrium.core.server.Prompt
+import atrium.core.server.Server
 import atrium.core.state.useStore
 import atrium.core.ui.Icon
 import atrium.core.ui.IconName
@@ -28,36 +31,46 @@ sealed interface Suggestion {
 }
 
 data class PromptSuggestion(
-    val prompt: PromptItem,
+    val prompt: Prompt,
 ) : Suggestion {
     override val key get() = "p:${prompt.id}"
-    override val label get() = "/${prompt.slug}"
+    override val label get() = "/${prompt.command}"
     override val detail get() = prompt.name.takeIf { it.isNotBlank() }
     override val icon get() = IconName.Prompt
     override val group get() = "Prompts"
 }
 
 data class KnowledgeSuggestion(
-    val kb: KnowledgeItem,
+    val kb: KnowledgeBase,
 ) : Suggestion {
     override val key get() = "k:${kb.id}"
     override val label get() = kb.name.ifBlank { "Untitled" }
     override val detail
         get() =
-            kb.description?.takeIf { it.isNotBlank() }
+            kb.description.takeIf { it.isNotBlank() }
                 ?: kb.fileCount?.let { if (it == 1) "1 file" else "$it files" }
     override val icon get() = IconName.Book
     override val group get() = "Knowledge"
 }
 
 data class FileSuggestion(
-    val file: FileItem,
+    val file: File,
 ) : Suggestion {
     override val key get() = "f:${file.id}"
-    override val label get() = file.meta.name ?: file.filename
-    override val detail get() = file.meta.size?.let { Format.bytes(it) }
-    override val icon get() = if (ComposerLogic.isImage(file.meta.contentType, label)) IconName.Image else IconName.Clip
+    override val label get() = file.name
+    override val detail get() = Format.bytes(file.sizeBytes.toLong())
+    override val icon get() = if (ComposerLogic.isImage(file.mediaType, label)) IconName.Image else IconName.Clip
     override val group get() = "Files"
+}
+
+data class PageSuggestion(
+    val url: String,
+) : Suggestion {
+    override val key get() = "u:$url"
+    override val label get() = url
+    override val detail get() = "Attach this web page"
+    override val icon get() = IconName.Globe
+    override val group get() = "Web page"
 }
 
 data class SuggestState(
@@ -66,13 +79,16 @@ data class SuggestState(
     val error: String? = null,
 )
 
-/** The rows for the active trigger: prompts for `/`; knowledge bases (searched on the server) and recent files for `#`. */
+/**
+ * The rows for the active trigger: prompts for `/`; for `#` a web page (when the query is an address), knowledge bases
+ * (searched on the server: `q` needs 2 characters) and the user's recent files.
+ */
 fun useSuggestions(trigger: Trigger?): SuggestState {
     val kind = trigger?.kind
     val query = trigger?.query.orEmpty()
     val prompts = useStore(PromptCache)
     val files = useStore(FileCache)
-    val (kbs, setKbs) = useState<List<KnowledgeItem>?>(null)
+    val (kbs, setKbs) = useState<List<KnowledgeBase>?>(null)
     val (kbError, setKbError) = useState<String?>(null)
     useEffect(kind) {
         when (kind) {
@@ -83,12 +99,17 @@ fun useSuggestions(trigger: Trigger?): SuggestState {
     }
     useEffect(kind, query) {
         if (kind != Trigger.Kind.Knowledge) return@useEffect
+        if (ComposerLogic.webAddress(query) != null) {
+            setKbs(emptyList())
+            return@useEffect
+        }
         delay(150)
         try {
-            setKbs(ComposerApi.knowledge(query))
+            val q = query.trim().takeIf { it.length >= 2 }
+            setKbs(Server.knowledge.listKnowledgeBases(q = q, limit = 20).items)
             setKbError(null)
-        } catch (e: ApiError) {
-            setKbError(e.detail)
+        } catch (e: ApiProblem) {
+            setKbError(e.text)
         }
     }
     return when (kind) {
@@ -105,17 +126,26 @@ fun useSuggestions(trigger: Trigger?): SuggestState {
         }
 
         Trigger.Kind.Knowledge -> {
-            val fileRows =
-                files.items
-                    .orEmpty()
-                    .filter { ComposerLogic.matches(query, it.meta.name ?: it.filename) }
-                    .take(12)
-                    .map { FileSuggestion(it) }
-            SuggestState(
-                items = kbs.orEmpty().take(12).map { KnowledgeSuggestion(it) } + fileRows,
-                loading = kbs == null || (files.items == null && files.error == null),
-                error = kbError ?: files.error,
-            )
+            val page = ComposerLogic.webAddress(query)?.takeIf { Attachments.pagesAllowed() }
+            if (page != null) {
+                SuggestState(items = listOf(PageSuggestion(page)))
+            } else {
+                val fileRows =
+                    if (Attachments.allowed()) {
+                        files.items
+                            .orEmpty()
+                            .filter { ComposerLogic.matches(query, it.name) }
+                            .take(12)
+                            .map { FileSuggestion(it) }
+                    } else {
+                        emptyList()
+                    }
+                SuggestState(
+                    items = kbs.orEmpty().take(12).map { KnowledgeSuggestion(it) } + fileRows,
+                    loading = kbs == null || (files.items == null && files.error == null),
+                    error = kbError ?: files.error,
+                )
+            }
         }
     }
 }
@@ -139,7 +169,7 @@ fun suggestionId(
 val SuggestList =
     FC<SuggestListProps>("SuggestList") { props ->
         val state = props.state
-        val title = if (props.kind == Trigger.Kind.Prompt) "Prompts" else "Knowledge and files"
+        val title = if (props.kind == Trigger.Kind.Prompt) "Prompts" else "Knowledge, files and pages"
         div {
             className = cx("composer-suggest")
             asDynamic()["data-testid"] = "composer-suggest"
@@ -167,7 +197,7 @@ val SuggestList =
                             if (props.kind == Trigger.Kind.Prompt) {
                                 "No prompts match. Add prompts in the workspace."
                             } else {
-                                "No knowledge or files match."
+                                "No knowledge or files match. Type a web address to attach a page."
                             }
                         )
                     }
