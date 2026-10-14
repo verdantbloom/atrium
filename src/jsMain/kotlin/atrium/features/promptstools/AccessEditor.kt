@@ -185,6 +185,7 @@ val AccessEditor =
                                         SelectField {
                                             label = "Access for $name"
                                             hideLabel = true
+                                            inputId = "access-level-${principal.type}-${principal.id}"
                                             this.value = principal.level.value
                                             options = listOf(CAN_USE, CAN_EDIT)
                                             onChange = { v -> props.onChange(AccessLogic.setLevel(value, principal, AccessLevel(v))) }
