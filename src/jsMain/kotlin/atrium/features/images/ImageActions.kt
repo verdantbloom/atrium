@@ -1,24 +1,21 @@
 package atrium.features.images
 
-import atrium.core.api.Api
 import atrium.core.js.Clipboard
+import atrium.core.js.Downloads
 import atrium.core.js.browser
-import atrium.core.js.fetch
-import atrium.core.js.setTimeout
+import atrium.core.server.ApiProblem
+import atrium.core.server.Server
 import atrium.core.ui.ToastKind
 import atrium.core.ui.toast
 import kotlinx.coroutines.await
 import kotlin.js.Promise
 
-/** Download, copy and open an image (a same-origin file URL, a `data:` URL or a web link). */
+/** Download, copy and open an image stored on the server (`/api/v1/files/<id>/content`). */
 object ImageActions {
-    private fun sameOrigin(url: String): Boolean = url.startsWith("/") && !url.startsWith("//")
-
-    /** The image's bytes. Stored files go through the API client (with the token); other URLs are fetched directly. */
+    /** The image's bytes (through the API client, so a 401 ends the session as everywhere else). */
     private suspend fun blobOf(url: String): dynamic {
-        val response = if (sameOrigin(url)) Api.send("GET", url, accept = "image/*") else fetch(url).await()
-        if (!response.ok) error("HTTP ${response.status}")
-        return response.blob().await()
+        val fileId = ImagesLogic.fileIdOf(url) ?: error("not a stored file: $url")
+        return Server.files.getFileContent(fileId).blob()
     }
 
     /** Re-encode as PNG (the one image type every clipboard accepts). */
@@ -34,29 +31,15 @@ object ImageActions {
         }.await()
     }
 
-    /** Save the image as [name]. Falls back to opening it when its bytes can't be read (a web image without CORS). */
+    /** Save the image as [name]. */
     suspend fun download(
         url: String,
         name: String,
     ) {
-        val href =
-            try {
-                browser.URL.createObjectURL(blobOf(url))
-            } catch (_: Throwable) {
-                null
-            }
-        val a = browser.document.createElement("a")
-        a.href = href ?: url
-        if (href != null) a.download = name else a.target = "_blank"
-        a.rel = "noopener"
-        a.style.display = "none"
-        browser.document.body.appendChild(a)
-        a.click()
-        browser.document.body.removeChild(a)
-        if (href != null) {
-            setTimeout({ browser.URL.revokeObjectURL(href) }, 4000)
-        } else {
-            toast("Opened the image in a new tab. Save it from there.", ToastKind.Info)
+        try {
+            Downloads.blob(name, blobOf(url))
+        } catch (e: ApiProblem) {
+            toast(if (e.isNotFound) "This image was deleted." else "Couldn't download the image: ${e.text}", ToastKind.Error)
         }
     }
 
@@ -72,6 +55,11 @@ object ImageActions {
                 clipboard.write(arrayOf(item)).unsafeCast<Promise<Any?>>().await()
                 toast("Image copied", ToastKind.Ok)
                 return
+            } catch (e: ApiProblem) {
+                if (e.isNotFound) {
+                    toast("This image was deleted.", ToastKind.Error)
+                    return
+                }
             } catch (_: Throwable) {
                 // copy the link below
             }
@@ -81,18 +69,13 @@ object ImageActions {
 
     /** Copy the image's absolute address. */
     suspend fun copyLink(url: String) {
-        val absolute = if (sameOrigin(url)) browser.location.origin.unsafeCast<String>() + url else url
+        val absolute = if (url.startsWith("/")) browser.location.origin.unsafeCast<String>() + url else url
         if (Clipboard.copy(absolute)) {
-            toast(
-                "Image link copied",
-                ToastKind.Ok,
-            )
+            toast("Image link copied", ToastKind.Ok)
         } else {
             toast("Couldn't copy. Open the image and copy it from there.", ToastKind.Error)
         }
     }
-
-    private fun clipboard(): dynamic = browser.navigator.clipboard ?: error("no clipboard")
 
     /** Open the image in a new tab. */
     fun open(url: String) {

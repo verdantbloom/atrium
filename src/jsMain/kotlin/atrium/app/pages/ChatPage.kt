@@ -4,9 +4,12 @@ import atrium.app.ChatLayout
 import atrium.app.RouteProps
 import atrium.app.Seams
 import atrium.core.conversation.ConversationState
+import atrium.core.conversation.DefaultMessageView
 import atrium.core.conversation.DraftController
 import atrium.core.nav.Nav
 import atrium.core.seams.ComposerPlacement
+import atrium.core.seams.MessageImage
+import atrium.core.server.FilePart
 import atrium.core.server.Message
 import atrium.core.server.MessageRole
 import atrium.core.session.ModelCatalog
@@ -171,6 +174,21 @@ private val ThreadMessage =
                     streaming = m.id in s.streamingIds
                     chatId = s.chatId
                     argumentDrafts = s.argumentDrafts
+                }
+                // The default message view draws no files: show the reply's images through the images seam.
+                val imagesView = Seams.replyImages
+                if (Seams.messageView === DefaultMessageView && imagesView != null) {
+                    val images =
+                        m.parts
+                            .filterIsInstance<FilePart>()
+                            .filter { it.file.mediaType.startsWith("image/") }
+                            .map { MessageImage(it.file.contentUrl, it.file.name, it.file.id) }
+                    if (images.isNotEmpty()) {
+                        imagesView {
+                            this.images = images
+                            message = m
+                        }
+                    }
                 }
             }
         }
