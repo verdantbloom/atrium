@@ -2,7 +2,7 @@
 // so scripts/e2e.sh (which runs *.mjs) does not run it as a test.
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { retype, sleep, waitFor } from '../lib.mjs';
+import { sleep, waitFor } from '../lib.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 /** Screenshots of the admin task: reports/ar-admin/ (override with ATRIUM_SHOTS). */
@@ -56,19 +56,20 @@ export async function choose(s, id, value) {
   await s.page.select(`#${id}`, String(value));
 }
 
-/** Replace the text of the field `#id` (empty `text` clears it). */
+/**
+ * Replace the text of the field `#id` (empty `text` clears it). Focus and selection go through the DOM, so a toast
+ * over the field can't take the click.
+ */
 export async function fill(s, id, text) {
-  const sel = `#${id}`;
-  await s.page.waitForSelector(sel, { visible: true });
-  if (text) {
-    await retype(s, sel, text);
-  } else {
-    await s.page.click(sel);
-    await s.page.keyboard.down('Control');
-    await s.page.keyboard.press('KeyA');
-    await s.page.keyboard.up('Control');
-    await s.page.keyboard.press('Backspace');
-  }
+  const el = await s.page.waitForSelector(`#${id}`, { visible: true });
+  await el.evaluate((e) => {
+    e.focus();
+    try {
+      e.select();
+    } catch {}
+  });
+  await s.page.keyboard.press('Backspace');
+  if (text) await s.page.keyboard.type(text);
 }
 
 export const valueOf = (s, id) => s.page.$eval(`#${id}`, (e) => e.value);

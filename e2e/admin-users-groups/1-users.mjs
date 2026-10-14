@@ -7,7 +7,6 @@ import { SHOTS, choose, click, confirm, count, expectText, expectToast, fill, go
 
 const s = await launch(process.argv[2], { tag: 'admin-users', out: SHOTS });
 const { page } = s;
-if (process.env.DBG) page.on('request', (r) => { if (r.url().includes('/api/v1/users/')) console.error('REQ', r.method(), r.url().slice(-50), r.postData() || ''); });
 const row = (email) => `[data-testid="aug-user-row"][data-email="${email}"]`;
 const rowEmails = () => page.$$eval('[data-testid="aug-user-row"]', (rs) => rs.map((r) => r.dataset.email));
 

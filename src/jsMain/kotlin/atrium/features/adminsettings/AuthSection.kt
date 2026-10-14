@@ -358,7 +358,7 @@ private val DefaultGroups =
                     groups.isEmpty() && selected.isEmpty() -> {
                         span {
                             className = cx("admin-settings-text")
-                            +t("admin-settings.auth.groups-none", "There are no groups yet. Create them under Admin › Users.")
+                            +t("admin-settings.auth.groups-none", "There are no groups yet. Create them under Admin › Groups.")
                         }
                     }
 
@@ -433,6 +433,8 @@ private val DurationInput =
             t: String,
             u: DurationUnit,
         ) {
+            // the unit shown stays while typing (an emptied field would otherwise fall back to hours)
+            if (unitSecs == null) setUnitSecs(u.seconds)
             val n = t.trim().toLongOrNull()
             if (n != null && n >= 0) form.set(p, JsonPrimitive(n * u.seconds)) else form.setText(p, t)
         }
