@@ -3,6 +3,7 @@ package atrium.features.adminusersgroups
 import atrium.core.i18n.plural
 import atrium.core.i18n.t
 import atrium.core.nav.Nav
+import atrium.core.realtime.Realtime
 import atrium.core.server.ApiProblem
 import atrium.core.server.Group
 import atrium.core.server.GroupMember
@@ -34,6 +35,7 @@ import atrium.core.ui.cx
 import atrium.core.ui.id
 import atrium.core.ui.role
 import atrium.core.ui.toast
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonPrimitive
@@ -101,12 +103,26 @@ val GroupDetail =
         val (ctx, setCtx) = useState<PermissionContext?>(null)
         val (error, setError) = useState<ApiProblem?>(null)
         val (version, setVersion) = useState(0)
+        val (deleted, setDeleted) = useState(false)
         val tick =
-            useLiveTick(AdminEvents.groups) { e ->
+            useLiveTick(listOf(AdminEvents.GROUP_CHANGED)) { e ->
                 (e.data["groupId"] as? JsonPrimitive)?.contentOrNull == props.groupId
             }
+        // Deleted (here or elsewhere): there is nothing to load any more.
+        useEffect(props.groupId) {
+            val off =
+                Realtime.on(AdminEvents.GROUP_DELETED) { e ->
+                    if ((e.data["groupId"] as? JsonPrimitive)?.contentOrNull == props.groupId) setDeleted(true)
+                }
+            try {
+                awaitCancellation()
+            } finally {
+                off()
+            }
+        }
 
         useEffect(props.groupId, version, tick) {
+            if (deleted) return@useEffect
             try {
                 setGroup(Server.usersGroups.getGroup(props.groupId))
                 setCtx(loadPermissionContext())
@@ -123,7 +139,7 @@ val GroupDetail =
             asDynamic()["data-testid"] = "aug-group"
             BackToGroups { label = t("admin-users-groups.all-groups", "All groups") }
             when {
-                error?.isNotFound == true -> {
+                deleted || error?.isNotFound == true -> {
                     EmptyState {
                         icon = IconName.Users
                         heading = 1
