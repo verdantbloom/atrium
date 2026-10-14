@@ -1,5 +1,6 @@
 package atrium.features.automations
 
+import atrium.app.AdminTab
 import atrium.app.Command
 import atrium.app.Feature
 import atrium.app.RouteDef
@@ -42,6 +43,10 @@ object AutomationsFeature : Feature {
                 permission = PERMISSION,
             ),
         )
+
+    /** Admin › Automations: the limits (per person, minimum interval, pausing, time limit, history). */
+    override val adminTabs =
+        listOf(AdminTab("automations", "Automations", IconName.Clock, AutomationsAdminTab, order = 60, feature = FEATURE))
 
     override val sidebarEntries =
         listOf(

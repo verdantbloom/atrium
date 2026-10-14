@@ -138,6 +138,11 @@ a.automations-row-title:hover .automations-row-name { text-decoration: underline
 .automations-preview-errors { display: flex; flex-direction: column; gap: 4px; }
 .automations-preview-errors p { margin: 0; }
 
+/* ---- admin › automations ---- */
+.automations-admin { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
+.automations-admin .ui-page-title, .automations-admin .ui-page-sub { margin: 0; overflow-wrap: anywhere; }
+.automations-admin-form { display: flex; flex-direction: column; gap: var(--sp-4); min-width: 0; }
+
 @media (max-width: 760px) {
   .automations-row-actions { margin-left: 0; width: 100%; justify-content: flex-end; }
   .automations-run-actions { margin-left: 0; }
