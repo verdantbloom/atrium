@@ -340,7 +340,18 @@ val DatabaseSection =
                     }
                 }
             }
-            if (dbExport) {
+            if (!dbExport) {
+                Section {
+                    title = t("admin-settings.db.title", "Database copy")
+                    testId = "as-db"
+                    note(
+                        t(
+                            "admin-settings.db.unavailable",
+                            "Not offered by this server: it uses PostgreSQL (back it up with pg_dump), or the download is turned off in its environment.",
+                        ),
+                    )
+                }
+            } else {
                 Section {
                     title = t("admin-settings.db.title", "Database copy")
                     description =

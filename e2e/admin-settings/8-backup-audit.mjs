@@ -62,6 +62,7 @@ try {
   await signIn(s);
 
   let plainFile;
+  let offered = false;
   await s.step('ADMIN-32 a backup with secrets in clear', async () => {
     await openSection(s, 'backup');
     plainFile = await download(() => click(s, '[data-testid="as-backup-export-run"]'));
@@ -125,17 +126,27 @@ try {
     if (unchanged < 1) throw new Error('no unchanged section in the preview');
   });
 
-  await s.step('ADMIN-38 the SQLite database downloads as a database file', async () => {
-    const f = await download(() => click(s, '[data-testid="as-db-download"]'));
-    const head = fs.readFileSync(f).subarray(0, 16).toString('latin1');
-    if (!head.startsWith('SQLite format 3')) throw new Error(`not SQLite: ${JSON.stringify(head)}`);
+  await s.step('ADMIN-38 the database download: a SQLite file, or a note where the server does not offer it', async () => {
+    offered = (await (await fetch(`${s.BASE}/api/v1/instance`)).json()).features.database_export;
+    const r = await seed.call('POST', '/api/v1/admin/database/export', undefined, undefined, { raw: true }).then(() => 200, (e) => e);
+    if (offered) {
+      const f = await download(() => click(s, '[data-testid="as-db-download"]'));
+      const head = fs.readFileSync(f).subarray(0, 16).toString('latin1');
+      if (!head.startsWith('SQLite format 3')) throw new Error(`not SQLite: ${JSON.stringify(head)}`);
+    } else {
+      // Postgres: the server answers 409 admin.database_not_sqlite and the page says why there is no button
+      if (r.status !== 409 || r.code !== 'admin.database_not_sqlite') throw new Error(`export on Postgres: ${r.status} ${r.code}`);
+      await waitFor(() => page.$eval('[data-testid="as-db"]', (e) => /PostgreSQL/.test(e.innerText)), { what: 'the note' });
+      if (await page.$('[data-testid="as-db-download"]')) throw new Error('a download button although it is not offered');
+    }
   });
 
   await s.step('PLAT-15 the audit log: settings changes, exports and imports, filtered by action', async () => {
     await openSection(s, 'audit');
     await page.waitForSelector('[data-testid="as-audit-entry"]');
     const actions = await page.$$eval('[data-testid="as-audit-entry"]', (es) => es.map((e) => e.dataset.action));
-    for (const a of ['settings.changed', 'settings.exported', 'settings.imported', 'database.exported']) if (!actions.includes(a)) throw new Error(`no ${a} in ${actions}`);
+    const expected = ['settings.changed', 'settings.exported', 'settings.imported', ...(offered ? ['database.exported'] : [])];
+    for (const a of expected) if (!actions.includes(a)) throw new Error(`no ${a} in ${actions}`);
     await fill(s, 'as-audit-action', 'settings.changed');
     await waitFor(async () => {
       const shown = await page.$$eval('[data-testid="as-audit-entry"]', (es) => es.map((e) => e.dataset.action));
