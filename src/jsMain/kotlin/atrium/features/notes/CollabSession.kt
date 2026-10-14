@@ -1,157 +1,198 @@
 package atrium.features.notes
 
-import atrium.core.api.ApiError
-import atrium.core.api.SessionUser
-import atrium.core.api.arr
-import atrium.core.api.jsonObject
-import atrium.core.api.obj
-import atrium.core.api.str
-import atrium.core.auth.Session
 import atrium.core.js.YDoc
 import atrium.core.js.YText
 import atrium.core.js.YjsModule
+import atrium.core.js.browser
+import atrium.core.js.clearTimeout
 import atrium.core.js.newDoc
-import atrium.core.socket.Socket
-import atrium.core.socket.SocketStatus
+import atrium.core.js.setTimeout
+import atrium.core.realtime.NoteChangedData
+import atrium.core.realtime.Realtime
+import atrium.core.realtime.RealtimeEvent
+import atrium.core.realtime.RealtimeEvents
+import atrium.core.realtime.RealtimeStatus
+import atrium.core.realtime.YjsAwarenessData
+import atrium.core.realtime.YjsErrorData
+import atrium.core.realtime.YjsSavedData
+import atrium.core.realtime.YjsSyncData
+import atrium.core.server.ApiProblem
+import atrium.core.server.Me
+import atrium.core.server.Server
 import atrium.core.state.AppScope
 import atrium.core.state.Store
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.await
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.intOrNull
-import kotlin.js.Date
-
-/** Someone else with the note open (from their awareness state). */
-data class NotePeer(
-    /** Yjs client ids are unsigned 32-bit: kept as a JS number (an Int would wrap). */
-    val clientId: Double,
-    val userId: String,
-    val name: String,
-    val color: String,
-)
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlin.js.Promise
 
 /** What the editor shows about the live session. */
 data class CollabState(
+    val canWrite: Boolean,
+    /** The handshake finished on the current connection (step 2 arrived). */
     val joined: Boolean = false,
-    val save: SaveState = SaveState.Loading,
+    val save: SaveState = SaveState.Connecting,
     val peers: List<NotePeer> = emptyList(),
-    /** Bumped when the document is replaced (after a reconnect into a different history): the editor rebinds. */
-    val generation: Int = 0,
-    /** The title from the latest note event (renamed in another tab), with its `updated_at`. */
-    val remoteTitle: Pair<String, Long>? = null,
-    /** The latest note event's sharing (changed in another tab). */
-    val remoteGrants: List<AccessGrant>? = null,
-    /** Set when the note was deleted or access was lost while open. */
-    val gone: Boolean = false,
+    /** "<name> left", shown for a few seconds. */
+    val left: String? = null,
+    val gone: GoneReason? = null,
+    /** Why the last change was refused (`update_too_large`, `document_too_large`), if it was. */
+    val failure: String? = null,
 )
 
 /**
- * The live editing session of one note: a Yjs document whose text is shared with everyone who has the note open,
- * over the server's `ydoc:*` socket events (contract/socket.md), plus awareness (who is here, their cursors).
+ * The live editing session of one note (features/notes.md, "Realtime protocol for notes"): a Yjs document whose
+ * `Y.Text` `content` is shared with everyone who has the note open, synced over the `note:<id>` topic of the realtime
+ * socket, plus awareness (who is here, their cursors).
  *
- * - On join the server sends the merged document. An empty one is seeded with the note's saved text under a fixed
- *   client id ([NotesLogic.seedClientId]), so tabs that seed at the same time produce the same item, not two copies.
- * - Local edits are sent as updates with a `data` snapshot; the server saves the snapshot 0.5 s later. The save
- *   indicator turns to "Saved" once a read of the note shows that text (or the REST fallback saved it).
- * - After a reconnect the document is joined again; local edits made offline are merged (or, if the server's
- *   document has a different history, re-applied as one edit on top of it).
- * - `events:note` (renames, sharing, edits made outside the session) reaches the tab through `join-note`.
+ * - Joining: the server sends its state vector (`step1`); we answer with what it lacks (`step2`, our offline edits)
+ *   and our own state vector, and it sends what we lack (`step2`). Then we are "Saved" / "Live (read-only)".
+ *   The server seeds new notes; the client never inserts saved text into the document (rule 6).
+ * - Local edits are batched (every [BATCH_MS]) into one `update` with a `ref`; "Saving…" until the server answers
+ *   `yjs.saved` for every ref. Refused updates stay in the document and go again on the next resync.
+ * - Offline the document stays here ("Offline: changes are kept here"); after a reconnect the handshake runs again
+ *   and delivers them. While the socket can't be used but the server can, changes go over HTTP
+ *   (`POST`/`GET /notes/{id}/yjs`).
+ * - `note.deleted` and `note.access_revoked` end the session ("Gone"); `note.changed` goes to [onChanged].
  */
 class CollabSession(
     val noteId: String,
-    seedMarkdown: String,
-    val canWrite: Boolean,
-    private val me: SessionUser,
+    canWrite: Boolean,
+    private val me: Me,
     private val y: YjsModule,
     private val awarenessModule: dynamic,
+    /** `note.changed` (title, access or an outside edit changed). */
+    private val onChanged: (NoteChangedData) -> Unit,
+    /** The server refused a change as read-only: the page refetches the note to learn the new access. */
+    private val onAccessCheck: () -> Unit,
 ) {
-    val documentId = NotesLogic.documentId(noteId)
-    val state = Store(CollabState(save = if (canWrite) SaveState.Loading else SaveState.ReadOnly))
+    val topic = NotesLogic.topic(noteId)
+    val state = Store(CollabState(canWrite = canWrite))
 
-    var doc: YDoc = y.newDoc()
-        private set
-    var text: YText = doc.getText(TEXT_NAME)
-        private set
-    var awareness: dynamic = newAwareness(doc)
-        private set
+    val doc: YDoc = y.newDoc()
+    val text: YText = doc.getText(TEXT_NAME)
+    val awareness: dynamic = newAwareness(doc)
 
-    private var seedText = seedMarkdown
-    private val color = NotesLogic.colorFor(me.id)
-    private val unsubscribers = mutableListOf<() -> Unit>()
-    private var sessions: List<String> = emptyList()
-    private var lastTraffic = 0.0
-    private var dirtyOffline = false
-    private var everJoined = false
-    private var joinedSid: String? = null
-    private var verifyJob: Job? = null
+    private var canWrite = canWrite
+    private var joined = false
     private var stopped = false
     private var discarded = false
-    private val docUpdateHandler: (dynamic, dynamic) -> Unit = { update, origin -> onLocalUpdate(update, origin) }
+    private var httpSynced = false
+
+    /** Local updates not sent yet (batched, or waiting for the connection). */
+    private val outbox = mutableListOf<dynamic>()
+
+    /** Sent updates by ref, until `yjs.saved`. */
+    private val unconfirmed = LinkedHashMap<String, dynamic>()
+    private var refs = 0
+
+    /** The server's state vector as last told (handshake or HTTP): what to diff against for the server. */
+    private var serverVector: dynamic = null
+    private var flushTimer: Int? = null
+    private var awarenessTimer: Int? = null
+    private var leftTimer: Int? = null
+    private var fallback: Job? = null
+    private var resyncJob: Job? = null
+    private val offs = mutableListOf<() -> Unit>()
+    private val docHandler: (dynamic, dynamic) -> Unit = { update, origin -> onDocUpdate(update, origin) }
+    private val onlineHandler: (dynamic) -> Unit = {
+        // Frames may have been lost while the browser was offline even if the socket survived: resync both ways.
+        if (joined && Realtime.connected) resync(0) else startFallback()
+        refresh()
+    }
+    private val offlineHandler: (dynamic) -> Unit = { refresh() }
 
     fun start() {
-        listen("ydoc:document:state") { onState(it) }
-        listen("ydoc:document:update") { onRemoteUpdate(it) }
-        listen("ydoc:awareness:update") { onRemoteAwareness(it) }
-        listen("ydoc:user:joined") { onUserJoined(it) }
-        listen("ydoc:user:left") { onUserLeft(it) }
-        listen("events:note") { onNoteEvent(it) }
-        unsubscribers += Socket.subscribe { status -> onSocketStatus(status) }
-        bindDoc()
-        if (Socket.value == SocketStatus.Connected) join() else markOfflineIfNeeded()
+        doc.on("update", docHandler)
+        awareness.setLocalStateField("user", localUser())
+        awareness.on("change", { changes: dynamic, origin: dynamic -> onAwarenessChange(changes, origin) })
+        awareness.on("update", { _: dynamic, origin: dynamic -> if (origin == LOCAL) scheduleAwareness() })
+        offs += Realtime.subscribe(topic) { e -> if (!stopped) onEvent(e) }
+        offs +=
+            Realtime.onTopicEnded { ended ->
+                if (ended.topic != topic || stopped) return@onTopicEnded
+                when (ended.reason) {
+                    "deleted" -> {
+                        end(GoneReason.Deleted)
+                    }
+
+                    "not_found", "forbidden", "access_revoked", "feature_disabled" -> {
+                        end(GoneReason.Revoked)
+                    }
+
+                    else -> {}
+                }
+            }
+        offs += Realtime.subscribe { st -> if (!stopped) onStatus(st.status) }
+        browser.addEventListener("online", onlineHandler)
+        browser.addEventListener("offline", offlineHandler)
+        if (!Realtime.connected) onStatus(Realtime.value.status)
+        refresh()
     }
 
     fun stop() {
         if (stopped) return
         stopped = true
-        verifyJob?.cancel()
-        for (u in unsubscribers) u()
-        unsubscribers.clear()
-        if (Socket.value == SocketStatus.Connected && joinedSid != null) {
-            awarenessModule.removeAwarenessStates(awareness, arrayOf(doc.clientID), "local")
-            Socket.emit("ydoc:document:leave", jsonObject("document_id" to documentId, "user_id" to me.id))
+        flushTimer?.let { clearTimeout(it) }
+        awarenessTimer?.let { clearTimeout(it) }
+        leftTimer?.let { clearTimeout(it) }
+        fallback?.cancel()
+        resyncJob?.cancel()
+        browser.removeEventListener("online", onlineHandler)
+        browser.removeEventListener("offline", offlineHandler)
+        if (canWrite && joined && Realtime.connected && !browserOffline()) sendOutbox()
+        // What the server may not have yet is kept and sent over HTTP (safe to repeat if it arrives meanwhile).
+        if (canWrite && !discarded && state.value.gone == null && (outbox.isNotEmpty() || unconfirmed.isNotEmpty())) {
+            val missing = if (serverVector != null) y.encodeStateAsUpdate(doc, serverVector) else y.encodeStateAsUpdate(doc)
+            if (!NotesLogic.isEmptyUpdate(bytesOf(missing))) NotesOutbox.keep(noteId, missing, y)
         }
-        // Edits that never reached the server (offline, or not yet confirmed) are saved over REST.
-        val pending =
-            canWrite && !discarded && (dirtyOffline || state.value.save == SaveState.Saving || state.value.save == SaveState.Offline)
-        val markdown = text.toString()
-        unbindDoc()
+        if (joined && Realtime.connected) {
+            awarenessModule.removeAwarenessStates(awareness, arrayOf(doc.clientID), LOCAL)
+            publishAwareness()
+        }
+        for (off in offs) off()
+        offs.clear()
+        doc.off("update", docHandler)
         undo?.destroy()
         awareness.destroy()
         doc.destroy()
-        if (pending) {
-            AppScope.launch {
-                // The server saves the last snapshot 0.5 s after it arrives: only write if that didn't happen.
-                delay(VERIFY_DELAY_MS)
-                try {
-                    val current = NotesApi.get(noteId)
-                    if (NotesLogic.markdownOf(current.data) != markdown) NotesApi.save(noteId, current.title, markdown)
-                } catch (_: ApiError) {
-                }
-            }
+    }
+
+    /** Don't keep anything on [stop] (the note is being deleted). */
+    fun discard() {
+        discarded = true
+    }
+
+    /** The account's access changed (refetched note): readers stop sending, writers start. */
+    fun setCanWrite(value: Boolean) {
+        if (value == canWrite) return
+        canWrite = value
+        if (!value) {
+            outbox.clear()
+            unconfirmed.clear()
         }
+        state.update { it.copy(canWrite = value) }
+        refresh()
     }
 
     private var undo: dynamic = null
-    private var undoGeneration = -1
 
-    /** The undo manager of the current document (only your own edits are undone). */
+    /** The undo manager (only your own edits are undone; the server has no undo). */
     fun undoManager(): dynamic {
-        val generation = state.value.generation
-        if (undo == null || undoGeneration != generation) {
-            undo?.destroy()
+        if (undo == null) {
             val ctor = y.asDynamic().UndoManager
             val t = text
             undo = js("new ctor(t)")
-            undoGeneration = generation
         }
         return undo
     }
 
-    /** Remote cursors and the presence list read the local user from here. */
+    /** Remote cursors and the presence list read the local user from here (`user.id` must be ours: the server checks). */
     fun localUser(): dynamic {
+        val color = NotesLogic.colorFor(me.id)
         val u = js("({})")
         u.id = me.id
         u.name = me.name.ifBlank { me.email }
@@ -160,400 +201,388 @@ class CollabSession(
         return u
     }
 
-    // ---- socket ------------------------------------------------------------------------------------------------
-
-    private fun listen(
-        event: String,
-        handler: (JsonElement) -> Unit,
+    /** Replace `[from, to)` of the text with [insert] as one local change (undoable, sent like typing). */
+    fun replaceRange(
+        from: Int,
+        to: Int,
+        insert: String,
     ) {
-        unsubscribers += Socket.on(event) { if (!stopped) handler(it) }
+        doc.asDynamic().transact({
+            if (to > from) text.delete(from, to - from)
+            if (insert.isNotEmpty()) text.insert(from, insert)
+        })
     }
 
-    private fun join() {
-        val token = Session.token ?: return
-        joinedSid = Socket.id
-        Socket.emit("join-note", jsonObject("note_id" to noteId, "auth" to jsonObject("token" to token)))
-        Socket.emit(
-            "ydoc:document:join",
-            jsonObject("document_id" to documentId, "user_id" to me.id, "user_name" to me.name, "user_color" to color),
-        )
+    /**
+     * The editor's selection when it last lost focus, as positions that follow edits (null: nothing selected). AI help
+     * reads it: clicking outside the editor collapses the editor's own selection right after.
+     */
+    var lastSelection: Pair<dynamic, dynamic>? = null
+        private set
+
+    fun rememberSelection(
+        from: Int,
+        to: Int,
+    ) {
+        lastSelection = if (to > from) Pair(anchor(from), anchor(to)) else null
     }
 
-    private fun onSocketStatus(status: SocketStatus) {
-        if (stopped) return
-        if (status == SocketStatus.Connected) {
-            if (Socket.id != joinedSid) {
-                state.update { it.copy(joined = false) }
-                // Next tick: the shell's `user-join` for this connection goes out first.
-                AppScope.launch { if (!stopped && Socket.value == SocketStatus.Connected && Socket.id != joinedSid) join() }
-            }
-        } else {
-            joinedSid = null
+    /** A position that follows concurrent edits (for an AI suggestion applied later). */
+    fun anchor(index: Int): dynamic = y.asDynamic().createRelativePositionFromTypeIndex(text, index)
+
+    /** Where an [anchor] is now, or null if its text was deleted. */
+    fun indexOf(anchor: dynamic): Int? {
+        val abs = y.asDynamic().createAbsolutePositionFromRelativePosition(anchor, doc) ?: return null
+        return abs.index.unsafeCast<Int>()
+    }
+
+    // ---- the socket --------------------------------------------------------------------------------------------
+
+    private fun onStatus(status: RealtimeStatus) {
+        if (status == RealtimeStatus.Connected) {
+            // The handshake starts with the server's step 1 once the subscription is sent again.
+            fallback?.cancel()
+            fallback = null
+            return
+        }
+        if (joined) {
+            joined = false
             dropRemoteAwareness()
-            state.update { it.copy(joined = false, peers = emptyList()) }
-            markOfflineIfNeeded()
         }
+        httpSynced = false
+        if (status == RealtimeStatus.Offline) startFallback()
+        refresh()
     }
 
-    private fun markOfflineIfNeeded() {
-        if (canWrite && (dirtyOffline || state.value.save == SaveState.Saving)) {
-            dirtyOffline = true
-            state.update { it.copy(save = SaveState.Offline) }
-        }
-    }
-
-    private fun refreshSessions() {
-        if (Socket.value == SocketStatus.Connected) Socket.emit("ydoc:document:state", jsonObject("document_id" to documentId))
-    }
-
-    private fun onState(payload: JsonElement) {
-        val o = payload.obj ?: return
-        if (o["document_id"].str != documentId) return
-        sessions = o["sessions"].arr?.mapNotNull { it.str }.orEmpty()
-        val bytes = toBytes(o["state"])
-        val serverEmpty = isEmptyUpdate(bytes)
-        if (state.value.joined) {
-            // A refresh (after someone joined or left): applying the merged state again changes nothing new.
-            if (!serverEmpty) y.applyUpdate(doc, bytes, REMOTE)
-            return
-        }
-        lastTraffic = Date.now()
-        if (!everJoined) {
-            everJoined = true
-            if (serverEmpty) {
-                seed()
-            } else {
-                y.applyUpdate(doc, bytes, REMOTE)
+    private fun onEvent(e: RealtimeEvent) {
+        when (e.event) {
+            RealtimeEvents.YjsSync.name -> {
+                onSync(e.decode(YjsSyncData.serializer()))
             }
-        } else {
-            rejoin(bytes, serverEmpty)
-        }
-        state.update {
-            it.copy(
-                joined = true,
-                save =
-                    when {
-                        !canWrite -> SaveState.ReadOnly
-                        it.save == SaveState.Offline || it.save == SaveState.Saving -> SaveState.Saving
-                        else -> SaveState.Saved
-                    },
-            )
-        }
-        if (dirtyOffline) {
-            dirtyOffline = false
-            scheduleVerify()
-        }
-        broadcastAwareness()
-        refreshPeers()
-    }
 
-    /** First tab on an empty document: write the saved text under the shared seed client id. */
-    private fun seed() {
-        if (seedText.isEmpty()) return
-        val seedDoc = y.newDoc()
-        seedDoc.asDynamic().clientID = NotesLogic.seedClientId(seedText)
-        seedDoc.getText(TEXT_NAME).insert(0, seedText)
-        val update = y.encodeStateAsUpdate(seedDoc)
-        seedDoc.destroy()
-        y.applyUpdate(doc, update, SEED)
-        if (canWrite) sendUpdate(update, withSnapshot = false)
-    }
-
-    /** Joined again after a reconnect: merge with the server's document. */
-    private fun rejoin(
-        serverState: dynamic,
-        serverEmpty: Boolean,
-    ) {
-        val local = text.toString()
-        if (serverEmpty) {
-            if (canWrite) {
-                // The document was dropped while everyone was away: our copy (with any offline edits) becomes it again.
-                if (local.isNotEmpty()) sendUpdate(y.encodeStateAsUpdate(doc), withSnapshot = true)
-            } else {
-                // A reader can't send its copy; the next writer seeds from the saved text. Start over from that text
-                // (the same seed, so it merges with theirs instead of doubling).
-                AppScope.launch {
-                    val saved =
-                        try {
-                            NotesLogic.markdownOf(NotesApi.get(noteId).data)
-                        } catch (_: ApiError) {
-                            local
-                        }
-                    if (stopped) return@launch
-                    seedText = saved
-                    resetDoc()
-                    seed()
-                    state.update { it.copy(generation = it.generation + 1) }
-                    refreshSessions()
-                }
+            RealtimeEvents.YjsSaved.name -> {
+                onSaved(e.decode(YjsSavedData.serializer()))
             }
-            return
-        }
-        val serverClients = clientsOf(serverState)
-        val localClients = clientsOf(y.encodeStateAsUpdate(doc))
-        if (localClients.isEmpty() || serverClients.any { it in localClients }) {
-            y.applyUpdate(doc, serverState, REMOTE)
-            if (canWrite && dirtyOffline) sendUpdate(y.encodeStateAsUpdate(doc), withSnapshot = true)
-            return
-        }
-        // A different history (someone seeded it anew while we were away): take theirs, re-apply our text on top.
-        resetDoc()
-        y.applyUpdate(doc, serverState, REMOTE)
-        if (canWrite && dirtyOffline && local != text.toString()) {
-            // Not joined yet (this runs inside the join reply), so send it here rather than as a normal local edit.
-            applyText(local, REAPPLY)
-            sendUpdate(y.encodeStateAsUpdate(doc), withSnapshot = true)
-        }
-        state.update { it.copy(generation = it.generation + 1) }
-    }
 
-    /** Replace the document (and its awareness) with an empty one; the editor rebinds on the generation bump. */
-    private fun resetDoc() {
-        unbindDoc()
-        awarenessModule.removeAwarenessStates(awareness, arrayOf(doc.clientID), "local")
-        awareness.destroy()
-        doc.destroy()
-        doc = y.newDoc()
-        text = doc.getText(TEXT_NAME)
-        awareness = newAwareness(doc)
-        bindDoc()
-    }
+            RealtimeEvents.YjsError.name -> {
+                onError(e.decode(YjsErrorData.serializer()))
+            }
 
-    private fun onRemoteUpdate(payload: JsonElement) {
-        val o = payload.obj ?: return
-        if (o["document_id"].str != documentId) return
-        if (o["socket_id"].str != null && o["socket_id"].str == Socket.id) return
-        val bytes = toBytes(o["update"])
-        if (bytes.length.unsafeCast<Int>() == 0) return
-        lastTraffic = Date.now()
-        try {
-            y.applyUpdate(doc, bytes, REMOTE)
-        } catch (_: Throwable) {
-            // An update we can't read: ask for the whole document instead.
-            refreshSessions()
-        }
-        // Someone else's edit since our last snapshot: their snapshot is the one the server saves.
-        if (state.value.save == SaveState.Saving) scheduleVerify()
-    }
+            RealtimeEvents.YjsAwareness.name -> {
+                applyRemoteAwareness(e.decode(YjsAwarenessData.serializer()).payload)
+            }
 
-    private fun onRemoteAwareness(payload: JsonElement) {
-        val o = payload.obj ?: return
-        if (o["document_id"].str != documentId) return
-        try {
-            awarenessModule.applyAwarenessUpdate(awareness, toBytes(o["update"]), "remote")
-        } catch (_: Throwable) {
+            RealtimeEvents.NoteChanged.name -> {
+                onChanged(e.decode(NoteChangedData.serializer()))
+            }
+
+            RealtimeEvents.NoteDeleted.name -> {
+                end(GoneReason.Deleted)
+            }
+
+            RealtimeEvents.NoteAccessRevoked.name -> {
+                end(GoneReason.Revoked)
+            }
+
+            else -> {}
         }
     }
 
-    private fun onUserJoined(payload: JsonElement) {
-        if (payload.obj?.get("document_id").str != documentId) return
-        // Tell the newcomer who is here (awareness only renews every 15 s), and learn the new session list.
-        broadcastAwareness()
-        refreshSessions()
-    }
-
-    private fun onUserLeft(payload: JsonElement) {
-        val o = payload.obj ?: return
-        if (o["document_id"].str != documentId) return
-        // Their cursor goes now rather than when awareness times out (their other tabs renew within 15 s).
-        val userId = o["user_id"].str
-        val own = doc.clientID
-        val gone = mutableListOf<Double>()
-        awareness.getStates().forEach { value: dynamic, key: dynamic ->
-            val id = key.unsafeCast<Double>()
-            if (id != own && userId != null && value?.user?.id == userId) gone += id
-        }
-        if (gone.isNotEmpty()) awarenessModule.removeAwarenessStates(awareness, gone.toTypedArray(), "left")
-        refreshSessions()
-    }
-
-    private fun onNoteEvent(payload: JsonElement) {
-        val o = payload.obj ?: return
-        if (o["id"].str != noteId) return
-        val event =
+    private fun onSync(d: YjsSyncData) {
+        val payload =
             try {
-                atrium.core.api.ApiJson
-                    .decodeFromJsonElement(Note.serializer(), o)
+                uint8Of(NotesLogic.fromBase64(d.payload))
             } catch (_: Throwable) {
                 return
             }
-        state.update {
-            it.copy(
-                remoteTitle = event.title to event.updatedAt,
-                remoteGrants = if (o.containsKey("access_grants")) event.accessGrants.orEmpty() else it.remoteGrants,
-            )
+        when (d.kind) {
+            "step1" -> {
+                // Handshake step 2 (or a resync): the server tells what it has. Answer with what it lacks, then ask.
+                serverVector = payload
+                unconfirmed.clear()
+                outbox.clear()
+                if (canWrite) {
+                    val missing = y.encodeStateAsUpdate(doc, payload)
+                    if (!NotesLogic.isEmptyUpdate(bytesOf(missing))) send("step2", missing, track = true)
+                }
+                send("step1", y.encodeStateVector(doc), track = false)
+            }
+
+            "step2" -> {
+                apply(payload)
+                if (!joined) {
+                    joined = true
+                    httpSynced = false
+                    fallback?.cancel()
+                    fallback = null
+                    publishAwareness()
+                }
+                refresh()
+            }
+
+            "update" -> {
+                apply(payload)
+            }
         }
-        val md =
-            o["data"]
-                .obj
-                ?.get("content")
-                ?.obj
-                ?.get("md")
-                ?.str ?: return
-        val current = text.toString()
-        if (NotesLogic.shouldApplyExternal(md, current, Date.now() - lastTraffic, NotesLogic.isLeader(Socket.id, sessions), canWrite)) {
-            applyText(md)
+    }
+
+    private fun apply(update: dynamic) {
+        try {
+            y.applyUpdate(doc, update, REMOTE)
+        } catch (_: Throwable) {
+            // An update we can't read: ask for everything we lack instead.
+            resync(0)
         }
     }
 
-    /** Don't save anything on [stop] (the note is being deleted). */
-    fun discard() {
-        discarded = true
-        verifyJob?.cancel()
+    private fun onSaved(d: YjsSavedData) {
+        d.ref?.let { unconfirmed.remove(it) }
+        if (state.value.failure != null && unconfirmed.isEmpty()) state.update { it.copy(failure = null) }
+        refresh()
     }
 
-    /** Mark the session as gone (the note was deleted or access was revoked). */
-    fun markGone() = state.update { it.copy(gone = true) }
+    private fun onError(d: YjsErrorData) {
+        when (d.code) {
+            "read_only" -> {
+                unconfirmed.clear()
+                outbox.clear()
+                onAccessCheck()
+            }
 
-    // ---- document ----------------------------------------------------------------------------------------------
+            "update_too_large", "document_too_large" -> {
+                d.ref?.let { unconfirmed.remove(it) }
+                state.update { it.copy(failure = d.code) }
+            }
 
-    private fun bindDoc() {
-        doc.on("update", docUpdateHandler)
-        awareness.setLocalStateField("user", localUser())
-        awareness.on("change", { _: dynamic, _: dynamic -> refreshPeers() })
-        awareness.on("update", { changes: dynamic, origin: dynamic -> onAwarenessUpdate(changes, origin) })
+            "invalid_awareness" -> {}
+
+            "rate_limited" -> {
+                resync(RATE_LIMIT_WAIT_MS)
+            }
+
+            else -> {
+                resync(0)
+            }
+        }
+        refresh()
     }
 
-    private fun unbindDoc() {
-        doc.off("update", docUpdateHandler)
+    /** Send again what the server hasn't confirmed (after [waitMs]) and ask for what we lack. */
+    private fun resync(waitMs: Long) {
+        resyncJob?.cancel()
+        resyncJob =
+            AppScope.launch {
+                if (waitMs > 0) delay(waitMs)
+                if (stopped || !joined || browserOffline()) return@launch
+                val pending = unconfirmed.values.toList() + outbox
+                unconfirmed.clear()
+                outbox.clear()
+                if (canWrite && pending.isNotEmpty()) send("update", merge(pending), track = true)
+                send("step1", y.encodeStateVector(doc), track = false)
+                refresh()
+            }
     }
 
-    /** Replace the text with [markdown] as one local edit (the smallest change). */
-    private fun applyText(
-        markdown: String,
-        origin: String = LOCAL_REPLACE,
+    private fun send(
+        kind: String,
+        update: dynamic,
+        track: Boolean,
     ) {
-        val change = NotesLogic.diff(text.toString(), markdown) ?: return
-        doc.asDynamic().transact({
-            if (change.remove > 0) text.delete(change.from, change.remove)
-            if (change.insert.isNotEmpty()) text.insert(change.from, change.insert)
-        }, origin)
+        val ref = if (track) NotesLogic.ref(++refs) else null
+        if (ref != null) unconfirmed[ref] = update
+        Realtime.publish(
+            topic,
+            RealtimeEvents.YjsSync.name,
+            buildJsonObject {
+                put("noteId", noteId)
+                put("kind", kind)
+                put("payload", NotesLogic.toBase64(bytesOf(update)))
+                if (ref != null) put("ref", ref)
+            },
+        )
     }
 
-    private fun onLocalUpdate(
+    // ---- local changes -----------------------------------------------------------------------------------------
+
+    private fun onDocUpdate(
         update: dynamic,
         origin: dynamic,
     ) {
-        if (origin == REMOTE || origin == SEED || origin == REAPPLY || stopped) return
-        if (!canWrite) return
-        lastTraffic = Date.now()
-        if (Socket.value != SocketStatus.Connected || !state.value.joined) {
-            dirtyOffline = true
-            state.update { it.copy(save = SaveState.Offline) }
-            return
+        if (origin == REMOTE || stopped || !canWrite) return
+        outbox.add(update)
+        if (flushTimer == null) {
+            flushTimer =
+                setTimeout({
+                    flushTimer = null
+                    if (!stopped && joined && Realtime.connected && !browserOffline()) sendOutbox()
+                    refresh()
+                }, BATCH_MS)
         }
-        sendUpdate(update, withSnapshot = true)
-        state.update { it.copy(save = SaveState.Saving) }
-        scheduleVerify()
+        refresh()
     }
 
-    private fun sendUpdate(
-        update: dynamic,
-        withSnapshot: Boolean,
-    ) {
-        val fields =
-            mutableListOf<Pair<String, Any?>>(
-                "document_id" to documentId,
-                "user_id" to me.id,
-                "socket_id" to Socket.id,
-                "update" to bytesToJson(update),
+    private fun sendOutbox() {
+        if (outbox.isEmpty()) return
+        val merged = merge(outbox.toList())
+        outbox.clear()
+        send("update", merged, track = true)
+    }
+
+    private fun merge(updates: List<dynamic>): dynamic =
+        if (updates.size ==
+            1
+        ) {
+            updates[0]
+        } else {
+            y.asDynamic().mergeUpdates(updates.toTypedArray())
+        }
+
+    private fun refresh() {
+        if (stopped) return
+        val st = state.value
+        val next =
+            NotesLogic.saveState(
+                gone = st.gone != null,
+                canWrite = canWrite,
+                joined = joined,
+                httpSynced = httpSynced,
+                socketDown = Realtime.value.status == RealtimeStatus.Offline,
+                unsaved = outbox.isNotEmpty() || unconfirmed.isNotEmpty(),
+                failed = st.failure != null,
+                browserOffline = browserOffline(),
             )
-        if (withSnapshot) fields += "data" to snapshot()
-        Socket.emit("ydoc:document:update", jsonObject(*fields.toTypedArray()))
+        if (next != st.save || joined != st.joined) state.update { it.copy(save = next, joined = joined) }
     }
 
-    private fun snapshot(): JsonElement = NotesLogic.contentData(text.toString())
+    private fun browserOffline(): Boolean = browser.navigator.onLine == false
+
+    private fun end(reason: GoneReason) {
+        if (state.value.gone != null) return
+        joined = false
+        outbox.clear()
+        unconfirmed.clear()
+        fallback?.cancel()
+        dropRemoteAwareness()
+        state.update { it.copy(gone = reason, peers = emptyList()) }
+        refresh()
+    }
+
+    // ---- HTTP fallback -----------------------------------------------------------------------------------------
 
     /**
-     * Confirm the save: the server writes the last snapshot 0.5 s after it arrives, so read the note back once edits
-     * pause. After a few misses (the socket path failed silently) save over REST instead.
+     * The socket can't be used but the server may be reachable (a proxy without WebSocket upgrades): send pending
+     * changes with `POST /notes/{id}/yjs` and fetch missing ones with `GET …/yjs?stateVector=…`, every few seconds
+     * until the socket is back. Skipped while the browser knows it is offline.
      */
-    private fun scheduleVerify() {
-        verifyJob?.cancel()
-        verifyJob =
+    private fun startFallback() {
+        if (fallback?.isActive == true || stopped || state.value.gone != null) return
+        fallback =
             AppScope.launch {
-                var attempts = 0
-                while (!stopped) {
-                    delay(VERIFY_DELAY_MS)
-                    if (Date.now() - lastTraffic < VERIFY_DELAY_MS - 50) continue
-                    val expected = text.toString()
-                    val saved =
-                        try {
-                            NotesLogic.markdownOf(NotesApi.get(noteId).data)
-                        } catch (e: ApiError) {
-                            if (e.status == 403 || e.status == 404) markGone()
-                            null
-                        }
-                    if (stopped) return@launch
-                    if (saved == expected) {
-                        if (state.value.save == SaveState.Saving) state.update { it.copy(save = SaveState.Saved) }
-                        return@launch
-                    }
-                    if (++attempts >= 3) {
-                        try {
-                            val current = NotesApi.get(noteId)
-                            NotesApi.save(noteId, current.title, text.toString())
-                            state.update { it.copy(save = SaveState.Saved) }
-                        } catch (_: ApiError) {
-                            state.update { it.copy(save = SaveState.Failed) }
-                        }
-                        return@launch
-                    }
+                while (!stopped && !joined && state.value.gone == null) {
+                    if (Realtime.value.status == RealtimeStatus.Offline && browser.navigator.onLine != false) httpSync()
+                    delay(FALLBACK_EVERY_MS)
                 }
             }
+    }
+
+    private suspend fun httpSync() {
+        try {
+            if (canWrite && (outbox.isNotEmpty() || unconfirmed.isNotEmpty())) {
+                val missing = if (serverVector != null) y.encodeStateAsUpdate(doc, serverVector) else y.encodeStateAsUpdate(doc)
+                val sent = outbox.size
+                val result = Server.notes.applyNoteYjsUpdate(noteId, blobOf(missing))
+                if (stopped || joined) return
+                repeat(sent) { outbox.removeAt(0) }
+                unconfirmed.clear()
+                serverVector = uint8Of(NotesLogic.fromBase64(result.stateVector))
+            }
+            val ours = NotesLogic.toBase64Url(bytesOf(y.encodeStateVector(doc)))
+            val answer = Server.notes.getNoteYjsState(noteId, stateVector = ours)
+            val blob: dynamic = answer.blob()
+            val buffer = blob.arrayBuffer().unsafeCast<Promise<dynamic>>().await()
+            if (stopped || joined) return
+            val bytes = js("new Uint8Array(buffer)")
+            if (bytes.length.unsafeCast<Int>() > 0) apply(bytes)
+            answer.header("Atrium-Yjs-State-Vector")?.let { sv -> serverVector = uint8Of(NotesLogic.fromBase64(sv)) }
+            httpSynced = true
+        } catch (e: ApiProblem) {
+            httpSynced = false
+            if (e.status == 404) end(GoneReason.Revoked)
+            if (e.status == 403 && !notesOff(e)) onAccessCheck()
+        }
+        refresh()
     }
 
     // ---- awareness ---------------------------------------------------------------------------------------------
 
-    private fun onAwarenessUpdate(
-        changes: dynamic,
-        origin: dynamic,
-    ) {
-        if (origin != "local" || Socket.value != SocketStatus.Connected || !state.value.joined) return
-        val changed = changes.added.concat(changes.updated).concat(changes.removed)
-        val update = awarenessModule.encodeAwarenessUpdate(awareness, changed)
-        Socket.emit("ydoc:awareness:update", jsonObject("document_id" to documentId, "user_id" to me.id, "update" to bytesToJson(update)))
+    private fun scheduleAwareness() {
+        if (awarenessTimer != null) return
+        awarenessTimer =
+            setTimeout({
+                awarenessTimer = null
+                if (!stopped) publishAwareness()
+            }, AWARENESS_MS)
     }
 
-    /** Offline: other people's cursors are stale (they come back when they renew after we rejoin). */
+    private fun publishAwareness() {
+        if (!joined || !Realtime.connected) return
+        val update = awarenessModule.encodeAwarenessUpdate(awareness, arrayOf(doc.clientID))
+        Realtime.publish(
+            topic,
+            RealtimeEvents.YjsAwareness.name,
+            buildJsonObject {
+                put("noteId", noteId)
+                put("payload", NotesLogic.toBase64(bytesOf(update)))
+            },
+        )
+    }
+
+    private fun applyRemoteAwareness(payload: String) {
+        try {
+            awarenessModule.applyAwarenessUpdate(awareness, uint8Of(NotesLogic.fromBase64(payload)), REMOTE)
+        } catch (_: Throwable) {
+        }
+    }
+
+    /** Offline: other people's cursors are stale (the server sends the current ones when we join again). */
     private fun dropRemoteAwareness() {
         val own = doc.clientID
         val others = mutableListOf<Double>()
         awareness.getStates().forEach { _: dynamic, key: dynamic ->
-            if (key.unsafeCast<Double>() !=
-                own
-            ) {
-                others += key.unsafeCast<Double>()
-            }
+            val id = key.unsafeCast<Double>()
+            if (id != own) others += id
         }
-        if (others.isNotEmpty()) awarenessModule.removeAwarenessStates(awareness, others.toTypedArray(), "offline")
+        if (others.isNotEmpty()) awarenessModule.removeAwarenessStates(awareness, others.toTypedArray(), OFFLINE)
     }
 
-    private fun broadcastAwareness() {
-        if (Socket.value != SocketStatus.Connected) return
-        val update = awarenessModule.encodeAwarenessUpdate(awareness, arrayOf(doc.clientID))
-        Socket.emit("ydoc:awareness:update", jsonObject("document_id" to documentId, "user_id" to me.id, "update" to bytesToJson(update)))
-    }
-
-    private fun refreshPeers() {
-        val peers = mutableListOf<NotePeer>()
-        val states = awareness.getStates()
-        val own = doc.clientID
-        states.forEach { value: dynamic, key: dynamic ->
-            val clientId = key.unsafeCast<Double>()
+    private fun onAwarenessChange(
+        @Suppress("UNUSED_PARAMETER") changes: dynamic,
+        origin: dynamic,
+    ) {
+        if (stopped) return
+        val before = state.value.peers
+        val states = mutableListOf<NotePeer>()
+        awareness.getStates().forEach { value: dynamic, key: dynamic ->
             val user = value?.user
-            if (clientId != own && user != null) {
-                peers +=
+            if (user != null) {
+                states +=
                     NotePeer(
-                        clientId,
+                        key.unsafeCast<Double>(),
                         (user.id as? String) ?: "",
                         (user.name as? String) ?: "Someone",
                         (user.color as? String) ?: NotesLogic.cursorColors[0],
                     )
             }
         }
-        val distinct = peers.distinctBy { it.userId.ifEmpty { "c${it.clientId}" } }.sortedBy { it.name.lowercase() }
-        if (distinct != state.value.peers) state.update { it.copy(peers = distinct) }
+        val peers = NotesLogic.peersOf(states, doc.clientID)
+        val gone = if (origin == REMOTE) NotesLogic.leftNames(before, peers) else emptyList()
+        if (peers != before || gone.isNotEmpty()) {
+            state.update { it.copy(peers = peers, left = if (gone.isNotEmpty()) "${gone.joinToString(", ")} left" else it.left) }
+        }
+        if (gone.isNotEmpty()) {
+            leftTimer?.let { clearTimeout(it) }
+            leftTimer = setTimeout({ if (!stopped) state.update { it.copy(left = null) } }, LEFT_NOTICE_MS)
+        }
     }
 
     private fun newAwareness(d: YDoc): dynamic {
@@ -562,44 +591,21 @@ class CollabSession(
     }
 
     companion object {
-        /** The name of the shared text in the Yjs document. */
-        const val TEXT_NAME = "markdown"
+        /** The document's one root type (rule 5). */
+        const val TEXT_NAME = "content"
 
-        /** Transaction origins: updates applied from the server, and the initial seed (neither is sent back). */
+        /** Transaction and awareness origins: from the server (never sent back), ours, and dropped while offline. */
         const val REMOTE = "atrium-remote"
-        const val SEED = "atrium-seed"
-        const val LOCAL_REPLACE = "atrium-replace"
-        const val REAPPLY = "atrium-reapply"
-        private const val VERIFY_DELAY_MS = 1500L
+        const val LOCAL = "local"
+        const val OFFLINE = "atrium-offline"
 
-        fun toBytes(value: JsonElement?): dynamic {
-            val list = value.arr?.map { (it as? JsonPrimitive)?.intOrNull ?: 0 }.orEmpty()
-            val array = list.toTypedArray()
-            return js("new Uint8Array(array)")
-        }
+        /** Keystrokes are sent together every this many ms (the server takes at most 60 sync frames a second). */
+        const val BATCH_MS = 80
 
-        fun bytesToJson(bytes: dynamic): JsonArray {
-            val n = bytes.length.unsafeCast<Int>()
-            return JsonArray(List(n) { JsonPrimitive(bytes[it].unsafeCast<Int>()) })
-        }
-
-        /** `[0, 0]` (no structs, no deletes) is how the server sends an empty document. */
-        fun isEmptyUpdate(bytes: dynamic): Boolean {
-            val n = bytes.length.unsafeCast<Int>()
-            if (n == 0) return true
-            for (i in 0 until n) if (bytes[i].unsafeCast<Int>() != 0) return false
-            return true
-        }
-    }
-
-    /** The client ids that wrote into an update (its state vector's keys). */
-    private fun clientsOf(update: dynamic): Set<Double> {
-        val out = HashSet<Double>()
-        try {
-            val sv = y.asDynamic().decodeStateVector(y.asDynamic().encodeStateVectorFromUpdate(update))
-            sv.forEach { _: dynamic, key: dynamic -> out += key.unsafeCast<Double>() }
-        } catch (_: Throwable) {
-        }
-        return out
+        /** Cursor moves at most every this many ms (the server drops awareness frames over 20 a second). */
+        const val AWARENESS_MS = 120
+        const val RATE_LIMIT_WAIT_MS = 2000L
+        const val FALLBACK_EVERY_MS = 4000L
+        const val LEFT_NOTICE_MS = 5000
     }
 }
