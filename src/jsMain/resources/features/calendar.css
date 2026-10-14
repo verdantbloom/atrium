@@ -175,6 +175,11 @@
 .calendar-color-custom { display: inline-flex; }
 .calendar-color-custom input { width: 34px; height: 28px; padding: 0; border: 1px solid var(--line-2); border-radius: var(--radius-sm); background: transparent; cursor: pointer; }
 .calendar-file { color: var(--ink-2); font: inherit; font-size: var(--fs-sm); max-width: 100%; }
+.calendar-file::file-selector-button {
+  margin-right: var(--sp-2); padding: 5px 12px; border: 1px solid var(--line-2); border-radius: var(--radius-sm);
+  background: var(--raise); color: var(--ink); font: inherit; cursor: pointer;
+}
+.calendar-file::file-selector-button:hover { background: var(--hover); }
 .calendar-import-result p { margin: 0 0 var(--sp-2); }
 .calendar-import-errors { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-sm); color: var(--ink-2); overflow-wrap: anywhere; }
 .calendar-import-code { color: var(--warn); }
