@@ -233,7 +233,7 @@ object KnowledgeLogic {
             if (field == "access.everyone") {
                 out[-1] = msg
             } else {
-                Regex("^access\\.grants\\[(\\d+)]").find(field)?.let { m -> out[m.groupValues[1].toInt()] = msg }
+                Regex("^access\\.grants\\[(\\d+)\\]").find(field)?.let { m -> out[m.groupValues[1].toInt()] = msg }
             }
         }
         return out
