@@ -1,16 +1,16 @@
 package atrium.features.share
 
 import atrium.app.TopBarItemProps
-import atrium.core.api.ApiError
-import atrium.core.api.Chat
-import atrium.core.api.ChatsApi
-import atrium.core.auth.Session
 import atrium.core.format.Format
 import atrium.core.js.browser
 import atrium.core.nav.Nav
+import atrium.core.server.ApiProblem
+import atrium.core.server.Server
+import atrium.core.server.ShareLink
+import atrium.core.server.ShareLinkUpdate
+import atrium.core.session.Auth
 import atrium.core.state.AppScope
 import atrium.core.state.useStore
-import atrium.core.state.useStoreSelect
 import atrium.core.ui.Button
 import atrium.core.ui.ButtonSize
 import atrium.core.ui.ButtonVariant
@@ -20,6 +20,8 @@ import atrium.core.ui.IconName
 import atrium.core.ui.Modal
 import atrium.core.ui.Notice
 import atrium.core.ui.NoticeKind
+import atrium.core.ui.SelectField
+import atrium.core.ui.SelectOption
 import atrium.core.ui.Skeleton
 import atrium.core.ui.Spinner
 import atrium.core.ui.TextField
@@ -98,32 +100,30 @@ external interface ShareDialogProps : Props {
     var onClose: () -> Unit
 }
 
-/** What the dialog knows about the chat's link. */
-private data class LinkState(
-    val chat: Chat,
-    val grants: List<AccessGrant> = emptyList(),
-    /** When the snapshot was taken (epoch seconds), if known. */
-    val snapshotAt: Long? = null,
+/** What the dialog knows: the chat's title and its link (null: not shared). */
+private data class DialogState(
+    val title: String?,
+    val link: ShareLink?,
 )
 
 /**
- * Create, copy, update (re-snapshot) and delete a chat's share link, and choose who can open it. The audience and
- * the people list save as soon as they change.
+ * Create, copy, update (re-snapshot) and delete a chat's share link, and choose who can open it: the audience, the
+ * people and groups of a `people` link, and an expiry. Changes save at once (`PATCH /share-links/{id}`).
  */
 val ShareDialog =
     FC<ShareDialogProps>("ShareDialog") { props ->
-        val user = useStoreSelect(Session) { it.user }
-        val (state, setState) = useState<LinkState?>(null)
+        val auth = useStore(Auth)
+        val (state, setState) = useState<DialogState?>(null)
         val (loadError, setLoadError) = useState<String?>(null)
         val (reload, setReload) = useState(0)
         val (busy, setBusy) = useState<String?>(null)
         val (confirming, setConfirming) = useState(false)
-        val (accessNotice, setAccessNotice) = useState<String?>(null)
+        val (notice, setNotice) = useState<String?>(null)
         val chatId = props.chatId
         // "Create link" goes once the link exists: the focus moves on to "Copy link", the next thing to do.
         val focusCopy = useRef(false)
         useEffect(state) {
-            if (focusCopy.current != true || state?.chat?.shareId == null) return@useEffect
+            if (focusCopy.current != true || state?.link == null) return@useEffect
             focusCopy.current = false
             browser.document.querySelector("[data-testid=\"share-copy\"]")?.focus()
         }
@@ -131,25 +131,27 @@ val ShareDialog =
         useEffect(chatId, reload) {
             setLoadError(null)
             try {
-                val chat = ChatsApi.get(chatId)
-                val shareId = chat.shareId
-                if (shareId == null) {
-                    setState(LinkState(chat))
-                } else {
-                    coroutineScope {
-                        val grants = async { ShareApi.access(chatId) }
-                        val snapshot = async { runCatching { ShareApi.snapshot(shareId).updatedAt }.getOrNull() }
-                        setState(LinkState(chat, grants.await(), snapshot.await()))
-                    }
+                coroutineScope {
+                    val chat = async { Server.chats.getChat(chatId) }
+                    val link =
+                        async {
+                            try {
+                                Server.sharing.getChatShareLink(chatId)
+                            } catch (e: ApiProblem) {
+                                // 404: the chat has no link (yet).
+                                if (e.status == 404) null else throw e
+                            }
+                        }
+                    setState(DialogState(chat.await().title, link.await()))
                 }
-            } catch (e: ApiError) {
-                setLoadError(e.detail)
+            } catch (e: ApiProblem) {
+                setLoadError(e.text)
             }
         }
 
-        val canShare = user?.can("chat", "share") == true
-        val shareId = state?.chat?.shareId
-        val link = shareId?.let { ShareLogic.linkFor(pageOrigin(), it) }
+        val canShare = auth.me != null && Auth.can("chat.share")
+        val link = state?.link
+        val grants = link?.grants.orEmpty().map { ShareLogic.principalOf(it) }
 
         fun run(
             what: String,
@@ -157,65 +159,50 @@ val ShareDialog =
         ) {
             if (busy != null) return
             setBusy(what)
+            setNotice(null)
             AppScope.launch {
                 try {
                     block()
-                } catch (e: ApiError) {
-                    Toasts.show(e.detail, ToastKind.Error)
+                } catch (e: ApiProblem) {
+                    setNotice(ShareLogic.changeProblem(e, grants))
                 } finally {
                     setBusy(null)
                 }
             }
         }
 
+        fun linkChanged(next: ShareLink?) {
+            setState(state?.copy(link = next))
+            ShareSignal.bump()
+        }
+
         fun create() =
             run("create") {
-                val chat = ShareApi.share(chatId)
-                val snapshotAt = chat.shareId?.let { runCatching { ShareApi.snapshot(it).updatedAt }.getOrNull() }
+                val created = Server.sharing.createChatShareLink(chatId)
                 focusCopy.current = true
-                setState(LinkState(chat, emptyList(), snapshotAt))
-                ShareSignal.bump()
+                linkChanged(created)
                 Toasts.show("Link created", ToastKind.Ok)
             }
 
-        fun updateSnapshot() =
+        fun refresh(l: ShareLink) =
             run("update") {
-                val chat = ShareApi.share(chatId)
-                val snapshotAt = chat.shareId?.let { runCatching { ShareApi.snapshot(it).updatedAt }.getOrNull() }
-                setState(state?.copy(chat = chat, snapshotAt = snapshotAt) ?: LinkState(chat, snapshotAt = snapshotAt))
-                ShareSignal.bump()
+                linkChanged(Server.sharing.refreshShareLink(l.id))
                 Toasts.show("Link updated with the latest messages", ToastKind.Ok)
             }
 
-        fun delete() =
+        fun delete(l: ShareLink) =
             run("delete") {
-                ShareApi.unshare(chatId)
+                Server.sharing.deleteShareLink(l.id)
                 setConfirming(false)
-                setState(state?.let { LinkState(it.chat.copy(shareId = null)) })
-                setAccessNotice(null)
-                ShareSignal.bump()
+                linkChanged(null)
                 Toasts.show("Link deleted", ToastKind.Ok)
             }
 
-        fun saveAccess(
-            audience: Audience,
-            people: List<String>,
-        ) {
-            val current = state ?: return
-            run("access") {
-                ShareApi.updateAccess(chatId, ShareLogic.grantsFor(audience, people, current.grants))
-                val saved = ShareApi.access(chatId)
-                setState(current.copy(grants = saved))
-                val missing = people.filterNot { it in ShareLogic.peopleOf(saved) }
-                setAccessNotice(
-                    when {
-                        ShareLogic.audienceOf(saved) != audience -> "The server didn't allow \"${audience.label}\" for your account."
-                        missing.isNotEmpty() -> "The server didn't allow adding people for your account."
-                        else -> null
-                    },
-                )
-            }
-        }
+        fun patch(
+            l: ShareLink,
+            body: ShareLinkUpdate,
+            clear: Set<String> = emptySet(),
+        ) = run("access") { linkChanged(Server.sharing.updateShareLink(l.id, body, clear)) }
 
         Modal {
             open = true
@@ -266,7 +253,7 @@ val ShareDialog =
                                 icon = IconName.Trash
                                 loading = busy == "delete"
                                 testId = "share-delete-confirm"
-                                onClick = { delete() }
+                                onClick = { delete(link) }
                                 +"Delete link"
                             }
                         }
@@ -287,7 +274,7 @@ val ShareDialog =
                                 loading = busy == "update"
                                 disabled = !canShare || (busy != null && busy != "update")
                                 testId = "share-update"
-                                onClick = { updateSnapshot() }
+                                onClick = { refresh(link) }
                                 +"Update link"
                             }
                             Button {
@@ -295,7 +282,7 @@ val ShareDialog =
                                 icon = IconName.Copy
                                 extraClass = "share-copy-btn"
                                 testId = "share-copy"
-                                onClick = { AppScope.launch { copyText(link) } }
+                                onClick = { AppScope.launch { copyText(link.url) } }
                                 +"Copy link"
                             }
                         }
@@ -327,8 +314,8 @@ val ShareDialog =
                         asDynamic()["data-testid"] = "share-dialog-body"
                         p {
                             className = cx("share-chat-title", "truncate")
-                            title = ShareLogic.titleOf(state.chat.title)
-                            +ShareLogic.titleOf(state.chat.title)
+                            title = ShareLogic.titleOf(link?.title ?: state.title)
+                            +ShareLogic.titleOf(link?.title ?: state.title)
                         }
                         if (link == null) {
                             p {
@@ -345,18 +332,41 @@ val ShareDialog =
                                 }
                             }
                         } else {
-                            LinkBox {
-                                this.link = link
-                                snapshotAt = state.snapshotAt
+                            LinkBox { this.link = link }
+                            if (link.effectiveAudience != link.audience) {
+                                div {
+                                    asDynamic()["data-testid"] = "share-narrowed"
+                                    Notice {
+                                        kind = NoticeKind.Warn
+                                        +(
+                                            "Your account can no longer share this widely. The link works for " +
+                                                "“${Audience.of(link.effectiveAudience).label.lowercase()}” until that is allowed again."
+                                        )
+                                    }
+                                }
                             }
                             AccessEditor {
-                                grants = state.grants
+                                this.link = link
                                 saving = busy == "access"
-                                onChange = { audience, people -> saveAccess(audience, people) }
+                                disabled = !canShare
+                                onAudience = { a -> patch(link, ShareLinkUpdate(audience = a.value)) }
+                                onGrants = { list -> patch(link, ShareLinkUpdate(grants = list.map { it.input })) }
+                                onExpiry = { e ->
+                                    val at = ShareLogic.expiresAt(e)
+                                    if (at == null) {
+                                        patch(link, ShareLinkUpdate(), clear = setOf("expiresAt"))
+                                    } else {
+                                        patch(link, ShareLinkUpdate(expiresAt = at))
+                                    }
+                                }
                             }
-                            accessNotice?.let {
+                        }
+                        notice?.let {
+                            div {
+                                role = atrium.core.ui.role("alert")
+                                asDynamic()["data-testid"] = "share-notice"
                                 Notice {
-                                    kind = NoticeKind.Warn
+                                    kind = NoticeKind.Error
                                     +it
                                 }
                             }
@@ -368,13 +378,13 @@ val ShareDialog =
     }
 
 private external interface LinkBoxProps : Props {
-    var link: String
-    var snapshotAt: Long?
+    var link: ShareLink
 }
 
 private val LinkBox =
     FC<LinkBoxProps>("ShareLinkBox") { props ->
         val fieldId = "share-link-" + useId()
+        val l = props.link
         div {
             className = cx("share-link")
             label {
@@ -389,43 +399,53 @@ private val LinkBox =
                     className = cx("ui-input", "share-link-input")
                     type = "text".unsafeCast<InputType>()
                     readOnly = true
-                    value = props.link
+                    value = l.url
                     asDynamic()["data-testid"] = "share-link"
                     onFocus = { e -> e.target.select() }
                 }
                 IconButton {
                     icon = IconName.External
                     label = "Open link in a new tab"
-                    onClick = {
-                        atrium.core.js.browser
-                            .open(props.link, "_blank", "noopener")
-                    }
+                    onClick = { browser.open(l.url, "_blank", "noopener") }
                 }
             }
             p {
                 className = cx("share-meta")
                 asDynamic()["data-testid"] = "share-snapshot"
-                val at = props.snapshotAt
-                +(if (at != null) "Snapshot from ${Format.dateTime(at)}. " else "")
-                +"Update the link to include newer messages."
+                +"Snapshot of ${if (l.messageCount == 1) "1 message" else "${l.messageCount} messages"} from "
+                +"${Format.dateTime(Format.epochSeconds(l.snapshotAt))}. Update the link to include newer messages."
+            }
+            if (l.expired) {
+                div {
+                    asDynamic()["data-testid"] = "share-expired"
+                    Notice {
+                        kind = NoticeKind.Warn
+                        +"This link has expired. Choose a new expiry to open it again."
+                    }
+                }
             }
         }
     }
 
 private external interface AccessEditorProps : Props {
-    var grants: List<AccessGrant>
+    var link: ShareLink
     var saving: Boolean
-    var onChange: (Audience, List<String>) -> Unit
+    var disabled: Boolean
+    var onAudience: (Audience) -> Unit
+    var onGrants: (List<Principal>) -> Unit
+    var onExpiry: (Expiry) -> Unit
 }
 
-/** Who can open the link: the audience radio group and the people added by name. */
+/** Who can open the link: the audience radio group, the people and groups of a `people` link, and the expiry. */
 private val AccessEditor =
     FC<AccessEditorProps>("ShareAccessEditor") { props ->
-        val user = useStoreSelect(Session) { it.user }
+        useStore(Auth)
         val group = "share-audience-" + useId()
-        val audience = ShareLogic.audienceOf(props.grants)
-        val people = ShareLogic.peopleOf(props.grants)
-        val canAdd = ShareLogic.canAddPeople(user)
+        val l = props.link
+        val audience = Audience.of(l.audience)
+        val grants = l.grants.map { ShareLogic.principalOf(it) }
+        val canUsers = Auth.can("sharing.with_users")
+        val canGroups = Auth.can("sharing.with_groups")
         fieldset {
             className = cx("share-audience")
             asDynamic()["data-testid"] = "share-audience"
@@ -443,13 +463,14 @@ private val AccessEditor =
                 }
             }
             for (option in Audience.entries) {
-                val allowed = ShareLogic.allowed(user, option)
+                // The stored audience stays selectable (it is unchanged), the others need their permission.
+                val allowed = option == audience || ShareLogic.allowed(option) { Auth.can(it) }
                 val optionId = "$group-${option.name}"
                 label {
                     key = react.Key(option.name)
                     htmlFor = id(optionId)
                     className = cx("share-option")
-                    if (!allowed) asDynamic()["data-disabled"] = "true"
+                    if (!allowed || props.disabled) asDynamic()["data-disabled"] = "true"
                     input {
                         id = id(optionId)
                         type = "radio".unsafeCast<InputType>()
@@ -457,9 +478,9 @@ private val AccessEditor =
                         value = option.name
                         checked = audience == option
                         // Not disabled while saving: that would drop the keyboard focus (changes wait instead).
-                        disabled = !allowed
-                        asDynamic()["data-testid"] = "share-audience-${option.name.lowercase()}"
-                        onChange = { if (!props.saving) props.onChange(option, people) }
+                        disabled = !allowed || props.disabled
+                        asDynamic()["data-testid"] = "share-audience-${option.value.value}"
+                        onChange = { if (!props.saving && option != audience) props.onAudience(option) }
                     }
                     span {
                         className = cx("share-option-text")
@@ -475,39 +496,61 @@ private val AccessEditor =
                 }
             }
         }
-        if (canAdd || people.isNotEmpty()) {
+        if (audience == Audience.People && (canUsers || canGroups || grants.isNotEmpty())) {
             PeopleEditor {
-                this.people = people
-                this.canAdd = canAdd
+                this.grants = grants
+                this.canUsers = canUsers && !props.disabled
+                this.canGroups = canGroups && !props.disabled
                 saving = props.saving
-                onChange = { next -> props.onChange(audience, next) }
+                onChange = props.onGrants
             }
+        } else if (grants.isNotEmpty()) {
+            p {
+                className = cx("share-meta")
+                val who = if (grants.size == 1) "person or group" else "${grants.size} people and groups"
+                +"The $who you added keep access if you go back to “Only people you add”."
+            }
+        }
+        val expiryValue =
+            if (l.expiresAt == null) {
+                Expiry.Never.name
+            } else {
+                "custom"
+            }
+        SelectField {
+            label = "Expiry"
+            value = expiryValue
+            inputId = "share-expiry"
+            disabled = props.disabled
+            hint =
+                l.expiresAt?.let {
+                    (if (l.expired) "Expired " else "Expires ") + Format.dateTime(Format.epochSeconds(it))
+                }
+            options =
+                buildList {
+                    if (l.expiresAt != null) add(SelectOption("custom", if (l.expired) "Expired" else "Expires on the date below"))
+                    Expiry.entries.forEach { add(SelectOption(it.name, it.label)) }
+                }
+            onChange = { v -> Expiry.entries.firstOrNull { it.name == v }?.let { if (!props.saving) props.onExpiry(it) } }
         }
     }
 
 private external interface PeopleEditorProps : Props {
-    var people: List<String>
-    var canAdd: Boolean
+    var grants: List<Principal>
+    var canUsers: Boolean
+    var canGroups: Boolean
     var saving: Boolean
-    var onChange: (List<String>) -> Unit
+    var onChange: (List<Principal>) -> Unit
 }
 
-/** Names of the people with access (resolved from their ids), with remove buttons and a search to add more. */
+/** The people and groups with access, with remove buttons and a directory search to add more. */
 private val PeopleEditor =
     FC<PeopleEditorProps>("SharePeopleEditor") { props ->
-        val me = useStoreSelect(Session) { it.user?.id }
-        val (names, setNames) = useState<Map<String, ShareUser>>(emptyMap())
+        val me = useStore(Auth).me?.id
         val (query, setQuery) = useState("")
-        val (results, setResults) = useState<List<ShareUser>?>(null)
+        val (results, setResults) = useState<List<Principal>?>(null)
         val (searchError, setSearchError) = useState<String?>(null)
-        val peopleKey = props.people.joinToString(",")
-
-        useEffect(peopleKey) {
-            val missing = props.people.filterNot { it in names }
-            if (missing.isEmpty()) return@useEffect
-            val found = missing.map { id -> id to runCatching { ShareApi.userInfo(id) }.getOrNull() }
-            setNames { known -> known + found.mapNotNull { (id, u) -> u?.let { id to it } } }
-        }
+        val canAdd = props.canUsers || props.canGroups
 
         useEffect(query) {
             val q = query.trim()
@@ -518,13 +561,26 @@ private val PeopleEditor =
             }
             delay(250)
             try {
-                val users = ShareApi.searchUsers(q)
-                setNames { known -> known + users.associateBy { it.id } }
-                setResults(users.filter { it.id != me && it.role != "pending" })
+                val found = mutableListOf<Principal>()
+                if (props.canUsers) {
+                    found +=
+                        Server.usersGroups
+                            .searchDirectory(kind = ShareLogic.USER, q = q, limit = 8)
+                            .items
+                            .map { ShareLogic.principalOf(it) }
+                }
+                if (props.canGroups) {
+                    found +=
+                        Server.usersGroups
+                            .searchDirectory(kind = ShareLogic.GROUP, q = q, limit = 8)
+                            .items
+                            .map { ShareLogic.principalOf(it) }
+                }
+                setResults(found.filterNot { !it.isGroup && it.id == me })
                 setSearchError(null)
-            } catch (e: ApiError) {
+            } catch (e: ApiProblem) {
                 setResults(emptyList())
-                setSearchError(e.detail)
+                setSearchError(e.text)
             }
         }
 
@@ -532,40 +588,49 @@ private val PeopleEditor =
             className = cx("share-people")
             div {
                 className = cx("ui-field-label")
-                +"People with access"
+                +"People and groups with access"
             }
-            if (props.people.isEmpty()) {
+            if (props.grants.isEmpty()) {
                 p {
                     className = cx("share-meta")
-                    +"Nobody added yet."
+                    +"Nobody added yet. Only you${if (Auth.isAdmin) "" else " and administrators"} can open the link."
                 }
             } else {
                 div {
                     className = cx("share-people-chips")
                     asDynamic()["data-testid"] = "share-people"
-                    for (pid in props.people) {
-                        val u = names[pid]
+                    for (g in props.grants) {
                         Chip {
-                            key = react.Key(pid)
-                            label = u?.name?.ifEmpty { null } ?: u?.email?.ifEmpty { null } ?: "Unknown person"
-                            icon = IconName.User
+                            key = react.Key("${g.type}:${g.id}")
+                            label = g.name
+                            icon = if (g.isGroup) IconName.Users else IconName.User
                             small = true
+                            testId = "share-grant"
                             onRemove =
-                                if (props.saving) {
+                                if (props.saving || !canAdd) {
                                     null
                                 } else {
-                                    { props.onChange(props.people - pid) }
+                                    { props.onChange(ShareLogic.withoutGrant(props.grants, g)) }
                                 }
                         }
                     }
                 }
             }
-            if (props.canAdd) {
+            if (canAdd && props.grants.size < ShareLogic.MAX_GRANTS) {
                 TextField {
-                    label = "Add people"
+                    label =
+                        if (props.canGroups &&
+                            props.canUsers
+                        ) {
+                            "Add people or groups"
+                        } else if (props.canGroups) {
+                            "Add groups"
+                        } else {
+                            "Add people"
+                        }
                     value = query
                     onChange = { setQuery(it) }
-                    placeholder = "Search by name or email"
+                    placeholder = if (props.canGroups) "Search people and your groups" else "Search by name or email"
                     autoComplete = "off"
                     inputId = "share-people-search"
                     hideLabel = true
@@ -577,35 +642,37 @@ private val PeopleEditor =
                     }
                 }
                 results?.let { list ->
-                    val addable = list.filter { it.id !in props.people }
+                    val addable = list.filter { r -> props.grants.none { it.type == r.type && it.id == r.id } }
                     if (addable.isEmpty()) {
                         p {
                             className = cx("share-meta")
-                            +"No matching people."
+                            role = atrium.core.ui.role("status")
+                            +"No matches."
                         }
                     } else {
                         ul {
                             className = cx("share-results")
-                            ariaLabel = "Matching people"
-                            for (u in addable.take(6)) {
+                            ariaLabel = "Matching people and groups"
+                            for (u in addable.take(10)) {
                                 li {
-                                    key = react.Key(u.id)
+                                    key = react.Key("${u.type}:${u.id}")
                                     button {
                                         type = "button".unsafeCast<ButtonType>()
                                         className = cx("share-result")
                                         disabled = props.saving
                                         asDynamic()["data-testid"] = "share-add-person"
+                                        asDynamic()["data-kind"] = u.type
                                         onClick = {
                                             setQuery("")
-                                            props.onChange(props.people + u.id)
+                                            props.onChange(ShareLogic.withGrant(props.grants, u))
                                         }
                                         span {
                                             className = cx("share-result-name", "truncate")
-                                            +u.name.ifEmpty { u.email }
+                                            +(if (u.isGroup) "${u.name} (group)" else u.name)
                                         }
                                         span {
                                             className = cx("share-result-email", "truncate")
-                                            +u.email
+                                            +(u.sub ?: "")
                                         }
                                         span {
                                             className = cx("share-result-add")

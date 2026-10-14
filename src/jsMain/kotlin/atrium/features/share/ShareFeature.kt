@@ -7,18 +7,21 @@ import atrium.app.Layout
 import atrium.app.RouteDef
 import atrium.app.SettingsTab
 import atrium.app.TopBarItem
-import atrium.core.api.SessionUser
 import atrium.core.nav.Nav
+import atrium.core.server.Me
 import atrium.core.ui.IconName
 import atrium.core.ui.ToastKind
 import atrium.core.ui.Toasts
 
 /**
- * Feature `share`: shared chats. The share dialog on a chat (top-bar button, "Share this chat" command), the
- * "Shared links" settings tab, and the public read-only page `/s/<id>`.
+ * Feature `share`: share links on Atrium API v1. The share dialog on a chat (top-bar button, "Share this chat"
+ * command: create, copy, update, delete; audience, people and groups, expiry), the "Shared links" settings tab, and
+ * the public read-only page `/s/<token>` with "Continue this chat".
  */
 object ShareFeature : Feature {
     override val id = "share"
+
+    override val usesServerApi = true
 
     override val routes =
         listOf(
@@ -54,11 +57,11 @@ object ShareFeature : Feature {
             Command("share.links", "Shared links", { Nav.go("/settings/shared") }, IconName.Link, listOf("share", "unshare")),
         )
 
-    override fun onSessionEnd() {
+    override fun onSignedIn(me: Me) {
         ShareDialogState.close()
     }
 
-    override fun onSessionStart(user: SessionUser) {
+    override fun onSignedOut() {
         ShareDialogState.close()
     }
 }

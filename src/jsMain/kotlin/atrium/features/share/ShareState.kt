@@ -1,12 +1,9 @@
 package atrium.features.share
 
 import atrium.core.js.Clipboard
-import atrium.core.js.browser
 import atrium.core.state.Store
 import atrium.core.ui.ToastKind
 import atrium.core.ui.Toasts
-import kotlinx.coroutines.await
-import kotlin.js.Promise
 
 /** The chat whose share dialog is open (null = closed). Opened by the top-bar button and the command palette. */
 object ShareDialogState : Store<String?>(null) {
@@ -17,7 +14,7 @@ object ShareDialogState : Store<String?>(null) {
 
 /**
  * Bumped after a link is created, updated or deleted in this tab, so open screens (the shared links list, the
- * dialog) reload. The server sends no socket event for shares.
+ * dialog) reload. The server sends no realtime event for share links (features/sharing.md, Events).
  */
 object ShareSignal : Store<Int>(0) {
     fun bump() = update { it + 1 }
@@ -28,9 +25,6 @@ fun chatIdOf(path: String): String? =
     path
         .removePrefix("/c/")
         .takeIf { path.startsWith("/c/") && it.isNotEmpty() && '/' !in it }
-
-/** The page's origin (`http://host:port`). */
-fun pageOrigin(): String = browser.location.origin.unsafeCast<String>()
 
 /** Copy [text] to the clipboard (falls back to a hidden textarea where the async API is unavailable). */
 suspend fun copyText(

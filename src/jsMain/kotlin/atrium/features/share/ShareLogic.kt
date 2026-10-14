@@ -1,137 +1,210 @@
 package atrium.features.share
 
-import atrium.core.api.ApiError
-import atrium.core.api.ApiJson
-import atrium.core.api.Chat
-import atrium.core.api.ChatMessage
-import atrium.core.api.SessionUser
-import atrium.core.chat.MessageTree
-import kotlinx.serialization.json.JsonObject
+import atrium.core.server.ApiProblem
+import atrium.core.server.Attachment
+import atrium.core.server.DirectoryEntry
+import atrium.core.server.FileAttachment
+import atrium.core.server.KnowledgeAttachment
+import atrium.core.server.NoteAttachment
+import atrium.core.server.ShareLinkAudience
+import atrium.core.server.ShareLinkGrant
+import atrium.core.server.ShareLinkGrantInput
+import atrium.core.server.SharedChatFile
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlin.js.Date
 
-/** Who can open a share link, on top of the owner, the people added by name, and (server setting) admins. */
+/** Who can open a share link (features/sharing.md Rule 5) and the permission each needs (Rule 6). */
 enum class Audience(
+    val value: ShareLinkAudience,
     val label: String,
     val hint: String,
+    val permission: String?,
 ) {
-    People("Only people you add", "You, the people listed below and administrators."),
-    SignedIn("Everyone signed in", "Anyone with an account on this server."),
-    Anyone("Anyone with the link", "No account needed. Anyone who has the link can read it."),
+    People(ShareLinkAudience.People, "Only people you add", "You, the people and groups below, and administrators.", null),
+    SignedIn(ShareLinkAudience.SignedIn, "Everyone signed in", "Anyone with an account on this server.", "sharing.chats_signed_in"),
+    Public(
+        ShareLinkAudience.Public,
+        "Anyone with the link",
+        "No account needed. Anyone who has the link can read it.",
+        "sharing.chats_public",
+    ),
+    ;
+
+    companion object {
+        fun of(value: ShareLinkAudience): Audience = entries.firstOrNull { it.value == value } ?: People
+    }
+}
+
+/** A user or group with access to a `people` link. */
+data class Principal(
+    /** `user` or `group`. */
+    val type: String,
+    val id: String,
+    val name: String,
+    /** E-mail of a user, member count of a group (for telling people apart). */
+    val sub: String? = null,
+) {
+    val isGroup: Boolean get() = type == ShareLogic.GROUP
+    val input: ShareLinkGrantInput get() = ShareLinkGrantInput(principalType = type, principalId = id)
+}
+
+/** How long a link stays open. */
+enum class Expiry(
+    val label: String,
+    val days: Int?,
+) {
+    Never("Never expires", null),
+    Day("Expires in 1 day", 1),
+    Week("Expires in 7 days", 7),
+    Month("Expires in 30 days", 30),
 }
 
 /** Pure rules of the share dialog and the shared page (unit-tested). */
 object ShareLogic {
-    const val WILDCARD = "*"
     const val USER = "user"
     const val GROUP = "group"
-    const val ANYONE = "anyone"
 
-    /** The server's message for a missing chat or share (sent with 401). */
-    private const val NOT_FOUND_TEXT = "could not find"
+    /** At most this many grants per link (Rule 6). */
+    const val MAX_GRANTS = 200
 
-    /** The broadest audience the grants give. */
-    fun audienceOf(grants: List<AccessGrant>): Audience =
-        when {
-            grants.any { it.principalType == ANYONE && it.principalId == WILDCARD && it.permission == "read" } -> Audience.Anyone
-            grants.any { it.principalType == USER && it.principalId == WILDCARD } -> Audience.SignedIn
-            else -> Audience.People
-        }
-
-    /** Ids of the users added one by one. */
-    fun peopleOf(grants: List<AccessGrant>): List<String> =
-        grants.filter { it.principalType == USER && it.principalId != WILDCARD }.map { it.principalId }.distinct()
-
-    /**
-     * The grants to send: the chosen [audience], the [people] by id, and every other grant already there (groups)
-     * kept as they are.
-     */
-    fun grantsFor(
+    /** Whether the signed-in user may pick [audience] ([can] checks a permission key). */
+    fun allowed(
         audience: Audience,
-        people: List<String>,
-        existing: List<AccessGrant>,
-    ): List<AccessGrant> {
-        val kept = existing.filter { it.principalType == GROUP }.map { it.copy(id = null) }
-        val wide =
-            when (audience) {
-                Audience.People -> emptyList()
-                Audience.SignedIn -> listOf(AccessGrant(principalType = USER, principalId = WILDCARD, permission = "read"))
-                Audience.Anyone -> listOf(AccessGrant(principalType = ANYONE, principalId = WILDCARD, permission = "read"))
-            }
-        val named = people.distinct().map { AccessGrant(principalType = USER, principalId = it, permission = "read") }
-        return wide + named + kept
+        can: (String) -> Boolean,
+    ): Boolean = audience.permission?.let(can) ?: true
+
+    /** A stored grant, for display (`principal` is the user's `UserRef` or the group's `GroupRef`). */
+    fun principalOf(g: ShareLinkGrant): Principal {
+        val p = g.principal
+        val name = (p["name"] as? JsonPrimitive)?.contentOrNull
+        val members = (p["memberCount"] as? JsonPrimitive)?.intOrNull
+        return Principal(
+            type = g.principalType,
+            id = g.principalId,
+            name = name?.ifBlank { null } ?: if (g.principalType == GROUP) "Group" else "Unknown person",
+            sub = members?.let { if (it == 1) "1 member" else "$it members" },
+        )
     }
 
-    /** Whether [user] may pick [audience] (the server drops grants the user may not give). */
-    fun allowed(
-        user: SessionUser?,
-        audience: Audience,
-    ): Boolean =
-        when (audience) {
-            Audience.People -> true
-            Audience.SignedIn -> user?.can("sharing", "public_chats") == true
-            Audience.Anyone -> user?.can("sharing", "open_chats") == true
-        }
+    /** A directory entry (`GET /directory`) as a principal. */
+    fun principalOf(e: DirectoryEntry): Principal =
+        Principal(
+            type = if (e.kind == GROUP) GROUP else USER,
+            id = e.id,
+            name = e.name,
+            sub = e.email ?: e.memberCount?.let { if (it == 1) "1 member" else "$it members" },
+        )
 
-    /** Whether [user] may add people one by one. */
-    fun canAddPeople(user: SessionUser?): Boolean = user?.can("access_grants", "allow_users") == true
+    /** [list] plus [p] (once). */
+    fun withGrant(
+        list: List<Principal>,
+        p: Principal,
+    ): List<Principal> = if (list.any { it.type == p.type && it.id == p.id }) list else list + p
 
-    /** The public address of a link. */
-    fun linkFor(
-        origin: String,
-        shareId: String,
-    ): String = origin.trimEnd('/') + "/s/" + shareId
+    /** [list] without [p]. */
+    fun withoutGrant(
+        list: List<Principal>,
+        p: Principal,
+    ): List<Principal> = list.filterNot { it.type == p.type && it.id == p.id }
 
     /** Why the shared page can't show a chat. */
-    enum class Problem { NotFound, SignInNeeded, NoAccess, Offline, Failed }
+    enum class Problem { NotFound, Expired, SignInNeeded, NoAccess, Pending, Offline, Failed }
 
-    /**
-     * The server answers 401 for a missing link ("We could not find..."), for a closed link without sign-in (invalid
-     * token) and for a signed-in user without access.
-     */
-    fun problemOf(
-        error: ApiError,
-        signedIn: Boolean,
-    ): Problem =
+    /** Rule 7: 404 unknown, 410 expired, 401 sign in, 403 not admitted (or a pending account). */
+    fun problemOf(e: ApiProblem): Problem =
         when {
-            error.status == 0 -> Problem.Offline
-            error.status == 404 -> Problem.NotFound
-            error.status == 401 && error.detail.contains(NOT_FOUND_TEXT, ignoreCase = true) -> Problem.NotFound
-            error.status == 401 || error.status == 403 -> if (signedIn) Problem.NoAccess else Problem.SignInNeeded
+            e.isNetwork -> Problem.Offline
+            e.status == 404 -> Problem.NotFound
+            e.status == 410 || e.code == "sharing.link_expired" -> Problem.Expired
+            e.status == 401 -> Problem.SignInNeeded
+            e.code == "account_pending" -> Problem.Pending
+            e.status == 403 -> Problem.NoAccess
             else -> Problem.Failed
         }
 
     /**
-     * The conversation to show: the branch ending at the history's current message, or (old chats without a tree)
-     * the flat `messages` list. System messages are left out.
+     * Our words for a refused change of a link: `not_allowed` on `audience` or `grants[i]` (Rule 6), `not_found` for
+     * a deactivated user or a deleted group, and the link's own problem codes.
      */
-    fun transcript(chat: Chat): List<ChatMessage> {
-        val history = chat.chat.history
-        val branch =
-            if (history.messages.isNotEmpty()) {
-                val leaf =
-                    history.currentId?.takeIf { it in history.messages }
-                        ?: history.messages.values
-                            .maxByOrNull { it.timestamp ?: 0 }
-                            ?.id
-                MessageTree.branch(history, leaf)
-            } else {
-                chat.chat.messages
-                    .orEmpty()
-                    .mapNotNull {
-                        (it as? JsonObject)?.let { o ->
-                            runCatching { ApiJson.decodeFromJsonElement(ChatMessage.serializer(), o) }.getOrNull()
-                        }
-                    }
+    fun changeProblem(
+        e: ApiProblem,
+        grants: List<Principal>,
+    ): String {
+        val f = e.errors.firstOrNull()
+        val who =
+            f
+                ?.field
+                ?.takeIf { it.startsWith("grants[") }
+                ?.substringAfter('[')
+                ?.substringBefore(']')
+                ?.toIntOrNull()
+                ?.let { grants.getOrNull(it) }
+        return when {
+            e.code == "sharing.chat_empty" -> {
+                "This chat has no messages to share yet."
             }
-        return branch.filter { it.role != "system" }
+
+            e.code == "sharing.snapshot_too_large" -> {
+                "This chat is too long to share as one link."
+            }
+
+            e.code == "permission_denied" -> {
+                "Sharing is turned off for your account."
+            }
+
+            f != null && f.field == "audience" && f.code == "not_allowed" -> {
+                "Your account may not share this widely."
+            }
+
+            f != null && who != null && f.code == "not_allowed" -> {
+                if (who.isGroup) "You can only share with groups you belong to (${who.name})." else "You may not share with ${who.name}."
+            }
+
+            f != null && who != null && f.code == "not_found" -> {
+                "${who.name} is no longer available."
+            }
+
+            f != null && f.field == "expiresAt" -> {
+                "Pick an expiry in the future."
+            }
+
+            e.isNetwork -> {
+                e.text
+            }
+
+            e.status == 404 -> {
+                "This link no longer exists."
+            }
+
+            else -> {
+                f?.message ?: e.text
+            }
+        }
     }
 
-    /** The distinct model names that answered, in order. */
-    fun modelsOf(messages: List<ChatMessage>): List<String> =
-        messages
-            .filter { it.isAssistant }
-            .mapNotNull { (it.modelName ?: it.model)?.takeIf { name -> name.isNotBlank() } }
-            .distinct()
+    /** `expiresAt` for [expiry] counted from [nowMs] (null: never). */
+    fun expiresAt(
+        expiry: Expiry,
+        nowMs: Double = Date.now(),
+    ): String? = expiry.days?.let { Date(nowMs + it * 86_400_000.0).toISOString() }
 
     /** The title to show for a chat or link. */
     fun titleOf(title: String?): String = title?.trim()?.ifEmpty { null } ?: "Untitled chat"
+
+    /** The file behind an attachment when the link lets readers download it (Rule 4: images). */
+    fun readableFile(
+        a: Attachment,
+        files: List<SharedChatFile>,
+    ): SharedChatFile? = (a as? FileAttachment)?.let { f -> files.firstOrNull { it.fileId == f.fileId } }
+
+    /** The name to show for an attachment shown by name only. */
+    fun attachmentName(a: Attachment): String =
+        when (a) {
+            is FileAttachment -> a.name ?: "File"
+            is KnowledgeAttachment -> a.name ?: "Knowledge base"
+            is NoteAttachment -> a.title ?: "Note"
+            else -> a.type
+        }
 }

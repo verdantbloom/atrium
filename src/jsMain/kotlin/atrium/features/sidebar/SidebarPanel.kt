@@ -1,9 +1,16 @@
 package atrium.features.sidebar
 
 import atrium.app.Shortcuts
+import atrium.core.format.Format
 import atrium.core.i18n.t
 import atrium.core.nav.Nav
 import atrium.core.seams.SidebarSlots
+import atrium.core.server.ApiProblem
+import atrium.core.server.ChatCreate
+import atrium.core.server.Server
+import atrium.core.session.Auth
+import atrium.core.session.ModelCatalog
+import atrium.core.state.AppScope
 import atrium.core.state.useStore
 import atrium.core.state.useStoreSelect
 import atrium.core.ui.Button
@@ -23,19 +30,24 @@ import atrium.core.ui.Notice
 import atrium.core.ui.NoticeKind
 import atrium.core.ui.Skeleton
 import atrium.core.ui.Spinner
+import atrium.core.ui.ToastKind
 import atrium.core.ui.Toggle
 import atrium.core.ui.cx
+import atrium.core.ui.toast
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import react.ChildrenBuilder
 import react.FC
 import react.Props
 import react.create
 import react.dom.events.DragEvent
+import react.dom.html.ReactHTML.a
 import react.dom.html.ReactHTML.button
 import react.dom.html.ReactHTML.div
 import react.dom.html.ReactHTML.input
 import react.dom.html.ReactHTML.label
 import react.dom.html.ReactHTML.li
+import react.dom.html.ReactHTML.mark
 import react.dom.html.ReactHTML.p
 import react.dom.html.ReactHTML.section
 import react.dom.html.ReactHTML.span
@@ -84,7 +96,7 @@ private val ChatsPanel =
                     }
                 }
 
-                s.error != null && s.chats.isEmpty() && s.pinned.isEmpty() -> {
+                s.error != null && s.chats.items.isEmpty() && s.pinned.items.isEmpty() -> {
                     div {
                         className = cx("sidebar-error")
                         Notice {
@@ -103,7 +115,7 @@ private val ChatsPanel =
 
                 else -> {
                     PinnedSection()
-                    if (s.foldersEnabled) ProjectsSection()
+                    if (s.projectsEnabled) ProjectsSection()
                     ChatsSection()
                     ListRow {
                         label = t("sidebar.archived", "Archived")
@@ -191,7 +203,8 @@ private fun ChildrenBuilder.heading(
 
 private val PinnedSection =
     FC<Props>("SidebarPinned") {
-        val pinned = useStoreSelect(SidebarStore) { it.pinned }
+        val list = useStoreSelect(SidebarStore) { it.pinned }
+        val pinned = list.items
         section {
             className = cx("sidebar-section")
             asDynamic()["aria-labelledby"] = "sidebar-h-pinned"
@@ -209,10 +222,18 @@ private val PinnedSection =
                         ChatRow {
                             key = react.Key(c.id)
                             chat = c
-                            folderId = null
-                            this.pinned = true
+                            this.list = "pinned"
                             depth = 0
                         }
+                    }
+                }
+                if (list.hasMore) {
+                    button {
+                        type = "button".unsafeCast<ButtonType>()
+                        className = cx("sidebar-more", "sidebar-indent")
+                        disabled = list.loading
+                        onClick = { SidebarStore.loadMorePinned() }
+                        +t("sidebar.show-more", "Show more")
                     }
                 }
             }
@@ -248,9 +269,26 @@ private fun dropTarget(
         },
     )
 
+/** Start a chat inside a project: an empty chat created there, then opened (the first message goes to it). */
+internal fun newChatIn(projectId: String) {
+    val models = ModelCatalog.defaultIds()
+    if (models.isEmpty()) {
+        toast(t("sidebar.no-models", "No models available to start a chat."), ToastKind.Error)
+        return
+    }
+    AppScope.launch {
+        try {
+            val chat = Server.chats.createChat(ChatCreate(models = models.take(1), projectId = projectId))
+            Nav.go("/c/${chat.id}")
+        } catch (e: ApiProblem) {
+            toast(friendly(e), ToastKind.Error)
+        }
+    }
+}
+
 private val ProjectsSection =
     FC<Props>("SidebarProjects") {
-        val folders = useStoreSelect(SidebarStore) { it.folders }
+        val projects = useStoreSelect(SidebarStore) { it.projects }
         val (creating, setCreating) = useState(false)
         val (over, setOver) = useState(false)
         val requested = useStore(NewProjectRequest)
@@ -260,12 +298,12 @@ private val ProjectsSection =
                 NewProjectRequest.set(false)
             }
         }
-        val tree = SidebarLogic.tree(folders)
+        val tree = SidebarLogic.tree(projects)
         val (onOver, onLeave, onDrop) =
             dropTarget(
                 { setOver(it) },
-                accept = { it is DragItem.Folder && SidebarLogic.canNest(folders, it.id, null) },
-                drop = { if (it is DragItem.Folder) SidebarStore.moveFolder(it.id, null) },
+                accept = { it is DragItem.Project && SidebarLogic.canNest(projects, it.id, null) },
+                drop = { if (it is DragItem.Project) SidebarStore.moveProject(it.id, null) },
             )
         section {
             className = cx("sidebar-section")
@@ -292,7 +330,7 @@ private val ProjectsSection =
                     label = t("sidebar.project-name", "Project name")
                     placeholder = t("sidebar.project-name", "Project name")
                     testId = "sidebar-project-name"
-                    onSubmit = { name -> SidebarStore.createFolder(name, null) }
+                    onSubmit = { name -> SidebarStore.createProject(name, null) }
                     onDone = { setCreating(false) }
                 }
             }
@@ -305,8 +343,8 @@ private val ProjectsSection =
             ul {
                 className = cx("sidebar-list")
                 for (node in tree) {
-                    FolderItem {
-                        key = react.Key(node.folder.id)
+                    ProjectItem {
+                        key = react.Key(node.project.id)
                         this.node = node
                     }
                 }
@@ -314,37 +352,38 @@ private val ProjectsSection =
         }
     }
 
-external interface FolderItemProps : Props {
-    var node: FolderNode
+external interface ProjectItemProps : Props {
+    var node: ProjectNode
 }
 
 /** A project: open/close, its subprojects and chats; a drop target for chats and projects; an actions menu. */
-private val FolderItem: FC<FolderItemProps> =
-    FC("SidebarFolder") { props ->
+private val ProjectItem: FC<ProjectItemProps> =
+    FC("SidebarProject") { props ->
         val node = props.node
-        val f = node.folder
-        val folders = useStoreSelect(SidebarStore) { it.folders }
-        val chats = useStoreSelect(SidebarStore) { it.folderChats[f.id] }
+        val p = node.project
+        val projects = useStoreSelect(SidebarStore) { it.projects }
+        val chats = useStoreSelect(SidebarStore) { it.projectChats[p.id] }
         val sort = useStoreSelect(SidebarStore) { it.sort }
         val (renaming, setRenaming) = useState(false)
         val (adding, setAdding) = useState(false)
         val (moving, setMoving) = useState(false)
         val (deleting, setDeleting) = useState(false)
+        val (settings, setSettings) = useState(false)
         val (over, setOver) = useState(false)
-        val open = f.isExpanded
+        val open = p.expanded
         val (onOver, onLeave, onDrop) =
             dropTarget(
                 { setOver(it) },
                 accept = { d ->
                     when (d) {
-                        is DragItem.Chat -> d.from != f.id
-                        is DragItem.Folder -> SidebarLogic.canNest(folders, d.id, f.id)
+                        is DragItem.Chat -> d.from != p.id
+                        is DragItem.Project -> SidebarLogic.canNest(projects, d.id, p.id)
                     }
                 },
                 drop = { d ->
                     when (d) {
-                        is DragItem.Chat -> SidebarStore.moveChat(d.chat, f.id)
-                        is DragItem.Folder -> SidebarStore.moveFolder(d.id, f.id)
+                        is DragItem.Chat -> SidebarStore.moveChat(d.chat, p.id)
+                        is DragItem.Project -> SidebarStore.moveProject(d.id, p.id)
                     }
                 },
             )
@@ -352,7 +391,8 @@ private val FolderItem: FC<FolderItemProps> =
             className = cx("sidebar-folder")
             asDynamic()["data-open"] = open.toString()
             asDynamic()["data-testid"] = "sidebar-folder"
-            asDynamic()["data-folder-name"] = f.name
+            asDynamic()["data-folder-name"] = p.name
+            asDynamic()["data-project-id"] = p.id
             div {
                 className = cx("sidebar-folder-head", "sidebar-drop--over".takeIf { over })
                 asDynamic().style = depthStyle(node.depth)
@@ -362,9 +402,9 @@ private val FolderItem: FC<FolderItemProps> =
                 if (renaming) {
                     NameField {
                         label = t("sidebar.project-name", "Project name")
-                        initial = f.name
+                        initial = p.name
                         testId = "sidebar-project-name"
-                        onSubmit = { name -> SidebarStore.renameFolder(f.id, name) }
+                        onSubmit = { name -> SidebarStore.renameProject(p.id, name) }
                         onDone = { setRenaming(false) }
                     }
                 } else {
@@ -374,12 +414,12 @@ private val FolderItem: FC<FolderItemProps> =
                         ariaExpanded = open
                         asDynamic()["data-testid"] = "sidebar-folder-toggle"
                         asDynamic().draggable = true
-                        onClick = { SidebarStore.toggleFolder(f.id) }
+                        onClick = { SidebarStore.toggleProject(p.id) }
                         onDragStart = { e ->
-                            Drag.current = DragItem.Folder(f.id)
+                            Drag.current = DragItem.Project(p.id)
                             val dt = e.asDynamic().dataTransfer
                             dt.effectAllowed = "move"
-                            dt.setData("text/plain", f.name)
+                            dt.setData("text/plain", p.name)
                         }
                         onDragEnd = { Drag.current = null }
                         Icon {
@@ -389,12 +429,24 @@ private val FolderItem: FC<FolderItemProps> =
                         Icon { name = IconName.Folder }
                         span {
                             className = cx("sidebar-folder-name")
-                            +f.name
+                            +p.name
                         }
-                        if (chats != null && !chats.loading) {
+                        if (!p.instructions.isNullOrBlank() || p.knowledge.isNotEmpty()) {
+                            span {
+                                className = cx("sidebar-folder-flag")
+                                title = t("sidebar.project-has-settings", "Has instructions or knowledge")
+                                Icon { name = IconName.Spark }
+                                span {
+                                    className = cx("sr-only")
+                                    +t("sidebar.project-has-settings", "Has instructions or knowledge")
+                                }
+                            }
+                        }
+                        if (p.chatCount > 0) {
                             span {
                                 className = cx("sidebar-meta")
-                                +"${chats.chats.size}${if (chats.hasMore) "+" else ""}"
+                                asDynamic()["data-testid"] = "sidebar-folder-count"
+                                +"${p.chatCount}"
                                 span {
                                     className = cx("sr-only")
                                     +" chats"
@@ -405,41 +457,67 @@ private val FolderItem: FC<FolderItemProps> =
                     span {
                         className = cx("sidebar-row-actions")
                         MenuButton {
-                            label = t("sidebar.project-actions", "Actions for project {name}", "name" to f.name)
+                            label = t("sidebar.project-actions", "Actions for project {name}", "name" to p.name)
                             size = ButtonSize.Sm
                             testId = "sidebar-folder-menu"
                             items =
-                                listOf(
-                                    MenuItem(
-                                        t("sidebar.new-subproject", "New subproject"),
-                                        {
-                                            SidebarStore.setExpanded(f.id, true)
-                                            setAdding(true)
-                                        },
-                                        IconName.Plus,
-                                        testId = "sidebar-action-subproject",
-                                    ),
-                                    MenuItem(
-                                        t("sidebar.rename", "Rename"),
-                                        { setRenaming(true) },
-                                        IconName.Pencil,
-                                        testId = "sidebar-action-rename",
-                                    ),
-                                    MenuItem(
-                                        t("sidebar.move-project", "Move to…"),
-                                        { setMoving(true) },
-                                        IconName.Folder,
-                                        testId = "sidebar-action-move",
-                                    ),
-                                    MenuSeparator,
-                                    MenuItem(
-                                        t("sidebar.delete", "Delete"),
-                                        { setDeleting(true) },
-                                        IconName.Trash,
-                                        danger = true,
-                                        testId = "sidebar-action-delete",
-                                    ),
-                                )
+                                buildList {
+                                    add(
+                                        MenuItem(
+                                            t("sidebar.new-chat-here", "New chat here"),
+                                            { newChatIn(p.id) },
+                                            IconName.Plus,
+                                            testId = "sidebar-action-new-chat",
+                                        ),
+                                    )
+                                    if (SidebarLogic.canAddUnder(projects, p.id)) {
+                                        add(
+                                            MenuItem(
+                                                t("sidebar.new-subproject", "New subproject"),
+                                                {
+                                                    SidebarStore.setExpanded(p.id, true)
+                                                    setAdding(true)
+                                                },
+                                                IconName.Folder,
+                                                testId = "sidebar-action-subproject",
+                                            ),
+                                        )
+                                    }
+                                    add(
+                                        MenuItem(
+                                            t("sidebar.project-settings-item", "Instructions and files…"),
+                                            { setSettings(true) },
+                                            IconName.Sliders,
+                                            testId = "sidebar-action-settings",
+                                        ),
+                                    )
+                                    add(
+                                        MenuItem(
+                                            t("sidebar.rename", "Rename"),
+                                            { setRenaming(true) },
+                                            IconName.Pencil,
+                                            testId = "sidebar-action-rename",
+                                        ),
+                                    )
+                                    add(
+                                        MenuItem(
+                                            t("sidebar.move-project", "Move to…"),
+                                            { setMoving(true) },
+                                            IconName.Folder,
+                                            testId = "sidebar-action-move",
+                                        ),
+                                    )
+                                    add(MenuSeparator)
+                                    add(
+                                        MenuItem(
+                                            t("sidebar.delete", "Delete"),
+                                            { setDeleting(true) },
+                                            IconName.Trash,
+                                            danger = true,
+                                            testId = "sidebar-action-delete",
+                                        ),
+                                    )
+                                }
                         }
                     }
                 }
@@ -455,7 +533,7 @@ private val FolderItem: FC<FolderItemProps> =
                                 label = t("sidebar.subproject-name", "Subproject name")
                                 placeholder = t("sidebar.subproject-name", "Subproject name")
                                 testId = "sidebar-project-name"
-                                onSubmit = { name -> SidebarStore.createFolder(name, f.id) }
+                                onSubmit = { name -> SidebarStore.createProject(name, p.id) }
                                 onDone = { setAdding(false) }
                             }
                         }
@@ -464,15 +542,15 @@ private val FolderItem: FC<FolderItemProps> =
                         ul {
                             className = cx("sidebar-list")
                             for (child in node.children) {
-                                FolderItem {
-                                    key = react.Key(child.folder.id)
+                                ProjectItem {
+                                    key = react.Key(child.project.id)
                                     this.node = child
                                 }
                             }
                         }
                     }
-                    FolderChatsList {
-                        folderId = f.id
+                    ProjectChatsList {
+                        projectId = p.id
                         this.chats = chats
                         depth = node.depth + 1
                         empty = node.children.isEmpty()
@@ -482,47 +560,53 @@ private val FolderItem: FC<FolderItemProps> =
             }
         }
         if (moving) {
-            val inside = SidebarLogic.subtree(folders, f.id)
+            val inside = SidebarLogic.subtree(projects, p.id)
             PickProjectDialog {
-                title = t("sidebar.move-project-title", "Move project “{name}”", "name" to f.name)
+                title = t("sidebar.move-project-title", "Move project “{name}”", "name" to p.name)
                 options =
-                    listOf(PickOption(null, t("sidebar.top-level", "Top level"), current = f.parentId == null)) +
-                    folders
-                        .filter { it.id !in inside }
-                        .map { PickOption(it.id, SidebarLogic.path(folders, it.id), current = it.id == f.parentId) }
+                    listOf(PickOption(null, t("sidebar.top-level", "Top level"), current = p.parentId == null)) +
+                    projects
+                        .filter { it.id !in inside && (it.id == p.parentId || SidebarLogic.canNest(projects, p.id, it.id)) }
+                        .map { PickOption(it.id, SidebarLogic.path(projects, it.id), current = it.id == p.parentId) }
                         .sortedBy { it.label.lowercase() }
                 onPick = { id ->
                     setMoving(false)
-                    SidebarStore.moveFolder(f.id, id)
+                    SidebarStore.moveProject(p.id, id)
                 }
                 onClose = { setMoving(false) }
             }
         }
         if (deleting) {
             DeleteProjectDialog {
-                name = f.name
+                name = p.name
                 onConfirm = { withChats ->
                     setDeleting(false)
-                    SidebarStore.deleteFolder(f.id, withChats)
+                    SidebarStore.deleteProject(p.id, withChats)
                 }
                 onCancel = { setDeleting(false) }
             }
         }
+        if (settings) {
+            ProjectDialog {
+                projectId = p.id
+                onClose = { setSettings(false) }
+            }
+        }
     }
 
-external interface FolderChatsListProps : Props {
-    var folderId: String
-    var chats: FolderChats?
+external interface ProjectChatsListProps : Props {
+    var projectId: String
+    var chats: ChatList?
     var depth: Int
     var empty: Boolean
     var sort: ChatSort
 }
 
-private val FolderChatsList =
-    FC<FolderChatsListProps>("SidebarFolderChats") { props ->
+private val ProjectChatsList =
+    FC<ProjectChatsListProps>("SidebarProjectChats") { props ->
         val fc = props.chats
         when {
-            fc == null || (fc.loading && fc.chats.isEmpty()) -> {
+            fc == null || (fc.loading && fc.items.isEmpty()) -> {
                 div {
                     className = cx("sidebar-indent")
                     asDynamic().style = depthStyle(props.depth)
@@ -530,7 +614,7 @@ private val FolderChatsList =
                 }
             }
 
-            fc.error != null && fc.chats.isEmpty() -> {
+            fc.error != null && fc.items.isEmpty() -> {
                 p {
                     className = cx("sidebar-hint", "sidebar-indent")
                     asDynamic().style = depthStyle(props.depth)
@@ -538,7 +622,7 @@ private val FolderChatsList =
                 }
             }
 
-            fc.chats.isEmpty() -> {
+            fc.items.isEmpty() -> {
                 if (props.empty) {
                     p {
                         className = cx("sidebar-hint", "sidebar-indent")
@@ -549,7 +633,7 @@ private val FolderChatsList =
             }
 
             else -> {
-                for ((gi, g) in SidebarLogic.group(fc.chats, props.sort).withIndex()) {
+                for ((gi, g) in SidebarLogic.group(fc.items, props.sort).withIndex()) {
                     if (g.label.isNotEmpty() && g.label != "Today") {
                         div {
                             key = react.Key("b$gi-" + g.label)
@@ -566,8 +650,7 @@ private val FolderChatsList =
                             ChatRow {
                                 key = react.Key(c.id)
                                 chat = c
-                                folderId = props.folderId
-                                pinned = false
+                                list = props.projectId
                                 depth = props.depth
                             }
                         }
@@ -579,7 +662,7 @@ private val FolderChatsList =
                         className = cx("sidebar-more", "sidebar-indent")
                         asDynamic().style = depthStyle(props.depth)
                         disabled = fc.loading
-                        onClick = { SidebarStore.loadMoreInFolder(props.folderId) }
+                        onClick = { SidebarStore.loadMoreInProject(props.projectId) }
                         +t("sidebar.show-more", "Show more")
                     }
                 }
@@ -596,6 +679,7 @@ external interface DeleteProjectProps : Props {
 private val DeleteProjectDialog =
     FC<DeleteProjectProps>("SidebarDeleteProject") { props ->
         val (withChats, setWithChats) = useState(false)
+        val canDeleteChats = Auth.can("chat.delete")
         Modal {
             open = true
             title = t("sidebar.delete-project-title", "Delete project?")
@@ -611,24 +695,91 @@ private val DeleteProjectDialog =
                     Button {
                         variant = ButtonVariant.Danger
                         testId = "confirm-dialog-confirm"
-                        onClick = { props.onConfirm(withChats) }
+                        onClick = { props.onConfirm(withChats && canDeleteChats) }
                         +t("sidebar.delete-project", "Delete project")
                     }
                 }
             p {
                 +t(
                     "sidebar.delete-project-body",
-                    "“{name}” and its subprojects will be deleted. Their chats move out of the project unless you delete them too.",
+                    "“{name}” and its subprojects will be deleted. Their chats move out to your chat list unless you delete them too.",
                     "name" to props.name,
                 )
             }
-            Toggle {
-                label = t("sidebar.delete-project-chats", "Also delete the chats")
-                checked = withChats
-                onChange = { setWithChats(it) }
+            if (canDeleteChats) {
+                Toggle {
+                    label = t("sidebar.delete-project-chats", "Also delete the chats")
+                    checked = withChats
+                    onChange = { setWithChats(it) }
+                }
             }
         }
     }
+
+/** The Chats section's menu: sort, tags, import and export. */
+private val ChatsMenu =
+    FC<Props>("SidebarChatsMenu") {
+        val sort = useStoreSelect(SidebarStore) { it.sort }
+        val (dialog, setDialog) = useState<String?>(null)
+        MenuButton {
+            label = t("sidebar.chats-options", "Chat list options")
+            icon = IconName.Sort
+            size = ButtonSize.Sm
+            testId = "sidebar-sort"
+            items =
+                buildList {
+                    add(MenuGroup(t("sidebar.sort-by", "Sort by")))
+                    ChatSort.entries.forEach { o ->
+                        add(MenuItem(o.label, { SidebarStore.setSort(o) }, checked = o == sort, testId = "sidebar-sort-${o.id}"))
+                    }
+                    add(MenuSeparator)
+                    add(
+                        MenuItem(
+                            t("sidebar.manage-tags-item", "Tags…"),
+                            { setDialog("tags") },
+                            IconName.Tag,
+                            testId = "sidebar-manage-tags-open",
+                        ),
+                    )
+                    if (Auth.can("chat.import")) {
+                        add(
+                            MenuItem(
+                                t("sidebar.import", "Import chats…"),
+                                { setDialog("import") },
+                                IconName.Upload,
+                                testId = "sidebar-import-open",
+                            ),
+                        )
+                    }
+                    if (Auth.can("chat.export")) {
+                        add(
+                            MenuItem(
+                                t("sidebar.export-all", "Export all chats"),
+                                { exportAll() },
+                                IconName.Download,
+                                testId = "sidebar-export-all",
+                            ),
+                        )
+                    }
+                }
+        }
+        when (dialog) {
+            "tags" -> ManageTagsDialog { onClose = { setDialog(null) } }
+            "import" -> ImportDialog { onClose = { setDialog(null) } }
+        }
+    }
+
+/** Download every chat as JSON Lines. */
+internal fun exportAll() {
+    AppScope.launch {
+        try {
+            SidebarApi.downloadAll()
+            toast(t("sidebar.exported", "Export downloaded"), ToastKind.Ok)
+        } catch (e: ApiProblem) {
+            toast(friendly(e), ToastKind.Error)
+        }
+    }
+}
 
 private val ChatsSection =
     FC<Props>("SidebarChats") {
@@ -648,24 +799,14 @@ private val ChatsSection =
             onDragLeave = onLeave
             this.onDrop = onDrop
             heading(IconName.Prompt, t("sidebar.chats", "Chats"), "sidebar-h-chats") {
-                MenuButton {
-                    label = t("sidebar.sort", "Sort chats")
-                    icon = IconName.Sort
-                    size = ButtonSize.Sm
-                    testId = "sidebar-sort"
-                    items =
-                        listOf(MenuGroup(t("sidebar.sort-by", "Sort by"))) +
-                        ChatSort.entries.map { o ->
-                            MenuItem(o.label, { SidebarStore.setSort(o) }, checked = o == s.sort, testId = "sidebar-sort-${o.id}")
-                        }
-                }
+                ChatsMenu()
             }
-            val groups = SidebarLogic.group(s.chats, s.sort)
+            val groups = SidebarLogic.group(s.chats.items, s.sort)
             if (groups.isEmpty()) {
                 p {
                     className = cx("sidebar-hint")
                     +(
-                        if (s.pinned.isEmpty() && s.folders.isEmpty()) {
+                        if (s.pinned.items.isEmpty() && s.projects.isEmpty()) {
                             t("sidebar.empty", "No chats yet. Start one and it shows up here.")
                         } else {
                             t("sidebar.empty-rest", "No other chats")
@@ -689,21 +830,46 @@ private val ChatsSection =
                         ChatRow {
                             key = react.Key(c.id)
                             chat = c
-                            folderId = null
-                            pinned = false
+                            list = "chats"
                             depth = 0
                         }
                     }
                 }
             }
-            if (s.hasMore) {
+            if (s.chats.hasMore) {
                 Sentinel {
-                    token = s.chats.size
+                    token = s.chats.items.size
                     onVisible = { SidebarStore.loadMore() }
                 }
                 div {
                     className = cx("sidebar-loading-more")
-                    if (s.loadingMore) Spinner { small = true }
+                    if (s.chats.loading) Spinner { small = true }
+                }
+            }
+        }
+    }
+
+/** A search snippet with its matches marked. */
+external interface SnippetProps : Props {
+    var text: String
+    var highlights: List<atrium.core.server.ChatSearchSnippetHighlightsItem>
+}
+
+val Snippet =
+    FC<SnippetProps>("SidebarSnippet") { props ->
+        span {
+            className = cx("sidebar-snippet")
+            for ((i, run) in SidebarLogic.snippetRuns(props.text, props.highlights).withIndex()) {
+                if (run.match) {
+                    mark {
+                        key = react.Key("m$i")
+                        +run.text
+                    }
+                } else {
+                    span {
+                        key = react.Key("t$i")
+                        +run.text
+                    }
                 }
             }
         }
@@ -723,6 +889,14 @@ private val SearchResults =
             }
             val results = r.results
             when {
+                r.tooShort -> {
+                    p {
+                        className = cx("sidebar-hint")
+                        role = atrium.core.ui.role("status")
+                        +t("sidebar.search-short", "Type at least 2 characters.")
+                    }
+                }
+
                 r.error != null -> {
                     p {
                         className = cx("sidebar-hint")
@@ -750,20 +924,53 @@ private val SearchResults =
                     ul {
                         className = cx("sidebar-list")
                         for (c in results) {
+                            val href = "/c/${c.id}"
+                            val snippet = c.snippet
                             li {
                                 key = react.Key(c.id)
-                                className = cx("sidebar-row")
-                                ListRow {
-                                    label = c.title.ifBlank { t("sidebar.untitled", "New chat") }
-                                    sub = c.snippet?.takeIf { it.isNotBlank() }
-                                    meta =
-                                        atrium.core.format.Format
-                                            .age(c.updatedAt)
-                                    href = "/c/${c.id}"
-                                    active = location.path == "/c/${c.id}"
-                                    testId = "sidebar-result"
-                                    icon = if (c.archived) IconName.Archive else null
-                                    title = c.title
+                                className = cx("sidebar-row", "sidebar-result", "sidebar-row--current".takeIf { location.path == href })
+                                asDynamic()["data-testid"] = "sidebar-result"
+                                asDynamic()["data-chat-id"] = c.id
+                                a {
+                                    this.href = href
+                                    className = cx("sidebar-result-link")
+                                    if (location.path == href) asDynamic()["aria-current"] = "page"
+                                    onClick = { e ->
+                                        if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.asDynamic().button == 0) {
+                                            e.preventDefault()
+                                            Nav.go(href)
+                                        }
+                                    }
+                                    span {
+                                        className = cx("sidebar-result-head")
+                                        if (c.archived) Icon { name = IconName.Archive }
+                                        span {
+                                            className = cx("sidebar-chat-title")
+                                            +SidebarLogic.titleOf(c.title)
+                                        }
+                                        span {
+                                            className = cx("sidebar-meta")
+                                            +Format.age(Format.epochSeconds(c.updatedAt))
+                                        }
+                                    }
+                                    if (snippet != null && snippet.messageId != null) {
+                                        Snippet {
+                                            text = snippet.text
+                                            highlights = snippet.highlights
+                                        }
+                                    }
+                                    if (c.tags.isNotEmpty()) {
+                                        span {
+                                            className = cx("sidebar-result-tags")
+                                            for (tag in c.tags.take(4)) {
+                                                span {
+                                                    key = react.Key(tag)
+                                                    className = cx("sidebar-tag")
+                                                    +tag
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }

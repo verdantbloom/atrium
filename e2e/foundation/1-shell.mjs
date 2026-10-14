@@ -51,7 +51,8 @@ try {
       await page.click('[data-testid="auth-submit"]');
       await page.waitForSelector('[data-testid="sidebar"]', { visible: true });
     });
-    await waitPath(s, /^\/settings$/);
+    // /settings opens its first tab once a feature registers one (share: /settings/shared).
+    await waitPath(s, /^\/settings(\/[a-z-]+)?$/);
     await waitConnected(s);
     await s.idle();
   });

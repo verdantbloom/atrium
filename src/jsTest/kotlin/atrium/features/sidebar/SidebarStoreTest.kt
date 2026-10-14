@@ -13,8 +13,8 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * [SidebarStore] against a fake server (a routing `fetch`): 130 chats in pages of 60, newest first; chat 3 was
- * created long before it was last updated.
+ * [SidebarStore] against a fake Atrium API v1 (a routing `fetch`): 130 chats, newest first, paged by an offset
+ * cursor; pinning through `PATCH /chats/{id}`.
  */
 @OptIn(DelicateCoroutinesApi::class)
 class SidebarStoreTest {
@@ -24,45 +24,56 @@ class SidebarStoreTest {
 
     private fun row(i: Int): String {
         val updated = 1_800_000_000L - i * 3600L
-        val created = if (i == 3) updated - 90 * 86_400L else updated - 10
-        return """{"id":"c$i","title":"Chat $i","updated_at":$updated,"created_at":$created,"last_read_at":null,
-            "snippet":null,"active":false,"archived":false}"""
+        val p = "c$i" in pinned
+        return """{"id":"c$i","title":"Chat $i","pinned":$p,"archived":false,"archivedAt":null,"projectId":null,"tags":[],
+            "messageCount":2,"lastMessageAt":"${iso(updated)}","lastReadAt":"${iso(updated)}","unread":false,"active":false,
+            "createdAt":"${iso(updated - 10)}","updatedAt":"${iso(updated)}","snippet":null}"""
     }
 
-    private fun answer(url: String): String {
-        requests += url
-        val path = url.substringBefore('?')
-        val page =
-            Regex("page=(\\d+)")
-                .find(url)
-                ?.groupValues
-                ?.get(1)
-                ?.toInt() ?: 1
+    private fun chat(i: Int): String =
+        row(i).removeSuffix("}") +
+            ""","owner":{"id":"u1","name":"Ann","avatarUrl":null},"models":["mock"],"systemPrompt":null,"params":{},
+            "toolIds":[],"features":null,"activeLeafId":null}"""
+
+    private fun answer(
+        url: String,
+        method: String,
+        body: String?,
+    ): String {
+        val u = js("new URL(url, 'http://atrium.test')")
+        val path: String = u.pathname.unsafeCast<String>()
+        val q = { name: String -> u.searchParams.get(name).unsafeCast<String?>() }
+        requests += "$method $path${u.search.unsafeCast<String>()}"
         return when {
-            path == "/api/v1/chats/pinned" -> {
-                pinned.joinToString(",", "[", "]") { row(it.removePrefix("c").toInt()) }
+            path == "/api/v1/chats/stats" -> {
+                """{"total":132,"archived":2,"pinned":${pinned.size}}"""
             }
 
-            path == "/api/v1/chats/archived/count" -> {
-                "2"
+            path == "/api/v1/chats" && method == "GET" -> {
+                val all =
+                    (1..130).filter { i ->
+                        when (q("pinned")) {
+                            "true" -> "c$i" in pinned
+                            "false" -> "c$i" !in pinned
+                            else -> true
+                        }
+                    }
+                val from = q("cursor")?.toInt() ?: 0
+                val limit = q("limit")?.toInt() ?: 60
+                val items = all.drop(from).take(limit)
+                val next = if (from + limit < all.size) "\"${from + limit}\"" else "null"
+                """{"items":${items.joinToString(",", "[", "]") { row(it) }},"nextCursor":$next}"""
             }
 
-            path.endsWith("/pin") -> {
-                val id = path.split('/')[4]
-                if (!pinned.add(id)) pinned.remove(id)
-                """{"id":"$id"}"""
-            }
-
-            path == "/api/v1/chats/" -> {
-                val all = (1..130).map { "c$it" }.filterNot { it in pinned }
-                all
-                    .drop((page - 1) * PAGE_SIZE)
-                    .take(PAGE_SIZE)
-                    .joinToString(",", "[", "]") { row(it.removePrefix("c").toInt()) }
+            path.startsWith("/api/v1/chats/") && method == "PATCH" -> {
+                val id = path.substringAfterLast('/')
+                if (body != null && "\"pinned\":true" in body) pinned += id
+                if (body != null && "\"pinned\":false" in body) pinned -= id
+                chat(id.removePrefix("c").toInt())
             }
 
             else -> {
-                "null"
+                "{}"
             }
         }
     }
@@ -70,11 +81,14 @@ class SidebarStoreTest {
     @BeforeTest
     fun fakeServer() {
         realFetch = js("window.fetch")
-        val route: (String) -> String = { answer(it) }
+        val route: (String, String, String?) -> String = { url, method, body -> answer(url, method, body) }
         js(
             """
-            window.fetch = function (url, init) {
-                return Promise.resolve(new Response(route(url), {status: 200, headers: {'Content-Type': 'application/json'}}));
+            window.fetch = function (input, init) {
+                var url = typeof input === 'string' ? input : input.url;
+                var method = (init && init.method) || 'GET';
+                var body = init && typeof init.body === 'string' ? init.body : null;
+                return Promise.resolve(new Response(route(url, method, body), {status: 200, headers: {'Content-Type': 'application/json'}}));
             };
             """,
         )
@@ -94,7 +108,7 @@ class SidebarStoreTest {
         what: String,
         cond: () -> Boolean,
     ) {
-        repeat(200) {
+        repeat(300) {
             if (cond()) return
             delay(10)
         }
@@ -102,24 +116,29 @@ class SidebarStoreTest {
     }
 
     @Test
-    fun reloadThenInfiniteScroll(): Promise<Unit> =
+    fun reloadThenInfiniteScrollByCursor(): Promise<Unit> =
         GlobalScope.promise {
             SidebarStore.reload()
             until("first load") { SidebarStore.value.loaded }
             val s = SidebarStore.value
             assertEquals(null, s.error)
-            assertEquals(60, s.chats.size)
-            assertTrue(s.hasMore)
+            assertEquals(60, s.chats.items.size)
+            assertTrue(s.chats.hasMore)
             assertEquals(2, s.archivedCount)
-            assertFalse(s.foldersEnabled, "no signed-in user: no projects")
+            assertFalse(s.projectsEnabled, "no signed-in user: no projects")
+            val first = requests.first { it.startsWith("GET /api/v1/chats?") && "pinned=false" in it }
+            assertTrue("archived=false" in first && "sort=-updatedAt" in first, first)
+            // Projects are off (no signed-in user): the Chats section lists project chats too.
+            assertFalse("projectId" in first, first)
             SidebarStore.loadMore()
-            until("page 2") { SidebarStore.value.chats.size == 120 && !SidebarStore.value.loadingMore }
+            until("page 2") { SidebarStore.value.chats.items.size == 120 && !SidebarStore.value.chats.loading }
+            assertTrue(requests.any { "cursor=60" in it })
             SidebarStore.loadMore()
-            until("page 3") { SidebarStore.value.chats.size == 130 && !SidebarStore.value.loadingMore }
-            assertFalse(SidebarStore.value.hasMore)
+            until("page 3") { SidebarStore.value.chats.items.size == 130 && !SidebarStore.value.chats.loading }
+            assertFalse(SidebarStore.value.chats.hasMore)
             assertEquals(
                 130,
-                SidebarStore.value.chats
+                SidebarStore.value.chats.items
                     .map { it.id }
                     .toSet()
                     .size,
@@ -127,19 +146,30 @@ class SidebarStoreTest {
         }
 
     @Test
-    fun createdSortLoadsEveryPage(): Promise<Unit> =
+    fun aReloadReadsAsManyRowsAsWereLoaded(): Promise<Unit> =
+        GlobalScope.promise {
+            SidebarStore.reload()
+            until("first load") { SidebarStore.value.loaded }
+            SidebarStore.loadMore()
+            until("page 2") { SidebarStore.value.chats.items.size == 120 && !SidebarStore.value.chats.loading }
+            requests.clear()
+            SidebarStore.reload()
+            until("reload") { requests.any { it.startsWith("GET /api/v1/chats/stats") } }
+            delay(50)
+            assertEquals(120, SidebarStore.value.chats.items.size)
+            assertEquals(2, requests.count { it.startsWith("GET /api/v1/chats?") && "pinned=false" in it })
+        }
+
+    @Test
+    fun sortChangeAsksTheServerInThatOrder(): Promise<Unit> =
         GlobalScope.promise {
             SidebarStore.reload()
             until("first load") { SidebarStore.value.loaded }
             requests.clear()
             SidebarStore.setSort(ChatSort.Created)
-            until("all pages") { SidebarStore.value.chats.size == 130 }
-            val ids = SidebarStore.value.chats.map { it.id }
-            assertEquals(listOf("c1", "c2", "c4"), ids.take(3))
-            assertEquals("c3", ids.last())
-            assertFalse(SidebarStore.value.hasMore)
-            assertEquals(3, requests.count { it.startsWith("/api/v1/chats/?") })
-            assertTrue(requests.all { "sort_by=title" !in it })
+            until("reload") { requests.any { "sort=-createdAt" in it } && requests.any { it.startsWith("GET /api/v1/chats/stats") } }
+            SidebarStore.setSort(ChatSort.Title)
+            until("title") { requests.any { "sort=title" in it } }
         }
 
     @Test
@@ -147,12 +177,29 @@ class SidebarStoreTest {
         GlobalScope.promise {
             SidebarStore.start()
             until("first load") { SidebarStore.value.loaded }
-            val chat = SidebarStore.value.chats.first { it.id == "c5" }
-            SidebarStore.togglePin(chat, pinned = false)
-            assertEquals(listOf("c5"), SidebarStore.value.pinned.map { it.id })
-            assertTrue(SidebarStore.value.chats.none { it.id == "c5" })
+            val chat =
+                SidebarStore.value.chats.items
+                    .first { it.id == "c5" }
+            SidebarStore.togglePin(chat)
+            assertEquals(
+                listOf("c5"),
+                SidebarStore.value.pinned.items
+                    .map { it.id },
+            )
+            assertTrue(
+                SidebarStore.value.chats.items
+                    .none { it.id == "c5" },
+            )
             until("server pin") { "c5" in pinned }
-            until("reload") { requests.count { it == "/api/v1/chats/pinned" } >= 2 && SidebarStore.value.pinned.map { it.id } == listOf("c5") }
-            assertTrue(SidebarStore.value.chats.none { it.id == "c5" })
+            until("reload") {
+                requests.count { it.startsWith("GET /api/v1/chats?") && "pinned=true" in it } >= 2 &&
+                    SidebarStore.value.pinned.items
+                        .map { it.id } == listOf("c5")
+            }
+            assertTrue(
+                SidebarStore.value.chats.items
+                    .none { it.id == "c5" },
+            )
+            assertTrue(requests.any { it == "PATCH /api/v1/chats/c5" })
         }
 }

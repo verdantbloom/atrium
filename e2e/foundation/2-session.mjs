@@ -39,8 +39,10 @@ try {
     await waitConnected(s);
     s.expectHttp(401, /^\/api\/v1\/chats$/, 'GET');
     await page.deleteCookie({ name: 'atrium_session', url: s.BASE });
-    // A chat created elsewhere makes the sidebar reload its list: that request has no session.
+    // A bulk change elsewhere makes the sidebar reload its lists: that request has no session. (A single new chat
+    // arrives whole in `chat.created`, so the sidebar adds it without a request.)
     await seed.chat({ title: 'Made elsewhere' }, ann);
+    await seed.call('POST', '/api/v1/chats/archive-all', undefined, ann);
     await s.navigating(() => onSignIn());
     await expectMain(s, /sign in to continue/i);
   });
