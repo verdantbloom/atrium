@@ -1,9 +1,9 @@
 package atrium.features.workspacemodels
 
-import atrium.core.api.ApiError
-import atrium.core.auth.Session
-import atrium.core.i18n.plural
 import atrium.core.i18n.t
+import atrium.core.server.ApiProblem
+import atrium.core.server.DirectoryEntry
+import atrium.core.session.Auth
 import atrium.core.state.useStore
 import atrium.core.ui.Button
 import atrium.core.ui.ButtonSize
@@ -26,113 +26,84 @@ import react.dom.html.ReactHTML.p
 import react.dom.html.ReactHTML.span
 import react.dom.html.ReactHTML.ul
 import react.useEffect
-import react.useEffectOnce
 import react.useState
 
 external interface AccessEditorProps : Props {
     var draft: ModelDraft
     var onChange: ((ModelDraft) -> ModelDraft) -> Unit
     var perms: ModelPerms
+
+    /** Only the owner (or an admin) changes access; others see it. */
     var disabled: Boolean
+    var error: String?
 }
 
-/** One thing that can be added to the access list (a search result). */
-private data class Candidate(
-    val type: String,
-    val id: String,
-    val name: String,
-    val sub: String?,
-)
-
-/** "Who can use it": everyone or only the listed people and groups, each able to use or also to edit. */
+/**
+ * "Who can use it" (permissions.md §4): everyone (use, or use and edit) or only the listed people and groups, each
+ * able to use or also to edit. Sharing beyond the owner needs the `sharing.models*` keys.
+ */
 val AccessEditor =
     FC<AccessEditorProps>("WorkspaceModelsAccess") { props ->
-        val me = useStore(Session).user
+        val me = useStore(Auth).me
         val draft = props.draft
         val perms = props.perms
-        val (groups, setGroups) = useState<List<GroupItem>>(emptyList())
-        val (people, setPeople) = useState<Map<String, UserHit>>(emptyMap())
         val (search, setSearch) = useState("")
-        val (userHits, setUserHits) = useState<List<UserHit>>(emptyList())
+        val (hits, setHits) = useState<List<DirectoryEntry>>(emptyList())
+        val (searchError, setSearchError) = useState<String?>(null)
         val canAdd = !props.disabled && (perms.shareUsers || perms.shareGroups)
+        val q = search.trim()
 
-        useEffectOnce {
-            if (perms.shareGroups || draft.principals.any { it.type == "group" }) {
-                try {
-                    setGroups(WorkspaceModelsApi.groups())
-                } catch (_: ApiError) {
-                    setGroups(emptyList())
-                }
-            }
-        }
-        // Names of the people already on the list.
-        val unknownUsers = draft.principals.filter { it.type == "user" && it.id !in people }.map { it.id }
-        useEffect(unknownUsers.joinToString(",")) {
-            for (id in unknownUsers) {
-                val hit = runCatching { WorkspaceModelsApi.userInfo(id) }.getOrNull() ?: UserHit(id, "Unknown person")
-                setPeople { it + (id to hit) }
-            }
-        }
-        useEffect(search) {
-            if (!perms.shareUsers || props.disabled || search.isBlank()) {
-                setUserHits(emptyList())
+        useEffect(q) {
+            if (!canAdd || q.length < 2) {
+                setHits(emptyList())
                 return@useEffect
             }
             delay(250)
             try {
-                val found = WorkspaceModelsApi.searchUsers(search).users
-                setUserHits(found)
-                setPeople { known -> known + found.associateBy { it.id } }
-            } catch (_: ApiError) {
-                setUserHits(emptyList())
+                val users = if (perms.shareUsers) WorkspaceModelsApi.directory("user", q) else emptyList()
+                val groups = if (perms.shareGroups) WorkspaceModelsApi.directory("group", q) else emptyList()
+                setHits(groups + users.filter { it.id != me?.id })
+                setSearchError(null)
+            } catch (e: ApiProblem) {
+                setHits(emptyList())
+                setSearchError(problemText(e))
             }
         }
 
-        val listed = draft.principals.map { it.type to it.id }.toSet()
-        val q = search.trim()
-        val candidates =
-            if (q.isEmpty()) {
-                emptyList()
-            } else {
-                val g =
-                    if (perms.shareGroups) {
-                        groups
-                            .filter { it.name.contains(q, ignoreCase = true) }
-                            .map { Candidate("group", it.id, it.name, plural(it.memberCount, "member", "members")) }
-                    } else {
-                        emptyList()
-                    }
-                val u =
-                    userHits
-                        .filter { it.id != me?.id }
-                        .map { Candidate("user", it.id, it.name, it.email) }
-                (g + u).filter { (it.type to it.id) !in listed }.take(8)
-            }
+        val listed = draft.grants.map { it.type to it.id }.toSet()
+        val candidates = hits.filter { (it.kind to it.id) !in listed }.take(8)
+        val publicAllowed = perms.sharePublic
 
         div {
             className = cx("workspace-models-access")
+            asDynamic()["data-testid"] = "workspace-models-access"
             SelectField {
                 label = t("workspace-models.access-who", "Who can use it")
-                value = if (draft.isPublic) "public" else "private"
+                inputId = "workspace-models-access-everyone"
+                value = draft.everyone
                 options =
-                    listOf(
-                        SelectOption("private", t("workspace-models.access-private", "Only me and the people below")),
-                        SelectOption("public", t("workspace-models.access-public", "Everyone signed in")),
+                    listOfNotNull(
+                        SelectOption("none", t("workspace-models.access-private", "Only me and the people below")),
+                        SelectOption("read", t("workspace-models.access-public", "Everyone signed in can use it"))
+                            .takeIf { publicAllowed || draft.everyone == "read" },
+                        SelectOption("write", t("workspace-models.access-public-write", "Everyone signed in can use and edit it"))
+                            .takeIf { publicAllowed || draft.everyone == "write" },
                     )
-                disabled = props.disabled || (!perms.sharePublic && !draft.isPublic)
+                disabled = props.disabled
+                error = props.error
                 hint =
-                    if (!perms.sharePublic && !props.disabled) {
-                        t("workspace-models.access-public-off", "Sharing with everyone is turned off for your account.")
-                    } else {
-                        t("workspace-models.access-admins", "Admins can always see and edit every model.")
+                    when {
+                        props.disabled -> t("workspace-models.access-owner-only", "Only the owner can change who has access.")
+                        !publicAllowed -> t("workspace-models.access-public-off", "Sharing with everyone is turned off for your account.")
+                        else -> t("workspace-models.access-admins", "Admins can always see and edit every model.")
                     }
-                onChange = { v -> props.onChange { it.copy(isPublic = v == "public") } }
+                onChange = { v -> props.onChange { it.copy(everyone = v) } }
             }
             div {
                 className = cx("ui-field-label", "workspace-models-access-label")
                 +t("workspace-models.access-people", "People and groups")
             }
-            if (draft.principals.isEmpty()) {
+            if (draft.grants.isEmpty()) {
                 p {
                     className = cx("workspace-models-muted")
                     +t("workspace-models.access-nobody", "Nobody else has been added.")
@@ -141,15 +112,13 @@ val AccessEditor =
                 ul {
                     className = cx("workspace-models-access-list")
                     asDynamic()["data-testid"] = "workspace-models-access-list"
-                    for (p in draft.principals) {
-                        val group = if (p.type == "group") groups.firstOrNull { it.id == p.id } else null
-                        val person = if (p.type == "user") people[p.id] else null
-                        val display = group?.name ?: person?.name ?: p.id
+                    for (g in draft.grants) {
+                        val display = g.name ?: if (g.type == "group") t("workspace-models.group", "Group") else t("workspace-models.person", "Person")
                         li {
-                            key = react.Key("${p.type}:${p.id}")
+                            key = react.Key("${g.type}:${g.id}")
                             className = cx("workspace-models-access-row")
                             asDynamic()["data-testid"] = "workspace-models-access-row"
-                            Icon { name = if (p.type == "group") IconName.Users else IconName.User }
+                            Icon { name = if (g.type == "group") IconName.Users else IconName.User }
                             div {
                                 className = cx("workspace-models-access-who")
                                 span {
@@ -158,34 +127,27 @@ val AccessEditor =
                                 }
                                 span {
                                     className = cx("workspace-models-access-sub", "truncate")
-                                    +(
-                                        if (p.type == "group") {
-                                            group?.memberCount?.let { plural(it, "member", "members") }
-                                                ?: t("workspace-models.group", "Group")
-                                        } else {
-                                            person?.email ?: t("workspace-models.person", "Person")
-                                        }
-                                    )
+                                    +(g.sub ?: if (g.type == "group") t("workspace-models.group", "Group") else t("workspace-models.person", "Person"))
                                 }
                             }
                             SelectField {
                                 label = t("workspace-models.access-level", "Access for {name}", "name" to display)
                                 hideLabel = true
-                                value = if (p.canEdit) "write" else "read"
+                                value = g.level
                                 disabled = props.disabled
                                 options =
                                     listOf(
                                         SelectOption("read", t("workspace-models.can-use", "Can use")),
                                         SelectOption("write", t("workspace-models.can-edit", "Can edit")),
                                     )
-                                onChange = { v -> props.onChange { it.withPrincipal(p.copy(canEdit = v == "write")) } }
+                                onChange = { v -> props.onChange { it.withGrant(g.copy(level = v)) } }
                             }
                             if (!props.disabled) {
                                 IconButton {
                                     icon = IconName.Close
                                     label = t("workspace-models.access-remove", "Remove {name}", "name" to display)
                                     size = ButtonSize.Sm
-                                    onClick = { props.onChange { it.withoutPrincipal(p.type, p.id) } }
+                                    onClick = { props.onChange { it.withoutGrant(g.type, g.id) } }
                                 }
                             }
                         }
@@ -207,9 +169,10 @@ val AccessEditor =
                         placeholder = t("workspace-models.access-add-placeholder", "Search by name or email…")
                         autoComplete = "off"
                         inputId = "workspace-models-access-search"
+                        error = searchError
                         onChange = { setSearch(it) }
                     }
-                    if (q.isNotEmpty()) {
+                    if (q.length >= 2) {
                         if (candidates.isEmpty()) {
                             p {
                                 className = cx("workspace-models-muted")
@@ -221,16 +184,17 @@ val AccessEditor =
                                 asDynamic()["data-testid"] = "workspace-models-access-results"
                                 for (c in candidates) {
                                     li {
-                                        key = react.Key("${c.type}:${c.id}")
+                                        key = react.Key("${c.kind}:${c.id}")
                                         className = cx("workspace-models-access-row")
-                                        Icon { name = if (c.type == "group") IconName.Users else IconName.User }
+                                        Icon { name = if (c.kind == "group") IconName.Users else IconName.User }
+                                        val sub = if (c.kind == "group") c.memberCount?.let { if (it == 1) "1 member" else "$it members" } else c.email
                                         div {
                                             className = cx("workspace-models-access-who")
                                             span {
                                                 className = cx("truncate")
                                                 +c.name
                                             }
-                                            c.sub?.let {
+                                            sub?.let {
                                                 span {
                                                     className = cx("workspace-models-access-sub", "truncate")
                                                     +it
@@ -244,8 +208,7 @@ val AccessEditor =
                                             ariaLabel = t("workspace-models.access-add-one", "Add {name}", "name" to c.name)
                                             testId = "workspace-models-access-add"
                                             onClick = {
-                                                if (c.type == "user") setPeople { it + (c.id to UserHit(c.id, c.name, c.sub.orEmpty())) }
-                                                props.onChange { it.withPrincipal(Principal(c.type, c.id)) }
+                                                props.onChange { it.withGrant(GrantDraft(c.kind, c.id, "read", c.name, sub)) }
                                                 setSearch("")
                                             }
                                             +t("workspace-models.add", "Add")

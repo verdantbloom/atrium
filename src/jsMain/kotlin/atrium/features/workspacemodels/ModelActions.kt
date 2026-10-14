@@ -1,19 +1,15 @@
 package atrium.features.workspacemodels
 
 import atrium.app.Seams
-import atrium.core.api.ApiError
-import atrium.core.api.SessionUser
-import atrium.core.config.Models
 import atrium.core.nav.Nav
-import atrium.core.state.AppScope
-import kotlinx.coroutines.launch
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonElement
+import atrium.core.server.Model
+import atrium.core.server.MyAccess
+import atrium.core.server.Server
+import atrium.core.session.Auth
+import atrium.core.session.ModelCatalog
 import kotlin.js.Date
 
-private val PrettyJson = Json { prettyPrint = true }
-
-/** What the signed-in user may do in this workspace section (admins may do everything). */
+/** What the signed-in user may do in this section (permissions.md §2; admins have every key). */
 data class ModelPerms(
     val create: Boolean,
     val import: Boolean,
@@ -23,54 +19,51 @@ data class ModelPerms(
     val shareGroups: Boolean,
 ) {
     companion object {
-        fun of(user: SessionUser?): ModelPerms {
-            if (user == null) return ModelPerms(false, false, false, false, false, false)
-            return ModelPerms(
-                create = user.can("workspace", "models"),
-                import = user.can("workspace", "models_import"),
-                export = user.can("workspace", "models_export"),
-                sharePublic = user.can("sharing", "public_models"),
-                shareUsers = user.can("access_grants", "allow_users"),
-                shareGroups = user.can("access_grants", "allow_groups"),
+        fun current(): ModelPerms =
+            ModelPerms(
+                create = Auth.can("workspace.models"),
+                import = Auth.can("workspace.models") && Auth.can("workspace.models_import"),
+                export = Auth.can("workspace.models_export"),
+                sharePublic = Auth.can("sharing.models_public"),
+                shareUsers = Auth.can("sharing.models") && Auth.can("sharing.with_users"),
+                shareGroups = Auth.can("sharing.models") && Auth.can("sharing.with_groups"),
             )
-        }
     }
 }
 
-/** The text to show for a failed call. */
-fun errorText(e: Throwable): String =
-    when (e) {
-        is ApiError -> e.detail
-        else -> e.message?.takeIf { it.isNotBlank() } ?: "Something went wrong."
-    }
+fun Model.canWrite(): Boolean = myAccess == MyAccess.Write || myAccess == MyAccess.Owner
 
-/** Re-read `/api/models` so the chat's model picker shows the change. */
-fun refreshPicker() {
-    AppScope.launch { runCatching { Models.load() } }
-}
+fun Model.isOwnerLevel(): Boolean = myAccess == MyAccess.Owner
 
-/** Whether [id] can be picked for a chat right now (switched on and visible to the user). */
-fun usableInChat(id: String): Boolean = Models.byId(id) != null
+/** Reload the chat's model picker after a change (it also follows `models.changed` by itself). */
+fun refreshPicker() = ModelCatalog.reload()
+
+/** The model can be picked for a chat right now (enabled, available, usable by the user). */
+fun usableInChat(id: String): Boolean = ModelCatalog.byId(id) != null
 
 /** Open a new chat with [id] selected. */
 fun chatWith(id: String) {
-    Seams.chatStore.selectModels(listOf(id))
+    val store = Seams.conversationStore
+    // A new, empty conversation first, so selecting the model does not change the chat that was open.
+    store.open(null)
+    store.selectModels(listOf(id))
     Nav.go("/")
 }
 
-/** Download [ids] (or every model the user may edit) as an import-ready JSON file. */
+/** Download [ids] (or every model the user owns) as an `atrium.models.v1` file. Returns how many models it holds. */
 suspend fun downloadModels(ids: List<String> = emptyList()): Int {
-    val models = WorkspaceModelsApi.export(ids)
-    val now = Date()
-    val name =
-        if (ids.size == 1) {
-            "atrium-model-${ModelDraft.slugId(ids[0]).ifEmpty { "model" }}.json"
+    val export =
+        if (ids.isEmpty()) {
+            Server.models.exportModels()
         } else {
-            exportFileName(now.getFullYear(), now.getMonth() + 1, now.getDate())
+            Server.models.exportModels(scope = "writable", ids = ids)
         }
-    downloadJson(name, PrettyJson.encodeToString(JsonElement.serializer(), models))
-    return models.size
+    val now = Date()
+    downloadExport(exportFileName(now.getFullYear(), now.getMonth() + 1, now.getDate()), export)
+    return export.items.size
 }
 
 /** In-app path of a model's editor (ids may contain `/`). */
 fun editorPath(id: String): String = "/workspace/models/edit/" + encodeURIComponent(id)
+
+internal external fun encodeURIComponent(s: String): String

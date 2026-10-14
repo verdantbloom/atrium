@@ -1,70 +1,37 @@
 package atrium.features.workspacemodels
 
-import atrium.core.state.AppScope
-import atrium.core.state.Store
-import atrium.core.state.useStoreSelect
+import atrium.core.server.Http
 import atrium.core.ui.Icon
 import atrium.core.ui.IconName
 import atrium.core.ui.cx
-import kotlinx.coroutines.launch
 import react.FC
 import react.Props
 import react.dom.html.ReactHTML.img
 import react.dom.html.ReactHTML.span
 import react.useEffect
-
-/**
- * Model pictures (`data:` URLs as stored), by `id@updated_at` (a new version after every save). `null` = the model
- * has no picture. The list endpoint leaves pictures out, so each row reads its record once.
- */
-object ModelPictures : Store<Map<String, String?>>(emptyMap()) {
-    private val pending = mutableSetOf<String>()
-
-    fun key(
-        id: String,
-        version: Long?,
-    ): String = "$id@${version ?: 0}"
-
-    fun ensure(
-        id: String,
-        version: Long?,
-    ) {
-        val k = key(id, version)
-        if (k in value || k in pending) return
-        pending += k
-        AppScope.launch {
-            val url = runCatching { WorkspaceModelsApi.picture(id) }.getOrNull()
-            pending -= k
-            update { it + (k to url) }
-        }
-    }
-}
+import react.useState
 
 external interface ModelAvatarProps : Props {
-    var modelId: String
-    var version: Long?
-
-    /** Show this picture instead of the stored one (the editor's unsaved choice); "" = none. */
+    /** The model's `iconUrl` (relative, with a version parameter), or a preview URL; null draws the default. */
     var src: String?
     var large: Boolean?
 }
 
-/** A model's square picture, or a bot glyph when it has none. Decorative (the name is next to it). */
+/** A model's square icon, or a bot glyph when it has none. Decorative (the name is next to it). */
 val ModelAvatar =
     FC<ModelAvatarProps>("ModelAvatar") { props ->
-        val key = ModelPictures.key(props.modelId, props.version)
-        val stored = useStoreSelect(ModelPictures) { it[key] }
-        useEffect(key, props.src) {
-            if (props.src == null) ModelPictures.ensure(props.modelId, props.version)
-        }
-        val url = props.src?.ifEmpty { null } ?: stored.takeIf { props.src == null }
+        val (broken, setBroken) = useState(false)
+        useEffect(props.src) { setBroken(false) }
+        val url = props.src?.takeIf { !broken }
         span {
             className = cx("workspace-models-avatar", "workspace-models-avatar--lg".takeIf { props.large == true })
             ariaHidden = true
+            asDynamic()["data-testid"] = "workspace-models-avatar"
             if (url != null) {
                 img {
-                    src = url
+                    src = if (url.startsWith("/")) Http.baseUrl + url else url
                     alt = ""
+                    onError = { setBroken(true) }
                 }
             } else {
                 Icon {

@@ -1,208 +1,186 @@
 package atrium.features.workspacemodels
 
-import atrium.core.api.Api
-import atrium.core.api.GroupSummary
-import atrium.core.api.PeopleApi
-import atrium.core.api.PeoplePage
-import atrium.core.api.Person
-import atrium.core.api.jsonObject
-import atrium.core.api.str
-import kotlinx.serialization.SerialName
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
+import atrium.core.server.ApiProblem
+import atrium.core.server.AudioVoiceList
+import atrium.core.server.DirectoryEntry
+import atrium.core.server.Http
+import atrium.core.server.KnowledgeBase
+import atrium.core.server.Model
+import atrium.core.server.ModelKind
+import atrium.core.server.ModelPage
+import atrium.core.server.Paging
+import atrium.core.server.Server
+import atrium.core.server.SkillSummary
+import atrium.core.server.ToolServer
 import kotlinx.serialization.json.JsonObject
 
-typealias UserHit = Person
-typealias UserSearchPage = PeoplePage
-typealias GroupItem = GroupSummary
+// Atrium API v1 calls of the models screens (features/models.md; openapi paths/models.yaml) and the lookups the
+// editor needs (knowledge bases, tool servers, skills, voices, people and groups).
 
-// Endpoints of the `models` module (workspace models) plus the lookups the editor needs (groups, users, knowledge,
-// tools). Shapes from contract/fixtures/models-workspace/*.json and contract/fixtures/access/*.json.
-
-/** A workspace model record (`ModelModel`, plus `user` and `write_access` on list/get responses). */
-@Serializable
-data class WorkspaceModel(
-    val id: String,
-    @SerialName("user_id") val userId: String? = null,
-    @SerialName("base_model_id") val baseModelId: String? = null,
-    val name: String = id,
-    /** Empty for readers: the server strips the parameters of models the caller can't edit. */
-    val params: JsonObject? = null,
-    val meta: JsonObject? = null,
-    @SerialName("access_grants") val accessGrants: List<AccessGrant> = emptyList(),
-    @SerialName("is_active") val isActive: Boolean = true,
-    @SerialName("updated_at") val updatedAt: Long? = null,
-    @SerialName("created_at") val createdAt: Long? = null,
-    val user: ModelOwner? = null,
-    @SerialName("write_access") val writeAccess: Boolean? = null,
-)
-
-@Serializable
-data class ModelOwner(
-    val id: String,
-    val name: String = "",
-    val role: String? = null,
-    val email: String? = null,
-)
-
-/** `GET /api/v1/models/list`: one page (30 rows) and the total. */
-@Serializable
-data class ModelListPage(
-    val items: List<WorkspaceModel> = emptyList(),
-    val total: Int = 0,
-)
-
-/** A stored grant (`AccessGrantModel`); requests send only the principal and the permission. */
-@Serializable
-data class AccessGrant(
-    val id: String? = null,
-    @SerialName("principal_type") val principalType: String,
-    @SerialName("principal_id") val principalId: String,
-    val permission: String = "read",
-)
-
-/** `GET /api/v1/knowledge/` → `{items, total}`. */
-@Serializable
-data class KnowledgePage(
-    val items: List<KnowledgeItem> = emptyList(),
-    val total: Int = 0,
-)
-
-@Serializable
-data class KnowledgeItem(
-    val id: String,
-    val name: String = "",
-    val description: String? = null,
-)
-
-/** `GET /api/v1/tools/` row (`ToolUserResponse`). */
-@Serializable
-data class ToolItem(
-    val id: String,
-    val name: String = id,
-    val meta: JsonObject? = null,
-)
-
-/** List filters (`view_option`): every model I can see, mine, or shared with me. */
-enum class ModelView(
-    val query: String?,
+/** The list's ownership filter (`ownership`). */
+enum class ModelOwnership(
+    val query: String,
     val label: String,
 ) {
-    All(null, "All"),
-    Mine("created", "Created by me"),
+    All("all", "All models"),
+    Mine("mine", "Created by me"),
     Shared("shared", "Shared with me"),
 }
 
-/** List order (`order_by` + `direction`). */
-enum class ModelOrder(
-    val orderBy: String,
-    val direction: String,
+/** The list's order (`sort`). */
+enum class ModelSort(
+    val query: String,
     val label: String,
 ) {
-    Updated("updated_at", "desc", "Last updated"),
-    Created("created_at", "desc", "Newest first"),
-    Name("name", "asc", "Name A–Z"),
+    Updated("-updatedAt", "Last updated"),
+    Created("-createdAt", "Newest first"),
+    Name("name", "Name A–Z"),
+    Position("position", "Model order"),
+}
+
+/** The list's filters. `q` is sent only from 2 characters on (shorter is a 400). */
+data class ModelFilters(
+    val q: String = "",
+    val ownership: ModelOwnership = ModelOwnership.All,
+    val sort: ModelSort = ModelSort.Updated,
+    val tag: String? = null,
+) {
+    val query: String? get() = q.trim().takeIf { it.length >= 2 }?.take(200)
+    val filtered: Boolean get() = query != null || tag != null || ownership != ModelOwnership.All
 }
 
 object WorkspaceModelsApi {
-    const val PAGE_SIZE = 30
-
-    suspend fun list(
-        query: String,
-        view: ModelView,
-        tag: String?,
-        order: ModelOrder,
-        page: Int,
-    ): ModelListPage =
-        Api.get(
-            "/api/v1/models/list",
-            mapOf(
-                "query" to query.trim().ifEmpty { null },
-                "view_option" to view.query,
-                "tag" to tag,
-                "order_by" to order.orderBy,
-                "direction" to order.direction,
-                "page" to page,
-            ),
-        )
-
-    /** Tags of the models the user can see, sorted. */
-    suspend fun tags(): List<String> = Api.get("/api/v1/models/tags")
-
-    /** One model; `params` is empty when the caller may only read it. 404 unknown, 401 no access. */
-    suspend fun get(id: String): WorkspaceModel = Api.get("/api/v1/models/model", mapOf("id" to id))
-
-    suspend fun create(form: JsonObject): WorkspaceModel = Api.post("/api/v1/models/create", form)
+    const val PAGE_SIZE = 24
 
     /**
-     * Replace a model. Omitted `access_grants` keep the stored ones; omitted `meta.profile_image_url` keeps the
-     * picture; `is_active` defaults to on, so callers send it.
+     * One page of the custom models the caller can read, hidden, turned off and unavailable ones included (the
+     * server lists those only to people who can write them, rule 23).
      */
-    suspend fun update(form: JsonObject): WorkspaceModel = Api.post("/api/v1/models/model/update", form)
-
-    /** Turn a model on or off (`is_active`). */
-    suspend fun toggle(id: String): WorkspaceModel =
-        Api.decode(
-            WorkspaceModel.serializer(),
-            "POST",
-            "/api/v1/models/model/toggle",
-            null,
-            mapOf("id" to id),
+    suspend fun page(
+        f: ModelFilters,
+        cursor: String?,
+        limit: Int = PAGE_SIZE,
+    ): ModelPage =
+        Server.models.listModels(
+            cursor = cursor,
+            limit = limit,
+            q = f.query,
+            ownership = f.ownership.query.takeIf { f.ownership != ModelOwnership.All },
+            kind = listOf(ModelKind.Custom),
+            tag = f.tag?.let { listOf(it) },
+            includeHidden = true,
+            includeDisabled = true,
+            includeUnavailable = true,
+            sort = f.sort.query,
         )
 
-    suspend fun delete(id: String): Boolean = Api.post("/api/v1/models/model/delete", jsonObject("id" to id))
+    /** Base models a custom model can be built on: admin connections' models the caller can use (rule 27). */
+    suspend fun baseModels(): List<Model> =
+        Paging
+            .all { Server.models.listModels(cursor = it, limit = 1000, kind = listOf(ModelKind.Base), includeHidden = true) }
+            .filter { it.connection?.personal != true && it.enabled && it.available }
 
-    suspend fun updateAccess(
+    /**
+     * `PATCH /models/{id}` with a hand-built merge patch (see [ModelDraft.toUpdate]: the generated `ModelUpdate`
+     * cannot send the nested nulls that clear a parameter). [version] is sent as `If-Match` (412 when stale).
+     */
+    suspend fun update(
         id: String,
-        grants: List<AccessGrant>,
-    ): WorkspaceModel = Api.post("/api/v1/models/model/access/update", jsonObject("id" to id, "access_grants" to grantsJson(grants)))
-
-    /** Every model the caller may edit (or the given ones) as import-ready JSON objects. */
-    suspend fun export(ids: List<String> = emptyList()): JsonArray {
-        val path =
-            if (ids.isEmpty()) {
-                "/api/v1/models/export"
-            } else {
-                "/api/v1/models/export?" +
-                    ids.joinToString("&") { "ids=" + encodeURIComponent(it) }
-            }
-        return Api.json("GET", path) as? JsonArray ?: JsonArray(emptyList())
-    }
-
-    suspend fun import(models: List<JsonObject>): JsonElement =
-        Api.json(
-            "POST",
-            "/api/v1/models/import",
-            jsonObject("models" to JsonArray(models)),
+        body: JsonObject,
+        version: Int?,
+    ): Model =
+        Http.json(
+            serializer = Model.serializer(),
+            method = "PATCH",
+            path = "/api/v1/models/${Http.seg(id)}",
+            headers = listOf("If-Match" to version?.let { "\"$it\"" }),
+            body = Http.RequestBody.JsonBody(body),
         )
 
-    /** Admins get every group; other users the groups they are in. */
-    suspend fun groups(): List<GroupItem> = PeopleApi.shareableGroups()
+    suspend fun knowledgeBases(): List<KnowledgeBase> = Paging.all(maxPages = 10) { Server.knowledge.listKnowledgeBases(cursor = it, limit = 200) }
 
-    suspend fun searchUsers(query: String): UserSearchPage = PeopleApi.search(query)
+    suspend fun toolServers(): List<ToolServer> = Paging.all(maxPages = 10) { Server.tools.listToolServers(cursor = it, limit = 200) }
 
-    suspend fun userInfo(id: String): UserHit = PeopleApi.info(id)
+    suspend fun skills(): List<SkillSummary> = Paging.all(maxPages = 10) { Server.skills.listSkills(cursor = it, limit = 200) }
 
-    suspend fun knowledge(): KnowledgePage = Api.get("/api/v1/knowledge/")
+    suspend fun voices(): AudioVoiceList = Server.audio.listAudioVoices()
 
-    suspend fun tools(): List<ToolItem> = Api.get("/api/v1/tools/")
-
-    /**
-     * The model's picture URL, or null when it has none. Lists leave pictures out, so this reads the model record.
-     * (The image endpoint is no help: without a picture it redirects to an icon this server doesn't have.)
-     */
-    suspend fun picture(id: String): String? =
-        get(id)
-            .meta
-            ?.get("profile_image_url")
-            .str
-            ?.takeIf { it.isNotBlank() && !it.startsWith("/static/") }
+    /** People or groups to share with (`kind` `user` or `group`); `q` from 2 characters, else the first ones by name. */
+    suspend fun directory(
+        kind: String,
+        q: String,
+    ): List<DirectoryEntry> = Server.usersGroups.searchDirectory(kind, q.trim().takeIf { it.length >= 2 }, limit = 10).items
 }
 
-fun grantsJson(grants: List<AccessGrant>): JsonArray =
-    JsonArray(
-        grants.map { jsonObject("principal_type" to it.principalType, "principal_id" to it.principalId, "permission" to it.permission) },
-    )
+/** The editor's field key for a problem's `field` (`params.temperature`, `knowledgeIds[2]` → `knowledgeIds`, ...). */
+fun fieldKey(apiField: String): String {
+    val f = apiField.trim()
+    return when {
+        f.startsWith("params.extra") -> "extra"
+        f.startsWith("params.") -> "params." + f.removePrefix("params.").substringBefore('.').substringBefore('[')
+        f.startsWith("voice.speed") -> "speed"
+        f.startsWith("voice") -> "voice"
+        Regex("^suggestions\\[\\d+]\\.(title|prompt)$").matches(f) -> f
+        else -> f.substringBefore('.').substringBefore('[')
+    }
+}
 
-internal external fun encodeURIComponent(s: String): String
+/** Field problems of a 422 by editor field key (the first message per field wins). */
+fun fieldErrors(e: ApiProblem): Map<String, String> {
+    val out = linkedMapOf<String, String>()
+    for (fe in e.errors) {
+        val key = fieldKey(fe.field)
+        if (key !in out) out[key] = fe.message
+    }
+    if (e.code == "models.id_taken") out.getOrPut("id") { "This ID is taken. Choose another one." }
+    return out
+}
+
+/** A clear sentence for a failed models call. */
+fun problemText(e: ApiProblem): String =
+    when {
+        e.isNetwork -> {
+            e.text
+        }
+
+        e.code == ApiProblem.PERMISSION_DENIED -> {
+            e.permission?.let { "You don't have the permission for this (“$it”). Ask an admin." }
+                ?: "You don't have the permission for this."
+        }
+
+        e.code == ApiProblem.FEATURE_DISABLED -> {
+            "This is turned off on this server."
+        }
+
+        e.status == 403 -> {
+            "You can't change this model."
+        }
+
+        e.status == 404 -> {
+            "This model doesn't exist any more, or it isn't shared with you."
+        }
+
+        e.code == "models.id_taken" -> {
+            "This ID is taken. Choose another one."
+        }
+
+        e.code == ApiProblem.VERSION_MISMATCH || e.status == 412 -> {
+            "Someone else changed this model while you were editing. Reload to see the current version."
+        }
+
+        e.status == 413 -> {
+            "That file is too large. Icons can be up to 2 MB."
+        }
+
+        e.status == 415 -> {
+            "That file type can't be used. Choose a PNG, JPEG, WebP or GIF image."
+        }
+
+        e.status == 422 && e.errors.isNotEmpty() -> {
+            "Check the highlighted fields."
+        }
+
+        else -> {
+            e.text
+        }
+    }
