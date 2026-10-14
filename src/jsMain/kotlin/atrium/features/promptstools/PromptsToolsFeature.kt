@@ -20,11 +20,12 @@ object PromptsToolsFeature : Feature {
     override val routes =
         listOf(
             RouteDef("/workspace/prompts", "Prompts", PromptsPage),
-            RouteDef("/workspace/prompts/new", "New prompt", NewPromptPage, inPalette = false, permission = "workspace.prompts"),
+            RouteDef("/workspace/prompts/new", "New prompt", NewPromptPage, inPalette = false),
             RouteDef("/workspace/prompts/:id", "Prompt", EditPromptPage, inPalette = false),
             RouteDef("/workspace/tools", "Tools", ToolsPage),
-            // Admins may always add servers; others need `workspace.tools` (and the feature, checked by the page).
-            RouteDef("/workspace/tools/new", "Add tool server", NewToolServerPage, inPalette = false, permission = "workspace.tools"),
+            // Admins may always add servers; others need `workspace.tools` and the personal servers feature: the page
+            // itself explains when they can't.
+            RouteDef("/workspace/tools/new", "Add tool server", NewToolServerPage, inPalette = false),
             RouteDef("/workspace/tools/:id", "Tool server", EditToolServerPage, inPalette = false),
         )
 

@@ -21,6 +21,11 @@ const readBody = (req) =>
 
 async function listen(handler) {
   const server = http.createServer((req, res) => {
+    // the browser asks pages it shows (the consent page) for an icon
+    if (req.url === '/favicon.ico') {
+      res.writeHead(204);
+      return res.end();
+    }
     Promise.resolve(handler(req, res)).catch((err) => {
       try {
         json(res, 500, { error: String(err) });

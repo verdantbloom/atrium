@@ -41,7 +41,23 @@ import react.useEffect
 import react.useState
 
 /** `/workspace/prompts/new`. */
-val NewPromptPage = FC<RouteProps>("NewPromptPage") { PromptEditor { promptId = null } }
+val NewPromptPage =
+    FC<RouteProps>("NewPromptPage") {
+        val me = useStore(Auth).me
+        if (!Rights.createPrompts(me)) {
+            div {
+                className = cx("ui-page")
+                EmptyState {
+                    icon = IconName.Lock
+                    heading = 1
+                    title = "You can't create prompts"
+                    body = "Creating prompts needs an administrator's permission. Prompts shared with you are in the list."
+                }
+            }
+            return@FC
+        }
+        PromptEditor { promptId = null }
+    }
 
 /** `/workspace/prompts/:id`. */
 val EditPromptPage =

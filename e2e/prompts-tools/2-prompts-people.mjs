@@ -7,7 +7,7 @@
 import { axe, finish, launch, noSidewaysScroll, seeder, shots, signIn, signOut, sleep, waitFor, waitPath } from '../lib.mjs';
 import { SHOTS, choose, clearToasts, clickNamed, count, expectText, expectToast, fill, hasNamed } from './helpers.js';
 
-const s = await launch(process.argv[2], { tag: 'prompts-tools/people', out: SHOTS });
+const s = await launch(process.argv[2], { tag: 'prompts-tools/people', out: new URL('../../build/e2e-fail/prompts-tools', import.meta.url).pathname });
 const { page } = s;
 const ROW = '[data-testid="prompt-row"]';
 const rows = () => page.$$eval(ROW, (els) => els.map((e) => e.dataset.command));
@@ -132,14 +132,14 @@ try {
     await signOut(s);
   });
 
-  await s.step('PROMPT-2 without workspace.prompts: no "New prompt", the page is not allowed, the server says 403', async () => {
+  await s.step('PROMPT-2 without workspace.prompts: no "New prompt", the new-prompt page says so, the server says 403', async () => {
     await signIn(s, ann);
     await s.goto('/workspace/prompts', { waitFor: '[data-testid="prompts-page"]' });
     await expectText(s, /Creating prompts needs an administrator's permission/);
     if (await count(s, '[data-testid="prompts-new"]')) throw new Error('New prompt shown');
     if (await count(s, '[data-testid="prompts-import"]')) throw new Error('Import shown');
     await s.goto('/workspace/prompts/new', { waitFor: '[data-testid="sidebar"]' });
-    await expectText(s, /Admins only|Not allowed/);
+    await expectText(s, /You can't create prompts/);
     const e = await refused(() => seed.call('POST', '/api/v1/prompts', { command: 'x', name: 'x', content: 'x' }, ann), 403, 'permission_denied');
     if (e.problem.permission !== 'workspace.prompts') throw new Error(JSON.stringify(e.problem));
     await signOut(s);

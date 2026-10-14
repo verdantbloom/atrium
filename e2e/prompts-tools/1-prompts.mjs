@@ -23,7 +23,7 @@ import {
   uploadFile,
 } from './helpers.js';
 
-const s = await launch(process.argv[2], { tag: 'prompts-tools/prompts', out: SHOTS });
+const s = await launch(process.argv[2], { tag: 'prompts-tools/prompts', out: new URL('../../build/e2e-fail/prompts-tools', import.meta.url).pathname });
 const { page } = s;
 const ROW = '[data-testid="prompt-row"]';
 const rows = () => page.$$eval(ROW, (els) => els.map((e) => e.dataset.command));
