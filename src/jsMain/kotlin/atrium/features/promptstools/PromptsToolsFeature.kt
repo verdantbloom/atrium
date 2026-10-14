@@ -9,19 +9,23 @@ import atrium.core.nav.Nav
 import atrium.core.ui.IconName
 
 /**
- * Feature `prompts-tools`: Workspace → Prompts (saved prompts for the composer's `/` list, with versions and
- * access) and Tools (OpenAPI and MCP tool servers; stored Python tools are
- * listed as unsupported). The server sends no socket events for these resources, so pages load on open.
+ * Feature `prompts-tools`: Workspace › Prompts (texts for the composer's `/` list, with versions, sharing, export and
+ * import) and Workspace › Tools (OpenAPI and MCP tool servers: add, check, share, sign in with OAuth, export and
+ * import). Both lists are open to everyone: people see what is shared with them; creating needs permissions.
  */
 object PromptsToolsFeature : Feature {
     override val id = "prompts-tools"
+    override val usesServerApi = true
 
     override val routes =
         listOf(
             RouteDef("/workspace/prompts", "Prompts", PromptsPage),
-            RouteDef("/workspace/prompts/new", "New prompt", NewPromptPage, inPalette = false),
+            RouteDef("/workspace/prompts/new", "New prompt", NewPromptPage, inPalette = false, permission = "workspace.prompts"),
             RouteDef("/workspace/prompts/:id", "Prompt", EditPromptPage, inPalette = false),
             RouteDef("/workspace/tools", "Tools", ToolsPage),
+            // Admins may always add servers; others need `workspace.tools` (and the feature, checked by the page).
+            RouteDef("/workspace/tools/new", "Add tool server", NewToolServerPage, inPalette = false, permission = "workspace.tools"),
+            RouteDef("/workspace/tools/:id", "Tool server", EditToolServerPage, inPalette = false),
         )
 
     override val sidebarEntries =
@@ -38,7 +42,15 @@ object PromptsToolsFeature : Feature {
                 { Nav.go("/workspace/prompts/new") },
                 IconName.Plus,
                 keywords = listOf("slash", "command"),
-                visible = { canCreate(it, "prompts") },
+                permission = "workspace.prompts",
+            ),
+            Command(
+                "tools.new",
+                "Add tool server",
+                { Nav.go("/workspace/tools/new") },
+                IconName.Plus,
+                keywords = listOf("mcp", "openapi", "tools"),
+                show = { Rights.createToolServers(it) },
             ),
         )
 }
