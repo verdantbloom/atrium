@@ -1,17 +1,16 @@
 package atrium.features.composer
 
-import atrium.core.api.ApiJson
-import atrium.core.api.AppConfig
-import atrium.core.api.FileItem
-import atrium.core.api.FileMeta
-import atrium.core.api.Model
-import atrium.core.api.ModelInfo
-import atrium.core.api.ModelMeta
-import atrium.core.api.SessionUser
-import atrium.core.api.jsonObject
-import atrium.core.api.obj
-import atrium.core.api.str
-import atrium.core.seams.ComposerFile
+import atrium.core.conversation.DraftAttachment
+import atrium.core.server.ApiProblem
+import atrium.core.server.ChatFeatures
+import atrium.core.server.FileAttachment
+import atrium.core.server.FileStatus
+import atrium.core.server.KnowledgeAttachment
+import atrium.core.server.Model
+import atrium.core.server.Prompt
+import atrium.core.server.ServerJson
+import atrium.core.server.ToolCatalog
+import atrium.core.server.WebPageAttachment
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -67,248 +66,226 @@ class EnterActionTest {
 
     @Test
     fun enterSendsShiftEnterAddsALine() {
-        assertEquals(send, ComposerLogic.enterAction(ctrlEnterToSend = false, shift = false, mod = false, touch = false))
-        assertEquals(newline, ComposerLogic.enterAction(ctrlEnterToSend = false, shift = true, mod = false, touch = false))
-        assertEquals(send, ComposerLogic.enterAction(ctrlEnterToSend = false, shift = false, mod = true, touch = false))
+        assertEquals(send, ComposerLogic.enterAction(sendWithEnter = true, shift = false, mod = false, touch = false))
+        assertEquals(newline, ComposerLogic.enterAction(sendWithEnter = true, shift = true, mod = false, touch = false))
+        assertEquals(send, ComposerLogic.enterAction(sendWithEnter = true, shift = false, mod = true, touch = false))
     }
 
     @Test
-    fun ctrlEnterSetting() {
-        assertEquals(newline, ComposerLogic.enterAction(ctrlEnterToSend = true, shift = false, mod = false, touch = false))
-        assertEquals(send, ComposerLogic.enterAction(ctrlEnterToSend = true, shift = false, mod = true, touch = false))
+    fun sendWithEnterOff() {
+        assertEquals(newline, ComposerLogic.enterAction(sendWithEnter = false, shift = false, mod = false, touch = false))
+        assertEquals(send, ComposerLogic.enterAction(sendWithEnter = false, shift = false, mod = true, touch = false))
     }
 
     @Test
     fun touchScreensAddALine() {
-        assertEquals(newline, ComposerLogic.enterAction(ctrlEnterToSend = false, shift = false, mod = false, touch = true))
+        assertEquals(newline, ComposerLogic.enterAction(sendWithEnter = true, shift = false, mod = false, touch = true))
     }
 }
 
-class PromptTest {
-    private fun prompt(
-        command: String,
-        name: String,
-    ) = PromptItem(id = command, command = command, name = name, content = "c")
+private fun prompt(
+    command: String,
+    name: String,
+    content: String = "x",
+    active: Boolean = true,
+): Prompt =
+    ServerJson.decodeFromString(
+        Prompt.serializer(),
+        """{"id":"p-$command","command":"$command","name":"$name","content":"$content","tags":[],"active":$active,"owner":{"id":"u","name":"U","avatarUrl":null},"access":null,"myAccess":"read","liveVersionId":"v","version":1,"createdAt":"2026-10-14T07:00:00Z","updatedAt":"2026-10-14T07:00:00Z"}""",
+    )
 
+class PromptTest {
     @Test
     fun fillsKnownVariablesAndKeepsOthers() {
-        val vars = mapOf("{{USER_NAME}}" to "Ada", "{{CURRENT_DATE}}" to "2026-10-12")
-        assertEquals(
-            "Hi Ada, today is 2026-10-12. Topic: {{topic}}",
-            ComposerLogic.fillPrompt("Hi {{USER_NAME}}, today is {{ CURRENT_DATE }}. Topic: {{topic}}", vars),
-        )
+        val text = "Hi {{USER_NAME}}, today is {{ CURRENT_DATE }}. {{topic}} {{CLIPBOARD}}"
+        val vars = mapOf("{{USER_NAME}}" to "Ann", "{{CURRENT_DATE}}" to "2026-10-14", "{{CLIPBOARD}}" to "copied")
+        assertEquals("Hi Ann, today is 2026-10-14. {{topic}} copied", ComposerLogic.fillPrompt(text, vars))
     }
 
     @Test
     fun firstPlaceholderIsSelected() {
-        assertEquals(10..18, ComposerLogic.firstPlaceholder("Write on: {{topic}} now"))
+        assertEquals(6..14, ComposerLogic.firstPlaceholder("Write {{topic}} now"))
         assertNull(ComposerLogic.firstPlaceholder("nothing to fill"))
     }
 
     @Test
-    fun matchesByCommandThenName() {
-        val list = listOf(prompt("summarize", "Summary"), prompt("email", "Write an email"), prompt("resum", "Resume helper"))
-        assertEquals(listOf("email", "resum", "summarize"), ComposerLogic.matchPrompts(list, "").map { it.command })
-        // Prefix matches first.
-        assertEquals(listOf("summarize", "resum"), ComposerLogic.matchPrompts(list, "su").map { it.command })
-        assertEquals(listOf("email"), ComposerLogic.matchPrompts(list, "WRITE").map { it.command })
+    fun matchesByCommandThenNameLiveOnly() {
+        val list = listOf(prompt("summarise", "Summary"), prompt("standup", "Daily notes"), prompt("sum-old", "Old", active = false), prompt("x", "A summary"))
+        assertEquals(listOf("standup", "summarise", "x"), ComposerLogic.matchPrompts(list, "").map { it.command })
+        assertEquals(listOf("summarise", "x"), ComposerLogic.matchPrompts(list, "sum").map { it.command })
+        assertEquals(listOf("standup"), ComposerLogic.matchPrompts(list, "DAILY").map { it.command })
     }
 
     @Test
-    fun legacyCommandsLoseTheirSlash() {
-        assertEquals("old", PromptItem(command = "/old").slug)
-        assertEquals("new", PromptItem(command = "new").slug)
+    fun variablesTheClientFills() {
+        val vars = promptVariables()
+        for (k in listOf("{{USER_NAME}}", "{{USER_EMAIL}}", "{{USER_LANGUAGE}}", "{{USER_LOCATION}}", "{{CURRENT_DATE}}", "{{CURRENT_TIME}}", "{{CURRENT_DATETIME}}", "{{CURRENT_WEEKDAY}}", "{{CURRENT_TIMEZONE}}")) {
+            assertTrue(k in vars, k)
+        }
+        assertTrue(Regex("""\d{4}-\d{2}-\d{2}""").matches(vars.getValue("{{CURRENT_DATE}}")))
+        assertTrue(Regex("""\d{2}:\d{2}""").matches(vars.getValue("{{CURRENT_TIME}}")))
     }
 }
 
+private fun model(
+    id: String,
+    name: String = id,
+    hidden: Boolean = false,
+    webSearch: Boolean = true,
+    code: Boolean = true,
+    vision: Boolean = false,
+    defaults: String = """{"webSearch":false,"imageGeneration":false,"codeInterpreter":false}""",
+): Model =
+    ServerJson.decodeFromString(
+        Model.serializer(),
+        """{"id":"$id","kind":"base","name":"$name","description":"A model","baseModelId":null,"connection":{"id":"c","kind":"openai","name":"Mock LLM","personal":false},"otherConnections":[],"upstreamId":"$id","ownedBy":"owc","owner":null,"tags":["fast"],"iconUrl":null,"enabled":true,"hidden":$hidden,"available":true,"unavailableReason":null,"overridden":false,"isDefault":false,"position":0,"capabilities":{"vision":$vision,"fileUpload":true,"fileContext":true,"webSearch":$webSearch,"imageGeneration":false,"codeInterpreter":$code,"citations":true,"statusUpdates":true,"builtinTools":true,"usage":true,"reasoning":false,"toolCalling":true},"defaultFeatures":$defaults,"params":null,"systemPrompt":null,"suggestions":[],"knowledgeIds":[],"toolServerIds":[],"builtinTools":null,"skillIds":[],"voice":null,"access":null,"accessInherited":true,"myAccess":"read","arena":null,"contextWindowTokens":null,"maxOutputTokens":null,"meta":{},"version":0,"createdAt":"2026-10-14T07:00:00Z","updatedAt":"2026-10-14T07:00:00Z"}""",
+    )
+
 class ModelPickerLogicTest {
-    private val models =
-        listOf(
-            Model("mock", ownedBy = "openai"),
-            Model("mock-reasoner", ownedBy = "openai"),
-            Model("hidden", info = ModelInfo(meta = ModelMeta(hidden = true))),
-            Model("arena-model", name = "Arena Model", arena = true),
-        )
+    private val models = listOf(model("mock", "Mock"), model("mock-reasoner", "Mock Reasoner"), model("secret", "Hidden one", hidden = true))
 
     @Test
     fun recentFirstWithoutAQuery() {
-        val s = ComposerLogic.modelSections(models, "", listOf("arena-model", "gone", "mock"))
-        assertEquals(listOf("arena-model", "mock"), s.recent.map { it.id })
-        assertEquals(listOf("mock-reasoner"), s.all.map { it.id })
-        assertEquals(listOf("arena-model", "mock", "mock-reasoner"), s.flat.map { it.id })
+        val s = ComposerLogic.modelSections(models, "", listOf("mock-reasoner", "gone"))
+        assertEquals(listOf("mock-reasoner"), s.recent.map { it.id })
+        assertEquals(listOf("mock"), s.all.map { it.id })
     }
 
     @Test
     fun searchMatchesEveryWordAndSkipsHidden() {
-        assertEquals(listOf("mock-reasoner"), ComposerLogic.modelSections(models, "reason open", emptyList()).flat.map { it.id })
-        assertEquals(emptyList(), ComposerLogic.modelSections(models, "hidden", emptyList()).flat)
-        assertEquals(listOf("arena-model"), ComposerLogic.modelSections(models, "ARENA", listOf("mock")).flat.map { it.id })
+        assertEquals(listOf("mock-reasoner"), ComposerLogic.modelSections(models, "mock reason", emptyList()).all.map { it.id })
+        assertEquals(listOf("mock", "mock-reasoner"), ComposerLogic.modelSections(models, "owc fast", emptyList()).all.map { it.id })
+        assertTrue(ComposerLogic.modelSections(models, "hidden", emptyList()).all.isEmpty())
     }
 
     @Test
     fun recentListIsUniqueAndBounded() {
         assertEquals(listOf("b", "a", "c"), ComposerLogic.pushRecent(listOf("a", "b", "c"), "b"))
-        assertEquals(listOf("x", "a", "b"), ComposerLogic.pushRecent(listOf("a", "b", "c"), "x", max = 3))
+        assertEquals(2, ComposerLogic.pushRecent(listOf("a", "b"), "c", max = 2).size)
     }
 
     @Test
-    fun pickReplacesOrToggles() {
+    fun pickReplacesOrTogglesUpToFour() {
         assertEquals(listOf("b"), ComposerLogic.pickModel(listOf("a"), "b", add = false))
         assertEquals(listOf("a", "b"), ComposerLogic.pickModel(listOf("a"), "b", add = true))
-        assertEquals(listOf("b"), ComposerLogic.pickModel(listOf("a", "b"), "a", add = true))
-        // The last model can't be removed.
-        assertEquals(listOf("a"), ComposerLogic.pickModel(listOf("a"), "a", add = true))
-    }
-
-    @Test
-    fun capabilitiesDefaultToAllowed() {
-        assertTrue(ComposerLogic.capable(null, "vision"))
-        assertTrue(ComposerLogic.capable(Model("m"), "vision"))
-        val blind = Model("m", info = ModelInfo(meta = ModelMeta(capabilities = jsonObject("vision" to false, "web_search" to true))))
-        assertFalse(ComposerLogic.capable(blind, "vision"))
-        assertTrue(ComposerLogic.capable(blind, "web_search"))
+        assertEquals(listOf("a"), ComposerLogic.pickModel(listOf("a", "b"), "b", add = true))
+        assertEquals(listOf("a"), ComposerLogic.pickModel(listOf("a"), "a", add = true), "the last one stays")
+        assertEquals(listOf("a", "b", "c", "d"), ComposerLogic.pickModel(listOf("a", "b", "c", "d"), "e", add = true))
     }
 }
 
-class FeatureToggleTest {
-    private val config =
-        ApiJson.decodeFromString(
-            AppConfig.serializer(),
-            """{"features":{"enable_web_search":true,"enable_code_interpreter":true}}""",
+class SwitchesTest {
+    private val all = Gates(mapOf("web_search" to true, "code_interpreter" to true)) { true }
+
+    @Test
+    fun flagPermissionAndCapabilityMustAllAllow() {
+        assertEquals(listOf(Switch.WebSearch, Switch.CodeInterpreter), ComposerLogic.switches(all, model("m")))
+        assertEquals(listOf(Switch.CodeInterpreter), ComposerLogic.switches(all, model("m", webSearch = false)))
+        assertEquals(listOf(Switch.WebSearch), ComposerLogic.switches(Gates(mapOf("web_search" to true)) { true }, model("m")))
+        assertEquals(listOf(Switch.CodeInterpreter), ComposerLogic.switches(Gates(all.features) { it != "features.web_search" }, model("m")))
+        assertTrue(ComposerLogic.switches(Gates(emptyMap()) { true }, null).isEmpty())
+    }
+
+    @Test
+    fun explicitValuesWinOverTheModelsDefaults() {
+        val m = model("m", defaults = """{"webSearch":true,"imageGeneration":false,"codeInterpreter":false}""")
+        assertTrue(ComposerLogic.isOn(Switch.WebSearch, ChatFeatures(), m))
+        assertFalse(ComposerLogic.isOn(Switch.WebSearch, ChatFeatures(webSearch = false), m))
+        assertTrue(ComposerLogic.isOn(Switch.CodeInterpreter, ComposerLogic.set(ChatFeatures(), Switch.CodeInterpreter, true), m))
+        assertFalse(ComposerLogic.isOn(Switch.CodeInterpreter, ChatFeatures(), null))
+    }
+
+    @Test
+    fun switchesNoLongerOfferedAreCleared() {
+        val f = ChatFeatures(webSearch = true, codeInterpreter = true, memory = false)
+        assertEquals(ChatFeatures(codeInterpreter = true, memory = false), ComposerLogic.withoutStale(f, listOf(Switch.CodeInterpreter)))
+        assertEquals(f, ComposerLogic.withoutStale(f, Switch.entries))
+    }
+}
+
+class ToolsTest {
+    private val catalog =
+        ServerJson.decodeFromString(
+            ToolCatalog.serializer(),
+            """{"items":[
+              {"id":"builtin:web_search","type":"builtin","name":"Search the web","description":null,"toolServerId":null,"serverKind":null,"gates":{"feature":"web_search","permission":"features.web_search","capability":null},"available":false,"unavailableReason":"feature_disabled","needsSignIn":false,"confirm":false,"toolCount":null},
+              {"id":"builtin:note_create","type":"builtin","name":"Create a note","description":"Writes a note","toolServerId":null,"serverKind":null,"gates":{"feature":"notes","permission":"features.notes","capability":null},"available":true,"unavailableReason":null,"needsSignIn":false,"confirm":true,"toolCount":null},
+              {"id":"builtin:calendar_list_events","type":"builtin","name":"Calendar","description":null,"toolServerId":null,"serverKind":null,"gates":{"feature":"calendar","permission":"features.calendar","capability":null},"available":false,"unavailableReason":"permission_denied","needsSignIn":false,"confirm":false,"toolCount":null},
+              {"id":"builtin:image_generate","type":"builtin","name":"Create images","description":null,"toolServerId":null,"serverKind":null,"gates":{"feature":"image_generation","permission":null,"capability":null},"available":true,"unavailableReason":null,"needsSignIn":false,"confirm":false,"toolCount":null},
+              {"id":"server:s1","type":"server","name":"Stamp office","description":"Stamps","toolServerId":"s1","serverKind":"openapi","gates":{"feature":null,"permission":null,"capability":null},"available":true,"unavailableReason":null,"needsSignIn":false,"confirm":true,"toolCount":1},
+              {"id":"server:s1/stamp","type":"server_tool","name":"stamp","description":null,"toolServerId":"s1","serverKind":"openapi","gates":{"feature":null,"permission":null,"capability":null},"available":true,"unavailableReason":null,"needsSignIn":false,"confirm":true,"toolCount":null}
+            ]}""",
+        ).items
+
+    @Test
+    fun onlyToolsTheUserTurnsOnThemselves() {
+        assertEquals(
+            listOf("builtin:note_create", "builtin:calendar_list_events", "server:s1"),
+            ComposerLogic.choosableTools(catalog, canChooseServers = true).map { it.id },
         )
-    private val user =
-        SessionUser(id = "u", role = "user", permissions = jsonObject("features" to mapOf("web_search" to true, "code_interpreter" to false)))
+        assertEquals(listOf("builtin:note_create", "builtin:calendar_list_events"), ComposerLogic.choosableTools(catalog, false).map { it.id })
+    }
 
     @Test
-    fun serverPermissionAndModelMustAllIndicate() {
-        assertEquals(listOf("web_search"), ComposerLogic.featureToggles(config, user, null).map { it.feature })
-        val admin = user.copy(role = "admin")
-        assertEquals(listOf("web_search", "code_interpreter"), ComposerLogic.featureToggles(config, admin, null).map { it.feature })
-        val noSearch = Model("m", info = ModelInfo(meta = ModelMeta(capabilities = jsonObject("web_search" to false))))
-        assertEquals(listOf("code_interpreter"), ComposerLogic.featureToggles(config, admin, noSearch).map { it.feature })
-        val off = ApiJson.decodeFromString(AppConfig.serializer(), """{"features":{"enable_web_search":false,"enable_code_interpreter":false}}""")
-        assertEquals(emptyList(), ComposerLogic.featureToggles(off, admin, null))
-        assertEquals(emptyList(), ComposerLogic.featureToggles(null, admin, null))
-        assertEquals(emptyList(), ComposerLogic.featureToggles(config, null, null))
+    fun whyAToolIsOff() {
+        assertNull(ComposerLogic.unavailableText(catalog[1]))
+        assertEquals("You don't have permission to use it.", ComposerLogic.unavailableText(catalog[2]))
     }
 }
 
-class FileLogicTest {
+class FilesTest {
     @Test
     fun imagesByTypeOrExtension() {
-        assertTrue(ComposerLogic.isImage("image/png", "a.png"))
+        assertTrue(ComposerLogic.isImage("image/png", "x"))
+        assertFalse(ComposerLogic.isImage("image/svg+xml", "x.svg"))
         assertTrue(ComposerLogic.isImage(null, "photo.JPG"))
-        assertTrue(ComposerLogic.isImage("", "x.webp"))
-        assertFalse(ComposerLogic.isImage("image/svg+xml", "logo.svg"))
-        assertFalse(ComposerLogic.isImage("text/plain", "notes.txt"))
+        assertFalse(ComposerLogic.isImage("application/pdf", "a.pdf"))
     }
 
     @Test
-    fun limits() {
-        val files = listOf(ComposerLogic.Candidate("a.txt", 10), ComposerLogic.Candidate("empty.txt", 0), ComposerLogic.Candidate("big.pdf", 3L * 1024 * 1024))
-        val unlimited = ComposerLogic.checkFiles(files, 0, null, null)
-        assertEquals(listOf(0, 2), unlimited.accepted)
-        assertEquals(listOf("empty.txt is empty."), unlimited.errors)
-        val small = ComposerLogic.checkFiles(files, 0, 2.0, null)
-        assertEquals(listOf(0), small.accepted)
-        assertEquals(listOf("empty.txt is empty.", "big.pdf is larger than 2 MB."), small.errors)
-        val counted = ComposerLogic.checkFiles(listOf(ComposerLogic.Candidate("a", 1), ComposerLogic.Candidate("b", 1)), 2, null, 3)
-        assertEquals(listOf(0), counted.accepted)
-        assertEquals(listOf("You can attach up to 3 files."), counted.errors)
-    }
-
-    private val item =
-        FileItem(
-            id = "f1",
-            filename = "notes.md",
-            meta = FileMeta(name = "notes.md", contentType = "text/markdown", size = 23),
-        )
-
-    @Test
-    fun documentRecordCarriesTheFile() {
-        val r = ComposerLogic.fileRecord(item, image = false)
-        assertEquals("file", r["type"].str)
-        assertEquals("f1", r["id"].str)
-        assertEquals("/api/v1/files/f1", r["url"].str)
-        assertEquals("file-f1", r["collection_name"].str)
-        assertEquals("notes.md", r["file"].obj?.get("filename").str)
-        assertEquals("uploaded", r["status"].str)
+    fun limitsFromTheServer() {
+        val files = listOf(ComposerLogic.Candidate("a.txt", 10.0), ComposerLogic.Candidate("empty.txt", 0.0), ComposerLogic.Candidate("big.pdf", 3e6), ComposerLogic.Candidate("b.exe", 5.0))
+        val c = ComposerLogic.checkFiles(files, alreadyAttached = 0, maxBytes = 2.0 * 1024 * 1024, maxCount = null, allowedExtensions = listOf("txt", ".PDF"))
+        assertEquals(listOf(0), c.accepted)
+        assertEquals(listOf("empty.txt is empty.", "big.pdf is larger than 2 MB.", "b.exe: this type of file can't be attached."), c.errors)
+        val many = ComposerLogic.checkFiles(List(3) { ComposerLogic.Candidate("f$it.txt", 1.0) }, alreadyAttached = 1, maxBytes = null, maxCount = 2)
+        assertEquals(listOf(0), many.accepted)
+        assertEquals(listOf("You can attach up to 2 files to a message."), many.errors)
     }
 
     @Test
-    fun imageRecordPointsAtTheContent() {
-        val r = ComposerLogic.fileRecord(item.copy(meta = FileMeta(name = "p.png", contentType = "image/png", size = 70)), image = true)
-        assertEquals("image", r["type"].str)
-        assertEquals("/api/v1/files/f1/content", r["url"].str)
-        assertNull(r["file"])
+    fun webAddresses() {
+        assertEquals("https://example.org/a", ComposerLogic.webAddress("https://example.org/a"))
+        assertEquals("http://localhost:8080/x", ComposerLogic.webAddress("http://localhost:8080/x"))
+        assertNull(ComposerLogic.webAddress("example.org"))
+        assertNull(ComposerLogic.webAddress("https://"))
+        assertNull(ComposerLogic.webAddress("report"))
     }
 
     @Test
-    fun knowledgeRecordIsACollection() {
-        val r = ComposerLogic.knowledgeRecord(KnowledgeItem("k1", "Handbook", "Policies"))
-        assertEquals("collection", r["type"].str)
-        assertEquals("k1", r["id"].str)
-        assertEquals("Handbook", r["name"].str)
+    fun attachmentPhasesAndStatusLines() {
+        val up = DraftAttachment("l1", "a.pdf", 2048.0, "application/pdf", DraftAttachment.Status.Uploading, 0.42)
+        assertEquals("uploading", phaseOf(up, null))
+        assertEquals("Uploading 42%", statusText(up, null))
+        val ready = up.copy(status = DraftAttachment.Status.Ready, attachment = FileAttachment(fileId = "f1", name = "a.pdf"))
+        assertEquals("reading", phaseOf(ready, Reading(FileStatus.Processing)))
+        assertEquals("Reading…", statusText(ready, Reading(FileStatus.Pending)))
+        assertEquals("ready", phaseOf(ready, Reading(FileStatus.Ready)))
+        assertEquals("2 KB", statusText(ready, Reading(FileStatus.Ready)))
+        assertEquals("failed", phaseOf(ready, Reading(FileStatus.Failed, "The PDF is encrypted")))
+        assertEquals("The PDF is encrypted", statusText(ready, Reading(FileStatus.Failed, "The PDF is encrypted")))
+        val failed = up.copy(status = DraftAttachment.Status.Failed, error = ApiProblem(413, "payload_too_large", "Too large", "The file is larger than 1 MB."))
+        assertEquals("The file is larger than 1 MB.", statusText(failed, null))
+        assertEquals("Knowledge", statusText(DraftAttachment("k", "Physics", attachment = KnowledgeAttachment(knowledgeBaseId = "kb")), null))
+        assertEquals("Web page, read when sent", statusText(DraftAttachment("w", "https://e.org", attachment = WebPageAttachment(url = "https://e.org")), null))
     }
 
     @Test
-    fun attachmentStatusLine() {
-        val f = ComposerFile("l", "a.txt", size = 2048)
-        assertEquals("Uploading 0%", statusText(f, null))
-        assertEquals("Uploading 42%", statusText(f, UploadPhase(0.425)))
-        assertEquals("Reading…", statusText(f, UploadPhase(1.0, processing = true)))
-        assertEquals("2 KB", statusText(f.copy(status = ComposerFile.Status.Ready), null))
-        assertEquals("Too big", statusText(f.copy(status = ComposerFile.Status.Failed, error = "Too big"), null))
-    }
-}
-
-/** The recorded responses (contract/fixtures) decode into the composer's models. */
-class ComposerModelsTest {
-    @Test
-    fun promptList() {
-        val json =
-            """[{"id":"p1","command":"summarize","user_id":"u","name":"Summarize","content":"Summarize {{CLIPBOARD}}","data":{},
-            "meta":{},"tags":[],"is_active":true,"version_id":"v","created_at":1,"updated_at":2,"access_grants":[]},
-            {"id":"p2","command":"shared-write","user_id":"o","name":"C written","content":"mentions other","data":{},"meta":{},
-            "tags":[],"is_active":false,"version_id":null,"created_at":1,"updated_at":1,"access_grants":[],"user":null,"write_access":true}]"""
-        val list = ApiJson.decodeFromString(kotlinx.serialization.builtins.ListSerializer(PromptItem.serializer()), json)
-        assertEquals(listOf("summarize", "shared-write"), list.map { it.command })
-        assertFalse(list[1].isActive)
-    }
-
-    @Test
-    fun knowledgeList() {
-        val json =
-            """{"items":[{"id":"e1","user_id":"u","name":"Mine","description":"first","meta":null,"access_grants":[],
-            "created_at":1700004000,"updated_at":1700009000,"user":{"id":"u","name":"User","role":"user","email":"user@example.com"},
-            "file_count":2,"write_access":true}],"total":5}"""
-        val list = ApiJson.decodeFromString(KnowledgeList.serializer(), json)
-        assertEquals(5, list.total)
-        assertEquals("Mine", list.items[0].name)
-        assertEquals(2, list.items[0].fileCount)
-        assertEquals("2 files", KnowledgeSuggestion(list.items[0].copy(description = "")).detail)
-    }
-
-    @Test
-    fun fileList() {
-        val json =
-            """{"items":[{"id":"f","user_id":"u","hash":"h","filename":"notes.md","data":{"status":"completed","error":null},
-            "meta":{"name":"notes.md","content_type":"text/markdown","size":23,"file_hash":"h","data":{}},"created_at":1,"updated_at":2}],"total":1}"""
-        val list = ApiJson.decodeFromString(FileList.serializer(), json)
-        assertEquals(
-            "notes.md",
-            list.items
-                .single()
-                .meta.name,
-        )
-        assertEquals("23 B", FileSuggestion(list.items.single()).detail)
-    }
-
-    @Test
-    fun toolList() {
-        val json = """[{"id":"server:weather","name":"Weather","meta":{"description":"Forecasts"},"user":null}]"""
-        val tools = ApiJson.decodeFromString(kotlinx.serialization.builtins.ListSerializer(ToolItem.serializer()), json)
-        assertEquals("Weather", tools.single().name)
-        assertEquals("Forecasts", tools.single().description)
+    fun sendingWaitsForDocumentsBeingRead() {
+        val a = DraftAttachment("l1", "a.pdf", attachment = FileAttachment(fileId = "f1"))
+        assertTrue(Attachments.reading(listOf(a), mapOf("f1" to Reading(FileStatus.Pending))))
+        assertFalse(Attachments.reading(listOf(a), mapOf("f1" to Reading(FileStatus.Ready))))
+        assertFalse(Attachments.reading(listOf(a), mapOf("f1" to Reading(FileStatus.Failed))))
+        assertFalse(Attachments.reading(listOf(a), emptyMap()))
     }
 }

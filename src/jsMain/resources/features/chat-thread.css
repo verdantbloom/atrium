@@ -92,7 +92,6 @@
   box-shadow: var(--shadow-pop); color: var(--accent);
 }
 .chat-thread-jump .ui-icon-btn:hover { background: var(--hover); }
-.chat-thread-direct { max-width: 732px; margin: 0 auto var(--sp-2); font-size: var(--fs-sm); color: var(--warn); }
 
 /* top bar: model picker and the temporary toggle */
 .chat-thread-model-btn {
@@ -130,3 +129,59 @@
 .chat-thread-suggestion-title { font-size: var(--fs-md); max-width: 100%; overflow-wrap: anywhere; }
 .chat-thread-suggestion-detail { font-size: var(--fs-sm); color: var(--ink-2); max-width: 100%; overflow-wrap: anywhere; }
 @media (max-width: 760px) { .chat-thread-suggestions { grid-template-columns: 1fr 1fr; } }
+
+/* the reply's state next to the model name */
+.chat-thread-live--cancelled, .chat-thread-live--failed { color: var(--warn); }
+.chat-thread-msg[data-status="interrupted"] .chat-thread-live { color: var(--warn); }
+.chat-thread-edited { color: var(--faint); font-style: italic; }
+.chat-thread-file--gone { opacity: .55; text-decoration: line-through; }
+.chat-thread-edit--answer { margin-bottom: var(--sp-2); }
+
+/* waiting for the run to start */
+.chat-thread-waiting { display: flex; gap: 5px; padding: 8px 2px 4px; }
+
+/* things the run skipped */
+.chat-thread-warnings { display: flex; flex-direction: column; gap: 4px; margin-top: var(--sp-2); }
+.chat-thread-warning { display: flex; align-items: flex-start; gap: 6px; font-size: var(--fs-sm); color: var(--muted); min-width: 0; }
+.chat-thread-warning .ui-icon { flex: none; margin-top: 2px; color: var(--warn); }
+.chat-thread-warning span { min-width: 0; overflow-wrap: anywhere; }
+
+/* a tool waiting for the user's go-ahead */
+.chat-thread-confirm {
+  margin-top: var(--sp-3); padding: 10px 12px; border: 1px solid var(--warn-line); border-radius: var(--radius);
+  background: var(--warn-soft); min-width: 0;
+}
+.chat-thread-confirm-head { display: flex; align-items: flex-start; gap: 8px; color: var(--ink); }
+.chat-thread-confirm-head .ui-icon { flex: none; margin-top: 2px; color: var(--warn); }
+.chat-thread-confirm-prompt { min-width: 0; overflow-wrap: anywhere; }
+.chat-thread-confirm-args {
+  margin-top: 8px; padding: 6px 8px; border-radius: var(--radius-sm); background: var(--field); border: 1px solid var(--line);
+  font-size: var(--fs-sm); color: var(--ink-2); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 160px; overflow-y: auto;
+}
+.chat-thread-confirm-bar { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2); margin-top: 10px; }
+
+/* several models side by side */
+.chat-thread-compare { margin-bottom: var(--sp-3); }
+.chat-thread-compare-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: var(--sp-3); }
+.chat-thread-compare-col {
+  min-width: 0; padding: 10px 12px 4px; border: 1px solid var(--line); border-radius: var(--radius);
+  background: color-mix(in srgb, var(--raise) 45%, transparent);
+}
+.chat-thread-compare-col--selected { border-color: var(--accent-line); }
+.chat-thread-compare-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 11px; color: var(--muted); min-width: 0; }
+.chat-thread-compare-tag { margin-left: auto; }
+.chat-thread-compare-col .chat-thread-actions { margin-top: 4px; flex-wrap: wrap; }
+
+/* tokens and timing */
+.chat-thread-usage { padding: 10px 12px; min-width: 220px; }
+.chat-thread-usage-list { margin: 0; display: grid; gap: 4px; font-size: var(--fs-sm); }
+.chat-thread-usage-list div { display: flex; justify-content: space-between; gap: var(--sp-4); }
+.chat-thread-usage-list dt { color: var(--muted); }
+.chat-thread-usage-list dd { margin: 0; color: var(--ink); font-variant-numeric: tabular-nums; }
+.chat-thread-usage-note { margin-top: 8px; font-size: var(--fs-xs); color: var(--muted); max-width: 30ch; }
+
+/* reconnecting, refused actions */
+.chat-thread-reconnecting { margin: var(--sp-2) 0; font-size: var(--fs-sm); color: var(--warn); }
+.chat-thread-problem { margin: var(--sp-3) 0; }
+.chat-thread-problem-row { display: flex; align-items: flex-start; gap: var(--sp-2); min-width: 0; }
+.chat-thread-problem-row .ui-notice { flex: 1; min-width: 0; }

@@ -1,22 +1,18 @@
 package atrium.features.messagerender
 
-import atrium.core.api.arr
-import atrium.core.api.bool
-import atrium.core.api.long
-import atrium.core.api.obj
-import atrium.core.api.str
 import atrium.core.i18n.t
-import kotlinx.serialization.json.JsonArray
+import atrium.core.server.StatusStep
 
-/** A link a status step visited (web search results). */
+/** A link a status step visited (web search results, fetched pages). */
 data class StatusLink(
     val url: String,
     val title: String?,
 )
 
-/** One visible step of `message.statusHistory`, in our words. */
-data class StatusStep(
-    val action: String?,
+/** One visible step of the reply's progress list (`statusSteps`), in our words. */
+data class StatusLine(
+    val id: String,
+    val kind: String,
     val text: String,
     val done: Boolean,
     val error: Boolean,
@@ -25,91 +21,167 @@ data class StatusStep(
 )
 
 /**
- * The status lines of a reply (contract/socket.md §4.3 `status`): `{action?, description?, done, hidden?, error?,
- * query?, queries?, urls?, items?, count?}`. Hidden steps are dropped; known actions get our own wording, anything
- * else shows the server's `description` (or the action name).
+ * The progress lines of a reply (`StatusStep`, streaming.md §5): upserted by `id` while the run goes on. Hidden
+ * steps are dropped; known kinds get our own wording, anything else shows the server's `text` (which may hold
+ * `{{count}}`).
  */
 object Status {
-    fun steps(history: JsonArray?): List<StatusStep> =
-        history.orEmpty().mapNotNull { e ->
-            val o = e.obj ?: return@mapNotNull null
-            if (o["hidden"].bool == true) return@mapNotNull null
-            val action = o["action"].str
-            val done = o["done"].bool == true
-            val error = o["error"].bool == true
-            val queries = o["queries"].arr?.mapNotNull { it.str }?.filter { it.isNotBlank() } ?: listOfNotNull(o["query"].str)
-            val items = o["items"].arr.orEmpty().mapNotNull { it.obj }
-            val links =
-                items.mapNotNull { it["link"].str?.let { url -> StatusLink(url, it["title"].str) } }.ifEmpty {
-                    o["urls"].arr?.mapNotNull { it.str?.let { url -> StatusLink(url, null) } }.orEmpty()
-                }
-            val description = o["description"].str
-            val count = o["count"].long?.toInt() ?: links.size
-            val text = wording(action, description, done, error, queries, count) ?: return@mapNotNull null
-            StatusStep(action, text, done, error, links.filter { Citations.isWebLink(it.url) }, queries)
+    fun lines(steps: List<StatusStep>): List<StatusLine> =
+        steps.filter { !it.hidden }.map { s ->
+            val queries = s.queries.filter { it.isNotBlank() }
+            val links = s.links.filter { Citations.isWebLink(it.url) }.map { StatusLink(it.url, it.title) }
+            StatusLine(
+                id = s.id,
+                kind = s.kind,
+                text = wording(s.kind, s.text, s.done, s.error, queries, s.count ?: links.size.takeIf { it > 0 }),
+                done = s.done,
+                error = s.error,
+                links = links,
+                queries = queries,
+            )
         }
 
     private fun quoted(queries: List<String>) = queries.joinToString(", ") { "“$it”" }
 
-    private fun wording(
-        action: String?,
-        description: String?,
+    fun wording(
+        kind: String,
+        serverText: String,
         done: Boolean,
         error: Boolean,
         queries: List<String>,
-        count: Int,
-    ): String? {
-        if (error) return description?.let { fill(it, count) } ?: t("message-render.status.failed", "Something went wrong")
-        return when (action) {
+        count: Int?,
+    ): String {
+        val server = fill(serverText, count)
+        if (error) return server.ifBlank { t("message-render.status.failed", "Something went wrong") }
+        return when (kind) {
+            "query_generation" -> {
+                when {
+                    !done -> t("message-render.status.queries", "Working out what to search for")
+                    queries.isNotEmpty() -> t("message-render.status.queries-done", "Searching for {q}", "q" to quoted(queries))
+                    else -> server.ifBlank { t("message-render.status.queries", "Working out what to search for") }
+                }
+            }
+
             "web_search" -> {
                 when {
-                    !done -> t("message-render.status.web", "Searching the web")
-                    count > 0 -> t("message-render.status.web-done", "Searched {n} sites", "n" to count)
-                    else -> description?.let { fill(it, count) } ?: t("message-render.status.web-none", "No web results")
-                }
-            }
+                    !done && queries.isNotEmpty() -> {
+                        t(
+                            "message-render.status.web-queries",
+                            "Searching the web for {q}",
+                            "q" to quoted(queries),
+                        )
+                    }
 
-            "web_search_queries_generated" -> {
-                if (queries.isEmpty()) {
-                    t("message-render.status.web", "Searching the web")
-                } else {
-                    t("message-render.status.web-queries", "Searching the web for {q}", "q" to quoted(queries))
-                }
-            }
+                    !done -> {
+                        t("message-render.status.web", "Searching the web")
+                    }
 
-            "queries_generated" -> {
-                if (queries.isEmpty()) {
-                    t("message-render.status.files", "Reading your files")
-                } else {
-                    t("message-render.status.files-queries", "Looking up {q}", "q" to quoted(queries))
-                }
-            }
+                    count == null -> {
+                        server.ifBlank { t("message-render.status.web-done", "Searched the web") }
+                    }
 
-            "sources_retrieved" -> {
-                when (count) {
-                    0 -> t("message-render.status.sources-none", "No matching sources")
-                    1 -> t("message-render.status.sources-one", "Found 1 source")
-                    else -> t("message-render.status.sources", "Found {n} sources", "n" to count)
+                    count == 0 -> {
+                        t("message-render.status.web-none", "No web results")
+                    }
+
+                    count == 1 -> {
+                        t("message-render.status.web-one", "Searched 1 site")
+                    }
+
+                    else -> {
+                        t("message-render.status.web-count", "Searched {n} sites", "n" to count)
+                    }
                 }
             }
 
             "knowledge_search" -> {
-                if (queries.isEmpty()) {
-                    t("message-render.status.knowledge", "Searching knowledge")
+                when {
+                    !done && queries.isNotEmpty() -> {
+                        t(
+                            "message-render.status.knowledge-query",
+                            "Searching knowledge for {q}",
+                            "q" to quoted(queries),
+                        )
+                    }
+
+                    !done -> {
+                        t("message-render.status.knowledge", "Searching knowledge")
+                    }
+
+                    count == null -> {
+                        server.ifBlank { t("message-render.status.knowledge-done", "Searched knowledge") }
+                    }
+
+                    count == 0 -> {
+                        t("message-render.status.sources-none", "No matching sources")
+                    }
+
+                    count == 1 -> {
+                        t("message-render.status.sources-one", "Found 1 source")
+                    }
+
+                    else -> {
+                        t("message-render.status.sources", "Found {n} sources", "n" to count)
+                    }
+                }
+            }
+
+            "file_reading" -> {
+                if (done) {
+                    server.ifBlank { t("message-render.status.files-done", "Read your files") }
                 } else {
-                    t("message-render.status.knowledge-query", "Searching knowledge for {q}", "q" to quoted(queries))
+                    server.ifBlank { t("message-render.status.files", "Reading your files") }
+                }
+            }
+
+            "waiting_input" -> {
+                if (done) {
+                    server.ifBlank {
+                        t(
+                            "message-render.status.answered",
+                            "Answered",
+                        )
+                    }
+                } else {
+                    t("message-render.status.waiting", "Waiting for you")
+                }
+            }
+
+            "code" -> {
+                server.ifBlank {
+                    if (done) {
+                        t(
+                            "message-render.status.code-done",
+                            "Ran code",
+                        )
+                    } else {
+                        t("message-render.status.code", "Running code")
+                    }
+                }
+            }
+
+            "image" -> {
+                server.ifBlank {
+                    if (done) {
+                        t(
+                            "message-render.status.image-done",
+                            "Made an image",
+                        )
+                    } else {
+                        t("message-render.status.image", "Making an image")
+                    }
                 }
             }
 
             else -> {
-                description?.let { fill(it, count) } ?: action?.replace('_', ' ')?.replaceFirstChar { it.uppercase() }
+                server.ifBlank { kind.replace('_', ' ').replaceFirstChar { it.uppercase() } }
             }
         }
     }
 
-    /** The server's descriptions may carry `{{count}}`. */
+    /** The server's wording may carry `{{count}}`. */
     private fun fill(
         text: String,
-        count: Int,
-    ) = text.replace("{{count}}", count.toString())
+        count: Int?,
+    ) = if (count == null) text else text.replace("{{count}}", count.toString())
 }

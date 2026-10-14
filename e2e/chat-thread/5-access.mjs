@@ -1,92 +1,93 @@
-// chat-thread e2e (5/5): what a non-admin user sees: no models yet, other people's chats and missing chats, chat
-// permissions turned off (edit, delete, regenerate, temporary), and temporary chats enforced by the admin.
-import { launch, signIn, signOut, finish, waitFor, waitPath, shots, axe, noSidewaysScroll, apiToken, api } from '../lib.mjs';
-import { SHOTS, sel, send, waitReply, makeHistory, seedChat } from './lib/thread.mjs';
+// chat-thread e2e (5/5): what a user may not do, and chats that are not there. No models yet (the composer says so);
+// someone else's chat and a missing one are "Chat unavailable" (CHAT-4); without chat.edit, chat.delete_message,
+// chat.regenerate, chat.continue and chat.temporary those controls are gone (permissions.md §3); an archived chat
+// refuses new messages and the text goes back into the composer (RUN-35, chats.archived); a chat deleted elsewhere
+// while it is open says so (CHAT-37, chat.deleted).
+import { axe, finish, launch, seeder, shots, signIn, waitFor } from '../lib.mjs';
+import { SHOTS, action, hasAction, replies, sel, send, waitReplies } from './lib/thread.mjs';
 
-const base = process.argv[2];
-const s = await launch(base, { tag: 'chat-thread:access', out: SHOTS });
+const s = await launch(process.argv[2], { tag: 'chat-thread:access', out: SHOTS });
 const { page } = s;
-const uma = { email: `uma-${Date.now()}@atrium.test`, password: 'uma-pass-1', name: 'Uma' };
 
 try {
-  const admin = await apiToken(base);
-  await api(base, admin, 'POST', '/api/v1/auths/add', { name: uma.name, email: uma.email, password: uma.password, role: 'user' });
-  const adminChat = await seedChat(base, admin, { title: 'Admin only', history: makeHistory(1) });
-  const setChatPermissions = async (chat) => {
-    const perms = await api(base, admin, 'GET', '/api/v1/users/default/permissions');
-    perms.chat = { ...perms.chat, ...chat };
-    await api(base, admin, 'POST', '/api/v1/users/default/permissions', perms);
-  };
+  const seed = await seeder(s.BASE);
+  await seed.settings('tasks', { tagsEnabled: false, followUpsEnabled: false });
+  const uma = await seed.user({ name: 'Uma Limited' });
 
-  await s.step('sign in as a user without any model', () => signIn(s, uma));
-
-  await s.step('no models: the empty chat says so and the composer is off', async () => {
-    await s.goto('/', { waitFor: '[data-testid="chat-empty"]' });
+  await s.step('no models yet: the empty chat says so and the composer is off', async () => {
+    await signIn(s, uma);
     await page.waitForSelector('[data-testid="no-models"]', { visible: true });
     const text = await page.$eval('[data-testid="no-models"]', (e) => e.textContent);
     if (!/Ask an administrator/.test(text)) throw new Error(`notice: ${text}`);
-    if (!(await page.$eval(sel.input, (e) => e.disabled))) throw new Error('the composer is enabled');
-    await shots(s, SHOTS, 'no-models');
-    await axe(s, 'no-models');
+    if (!(await page.$(`${sel.input}[disabled]`))) throw new Error('the composer is not disabled');
+    await shots(s, SHOTS, 'chat-no-models');
+    await axe(s, 'chat-no-models');
   });
 
-  await s.step("someone else's chat and a missing chat show a clear message", async () => {
-    s.expectHttp(401, new RegExp(`^/api/v1/chats/${adminChat}$`), 'GET');
-    await s.goto(`/c/${adminChat}`);
-    await page.waitForSelector('[data-testid="chat-thread-new"]', { visible: true });
-    const body = await page.$eval('[data-testid="chat-unavailable"]', (e) => e.innerText);
-    if (!/Chat unavailable/.test(body) || !/don't have access/.test(body)) throw new Error(`message: ${body}`);
-    await shots(s, SHOTS, 'unavailable');
-    await axe(s, 'unavailable');
-    await noSidewaysScroll(s, 'unavailable');
-    s.expectHttp(401, /^\/api\/v1\/chats\/00000000-0000-4000-8000-00000000beef$/, 'GET');
-    s.expectHttp(404, /^\/api\/v1\/chats\/00000000-0000-4000-8000-00000000beef$/, 'GET');
-    await s.goto('/c/00000000-0000-4000-8000-00000000beef', { waitFor: '[data-testid="chat-thread-new"]' });
+  await s.step("CHAT-4: someone else's chat and a missing chat are unavailable", async () => {
+    await seed.shareModels();
+    const admins = await seed.chat({ title: 'Admin only', message: 'Private notes' });
+    s.expectHttp(404, /^\/api\/v1\/chats\/[^/]+(\/thread)?$/, 'GET');
+    s.expectRealtimeError('not_found');
+    await s.goto(`/c/${admins.id}`, { waitFor: '[data-testid="chat-unavailable"]' });
+    const body = () => page.$eval('[data-testid="chat-unavailable"]', (e) => e.innerText);
+    await waitFor(async () => /doesn't exist, or you don't have access/.test(await body()), { what: 'why it is unavailable' });
+    if (/Private notes/.test(await body())) throw new Error('the page shows the chat');
+    await shots(s, SHOTS, 'chat-unavailable', { prepare: () => page.waitForSelector('[data-testid="chat-unavailable"]', { visible: true }) });
+    await axe(s, 'chat-unavailable');
+    await s.goto('/c/01a10000-0000-7000-8000-000000000000', { waitFor: '[data-testid="chat-unavailable"]' });
     await page.click('[data-testid="chat-thread-new"]');
-    await waitPath(s, /^\/$/);
     await page.waitForSelector('[data-testid="chat-empty"]', { visible: true });
-    // Still signed in.
-    await page.waitForSelector('[data-testid="sidebar"]', { visible: true });
   });
 
-  await s.step('without edit, delete, regenerate and temporary permissions those controls are gone', async () => {
-    await api(base, admin, 'POST', '/api/v1/models/create', {
-      id: 'mock',
-      base_model_id: null,
-      name: 'mock',
-      meta: {},
-      params: {},
-      access_grants: [{ principal_type: 'user', principal_id: '*', permission: 'read' }],
+  let chatId;
+  await s.step('without the rights, edit, delete, regenerate, continue and temporary are gone', async () => {
+    await seed.call('PATCH', '/api/v1/permissions/defaults', {
+      permissions: { 'chat.edit': false, 'chat.delete_message': false, 'chat.regenerate': false, 'chat.continue': false, 'chat.temporary': false },
     });
-    await setChatPermissions({ edit: false, delete_message: false, regenerate_response: false, temporary: false });
-    await s.goto('/', { waitFor: `${sel.input}:not([disabled])` });
-    if (await page.$('[data-testid="temporary-toggle"]')) throw new Error('temporary toggle shown');
-    await send(s, 'Hello from a regular user');
-    await waitReply(s, 1);
-    for (const id of ['message-edit', 'message-delete', 'message-regenerate']) {
-      if (await page.$(`[data-testid="${id}"]`)) throw new Error(`${id} is shown`);
+    await s.navigating(() => page.reload({ waitUntil: 'domcontentloaded' }));
+    await page.waitForSelector('[data-testid="chat-empty"]', { visible: true });
+    if (await page.$('[data-testid="temporary-toggle"]')) throw new Error('the temporary toggle is offered');
+    await send(s, 'A question I may not change');
+    await waitReplies(s, 1);
+    const m = /^\/c\/([^/?#]+)/.exec(new URL(page.url()).pathname);
+    chatId = m[1];
+    for (const id of ['message-edit', 'message-delete']) if (await hasAction(s, sel.user, 0, id)) throw new Error(`the question offers ${id}`);
+    for (const id of ['message-edit', 'message-delete', 'message-regenerate', 'message-continue']) {
+      if (await hasAction(s, sel.ai, 0, id)) throw new Error(`the answer offers ${id}`);
     }
-    if (!(await page.$('[data-testid="message-copy"]'))) throw new Error('copy is missing');
-    await shots(s, SHOTS, 'restricted');
-    await axe(s, 'restricted');
+    if (!(await hasAction(s, sel.ai, 0, 'message-copy'))) throw new Error('copy is gone too');
+    await page.keyboard.down('Control');
+    await page.keyboard.press('/');
+    await page.keyboard.up('Control');
+    await page.waitForSelector('[data-testid="command-palette"]', { visible: true });
+    await page.keyboard.type('temporary');
+    const offered = await page.$eval('[data-testid="command-palette"]', (e) => e.innerText);
+    if (/New temporary chat/.test(offered)) throw new Error('the palette offers a temporary chat');
+    await page.keyboard.press('Escape');
   });
 
-  await s.step('temporary chats enforced: every new chat is temporary', async () => {
-    await setChatPermissions({ temporary: true, temporary_enforced: true });
-    const before = (await api(base, admin, 'GET', '/api/v1/chats/list/user/' + (await page.evaluate(() => fetch('/api/v1/auths/', { headers: { Authorization: 'Bearer ' + localStorage.getItem('atrium.token') } }).then((r) => r.json()).then((u) => u.id))))).length;
-    await s.goto('/', { waitFor: '[data-testid="temporary-enforced"]' });
-    await page.waitForSelector('[data-testid="temporary-notice"]', { visible: true });
-    await send(s, 'Is this saved?');
-    await waitReply(s, 1);
-    if (new URL(page.url()).pathname !== '/') throw new Error(`moved to ${page.url()}`);
-    const uid = await page.evaluate(() => fetch('/api/v1/auths/', { headers: { Authorization: 'Bearer ' + localStorage.getItem('atrium.token') } }).then((r) => r.json()).then((u) => u.id));
-    const after = (await api(base, admin, 'GET', `/api/v1/chats/list/user/${uid}`)).length;
-    if (after !== before) throw new Error('an enforced temporary chat was saved');
-    await setChatPermissions({ edit: true, delete_message: true, regenerate_response: true, temporary: true, temporary_enforced: false });
+  await s.step('RUN-35: an archived chat refuses new messages; the text goes back into the composer', async () => {
+    await seed.call('PATCH', `/api/v1/chats/${chatId}`, { archived: true }, uma);
+    s.expectHttp(409, /^\/api\/v1\/chats\/[^/]+\/messages$/, 'POST');
+    await send(s, 'Is anyone there?');
+    await page.waitForSelector('[data-testid="thread-problem"][data-code="chats.archived"]', { visible: true });
+    const text = await page.$eval('[data-testid="thread-problem"]', (e) => e.innerText);
+    if (!/archived/.test(text)) throw new Error(`problem: ${text}`);
+    await waitFor(async () => (await page.$eval(sel.input, (e) => e.value)) === 'Is anyone there?', { what: 'the text back in the composer' });
+    if ((await replies(page)).length !== 1) throw new Error('a reply appeared');
+    const qs = await page.$$eval('[data-testid="message-user-text"]', (els) => els.length);
+    if (qs !== 1) throw new Error('the refused question stays in the thread');
   });
 
-  await s.step('sign out', () => signOut(s));
+  await s.step('CHAT-37: a chat deleted elsewhere while it is open says so', async () => {
+    s.expectRealtimeError('not_found');
+    await seed.call('DELETE', `/api/v1/chats/${chatId}`, undefined, uma);
+    await page.waitForSelector('[data-testid="chat-unavailable"]', { visible: true, timeout: 15000 });
+    await waitFor(async () => /was deleted/.test(await page.$eval('[data-testid="chat-unavailable"]', (e) => e.innerText)), { what: '"This chat was deleted"' });
+  });
+
+  await finish(s);
 } catch (err) {
   await finish(s, err);
 }
-await finish(s);

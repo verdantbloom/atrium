@@ -1,13 +1,15 @@
 package atrium.features.messagerender
 
-import atrium.core.api.ChatMessage
-import atrium.core.api.obj
-import atrium.core.api.str
+import atrium.app.Seams
+import atrium.core.conversation.MessageView
+import atrium.core.format.Format
 import atrium.core.i18n.t
 import atrium.core.js.browser
 import atrium.core.js.setTimeout
-import atrium.core.seams.MessageRenderProps
-import atrium.core.seams.MessageRenderer
+import atrium.core.seams.MessageImage
+import atrium.core.server.Message
+import atrium.core.server.MessageStatus
+import atrium.core.server.Problem
 import atrium.core.state.AppScope
 import atrium.core.state.useStore
 import atrium.core.ui.Icon
@@ -19,6 +21,7 @@ import atrium.core.ui.toast
 import kotlinx.coroutines.launch
 import react.FC
 import react.Props
+import react.dom.html.ReactHTML.a
 import react.dom.html.ReactHTML.div
 import react.dom.html.ReactHTML.iframe
 import react.dom.html.ReactHTML.img
@@ -34,41 +37,34 @@ import kotlin.js.json
 private const val STREAM_RENDER_MS = 60
 
 /**
- * The message body renderer (the `MessageRenderer` seam): status lines, reasoning, answer text (markdown, code, math,
- * tables, citations), tool calls, code runs, attachments, sources and the error, in that order.
+ * The reply body (the `MessageView` seam): progress lines, then the reply's parts in order (reasoning, answer text
+ * as markdown with code, math, tables and citation markers, tool calls, code runs, generated files and images,
+ * embeds), the sources and the error. The thread draws the frame around it (model, actions).
  */
-val MessageBody: MessageRenderer =
+val MessageBody: MessageView =
     FC("MessageBody") { props ->
         val streaming = props.streaming
         val m = useThrottled(props.message, if (streaming) STREAM_RENDER_MS else 0)
-        val sources = useMemo(m.sources) { Citations.of(m.sources) }
-        val titles = useMemo(m.sources) { sources.map { it.title } }
-        val blocks = useMemo(m, streaming) { Blocks.of(m, streaming) }
+        val drafts = props.argumentDrafts.orEmpty()
+        val sources = useMemo(m.citations) { Citations.of(m.citations) }
+        val titles = useMemo(sources) { Citations.titlesByNumber(sources) }
+        val blocks = useMemo(m, drafts) { Blocks.of(m, drafts) }
+        val code = useStore(CodeSupport)
         val (panel, setPanel) = useState<PanelState?>(null)
         val root = useRef<HTMLDivElement>(null)
-
-        if (m.isUser) {
-            div {
-                className = cx("message-render", "message-render--user")
-                asDynamic()["data-testid"] = "message-render"
-                if (m.content.isNotEmpty()) {
-                    div {
-                        className = cx("message-render-plain")
-                        +m.content
-                    }
-                }
-                Attachments { message = m }
-            }
-            return@FC
-        }
+        val canRun = !streaming && code?.execution?.available == true
+        val images = blocks.filterIsInstance<Block.File>().filter { it.isImage }
+        val firstImage = images.firstOrNull()?.key
 
         div {
             this.ref = root
             className = cx("message-render")
             asDynamic()["data-testid"] = "message-render"
-            onClick = { e -> onBodyClick(e.target.asDynamic()) { n -> setPanel(PanelState(n, "[data-mr-cite=\"$n\"]")) } }
+            onClick = { e ->
+                onBodyClick(e.target.asDynamic(), props.chatId) { n -> setPanel(PanelState(n, "[data-mr-cite=\"$n\"]")) }
+            }
             StatusLines {
-                history = m.statusHistory
+                lines = Status.lines(m.statusSteps)
                 active = streaming
             }
             blocks.forEachIndexed { i, block ->
@@ -77,6 +73,7 @@ val MessageBody: MessageRenderer =
                         ReasoningBlock {
                             key = react.Key(block.key)
                             this.block = block
+                            active = streaming
                         }
                     }
 
@@ -86,6 +83,7 @@ val MessageBody: MessageRenderer =
                             source = block.markdown
                             citationTitles = titles
                             caret = streaming && i == blocks.lastIndex
+                            runKey = if (canRun) "${m.id}:${block.key}" else null
                         }
                     }
 
@@ -101,12 +99,37 @@ val MessageBody: MessageRenderer =
                         CodeRunBlock {
                             key = react.Key(block.key)
                             this.block = block
+                            active = streaming
+                        }
+                    }
+
+                    is Block.File -> {
+                        if (!block.isImage) {
+                            FileChip {
+                                key = react.Key(block.key)
+                                this.block = block
+                            }
+                        } else if (block.key == firstImage) {
+                            ImageGroup {
+                                key = react.Key(block.key)
+                                this.images = images
+                                message = m
+                            }
+                        }
+                    }
+
+                    is Block.Embed -> {
+                        EmbedFrame {
+                            key = react.Key(block.key)
+                            this.block = block
+                            n = i + 1
                         }
                     }
                 }
             }
-            val error = m.errorText
-            if (blocks.isEmpty() && error == null) {
+            val error = m.error
+            val failed = error != null || m.status == MessageStatus.Failed
+            if (blocks.isEmpty() && !failed) {
                 if (streaming) {
                     div {
                         className = cx("message-render-pending")
@@ -119,7 +142,7 @@ val MessageBody: MessageRenderer =
                             +t("message-render.pending", "Writing a reply")
                         }
                     }
-                } else if (m.done == true && m.statusHistory.isNullOrEmpty()) {
+                } else if (m.status == MessageStatus.Completed && m.statusSteps.none { !it.hidden }) {
                     div {
                         className = cx("message-render-empty")
                         +t("message-render.empty", "No reply text.")
@@ -134,8 +157,6 @@ val MessageBody: MessageRenderer =
                     }
                 }
             }
-            Attachments { message = m }
-            Embeds { message = m }
             if (sources.isNotEmpty()) {
                 SourcesRow {
                     this.sources = sources
@@ -144,15 +165,16 @@ val MessageBody: MessageRenderer =
                     }
                 }
             }
-            if (error != null) {
+            if (failed) {
                 div {
                     className = cx("message-render-error")
                     role = role("alert")
                     asDynamic()["data-testid"] = "mr-error"
+                    asDynamic()["data-code"] = error?.code ?: ""
                     Icon { name = IconName.Alert }
                     div {
                         className = cx("message-render-error-text")
-                        +error
+                        +errorText(error)
                     }
                 }
             }
@@ -174,6 +196,41 @@ val MessageBody: MessageRenderer =
         }
     }
 
+/** Why a reply failed, in plain words (the server's detail when it has one). */
+fun errorText(error: Problem?): String {
+    val detail = error?.detail?.takeIf { it.isNotBlank() }
+    return when (error?.code) {
+        null -> {
+            t("message-render.error.unknown", "The reply failed.")
+        }
+
+        "upstream_timeout" -> {
+            t("message-render.error.timeout", "The model did not answer in time.")
+        }
+
+        "runs.interrupted" -> {
+            t("message-render.error.interrupted", "The reply was interrupted. What was written so far is kept.")
+        }
+
+        "runs.timeout" -> {
+            t("message-render.error.run-timeout", "The reply took too long and was stopped.")
+        }
+
+        "rate_limited" -> {
+            detail ?: t("message-render.error.rate", "The model's service is busy. Try again in a moment.")
+        }
+
+        "models.model_unavailable", "models.model_disabled" -> {
+            detail
+                ?: t("message-render.error.model", "This model is not available any more.")
+        }
+
+        else -> {
+            detail ?: error.title.ifBlank { t("message-render.error.unknown", "The reply failed.") }
+        }
+    }
+}
+
 /** The sources panel is open; [focus] is the source to scroll to (null: the top). */
 private data class PanelState(
     val focus: Int?,
@@ -184,6 +241,7 @@ private data class PanelState(
 /** Clicks inside rendered markdown: code buttons, citation markers, images from other sites (the HTML is not React's). */
 private fun onBodyClick(
     target: dynamic,
+    chatId: String?,
     openSource: (Int) -> Unit,
 ) {
     if (target == null || target.closest == undefined) return
@@ -215,6 +273,12 @@ private fun onBodyClick(
         "download" -> {
             CodeFiles.download(code, CodeFiles.fileName(lang))
         }
+
+        "run" -> {
+            val fence = (block.getAttribute("data-mr-fence") as String?)?.toIntOrNull() ?: return
+            val runKey = (block.closest("[data-mr-runkey]")?.getAttribute("data-mr-runkey") as String?) ?: return
+            CodeRuns.run(runKey, fence, code, chatId)
+        }
     }
 }
 
@@ -238,9 +302,14 @@ private fun flash(
 
 external interface MarkdownViewProps : Props {
     var source: String
-    var citationTitles: List<String>?
+
+    /** Source n's title at `n - 1`; null entries are numbers without a source. */
+    var citationTitles: List<String?>?
     var caret: Boolean?
     var extraClass: String?
+
+    /** Python blocks get a Run button; their outputs are kept under this key ([CodeRuns]). Null: no Run buttons. */
+    var runKey: String?
 }
 
 /** Markdown as sanitised HTML; asks for highlight.js / KaTeX when the text needs them. */
@@ -248,12 +317,16 @@ val MarkdownView =
     FC<MarkdownViewProps>("MarkdownView") { props ->
         val libs = useStore(RenderLibs)
         val images = useStore(RemoteImages)
+        val runs = useStore(CodeRuns)
         val titles = props.citationTitles.orEmpty()
-        val titlesKey = titles.joinToString("\u0000")
+        val titlesKey = titles.joinToString("\u0000") { it ?: "\u0001" }
         val caret = props.caret == true
+        val runKey = props.runKey
+        val outputs = if (runKey == null) null else CodeRuns.outputsFor(runKey, runs)
+        val outputsKey = outputs?.entries?.joinToString("\u0000") { "${it.key}=${it.value}" }
         val rendered =
-            useMemo(props.source, titlesKey, caret, libs.hljs, libs.katex, images) {
-                Markdown.render(props.source, titles, caret, libs.hljs, libs.katex, images)
+            useMemo(props.source, titlesKey, caret, libs.hljs, libs.katex, images, runKey, outputsKey) {
+                Markdown.render(props.source, titles, caret, libs.hljs, libs.katex, images, outputs)
             }
         useEffect(rendered.usesCode, rendered.usesMath) {
             if (rendered.usesCode) RenderLibs.wantHighlight()
@@ -261,110 +334,116 @@ val MarkdownView =
         }
         div {
             className = cx("message-render-md", props.extraClass)
+            if (runKey != null) asDynamic()["data-mr-runkey"] = runKey
             dangerouslySetInnerHTML = json("__html" to rendered.html).unsafeCast<react.dom.DangerouslySetInnerHTML>()
         }
     }
 
-external interface MessageProps : Props {
-    var message: ChatMessage
+private external interface ImageGroupProps : Props {
+    var images: List<Block.File>
+    var message: Message
 }
 
-/** Files on the message: images inline, other files as chips. */
-private val Attachments =
-    FC<MessageProps>("MessageAttachments") { props ->
-        val files =
-            props.message.files
-                .orEmpty()
-                .mapNotNull { it.obj }
-        if (files.isEmpty()) return@FC
-        val images = files.filter { isImage(it) }
-        val others = files.filterNot { isImage(it) }
-        val viewer = atrium.app.Seams.messageImages
-        if (images.isNotEmpty() && viewer != null) {
+/** Generated images (the images feature's viewer when there is one, else plain images that open in a new tab). */
+private val ImageGroup =
+    FC<ImageGroupProps>("MessageImages") { props ->
+        val list =
+            props.images.mapIndexedNotNull { i, b ->
+                val url = safeImageUrl(b.file.contentUrl) ?: return@mapIndexedNotNull null
+                MessageImage(url, b.file.name.ifBlank { t("message-render.image", "Image {n}", "n" to i + 1) }, b.file.id)
+            }
+        if (list.isEmpty()) return@FC
+        val viewer = Seams.replyImages
+        if (viewer != null) {
             viewer {
-                this.images =
-                    images.mapIndexedNotNull { i, f ->
-                        val url = fileUrl(f) ?: return@mapIndexedNotNull null
-                        val name = f["name"].str ?: t("message-render.image", "Image {n}", "n" to i + 1)
-                        atrium.core.seams.MessageImage(url, name, f["id"].str)
-                    }
+                images = list
                 message = props.message
             }
-        } else if (images.isNotEmpty()) {
-            div {
-                className = cx("message-render-images")
-                for ((i, f) in images.withIndex()) {
-                    val url = fileUrl(f) ?: continue
+            return@FC
+        }
+        div {
+            className = cx("message-render-images")
+            asDynamic()["data-testid"] = "mr-images"
+            for ((i, im) in list.withIndex()) {
+                a {
+                    key = react.Key("img-$i")
+                    className = cx("message-render-image-link")
+                    href = im.url
+                    asDynamic().target = "_blank"
+                    rel = "noopener noreferrer"
                     img {
-                        key = react.Key("img-$i")
                         className = cx("message-render-image")
-                        src = url
-                        alt = f["name"].str ?: t("message-render.image", "Image {n}", "n" to i + 1)
+                        src = im.url
+                        alt = im.name ?: ""
                         asDynamic().loading = "lazy"
                     }
                 }
             }
         }
-        if (others.isNotEmpty()) {
-            div {
-                className = cx("message-render-files")
-                for ((i, f) in others.withIndex()) {
-                    val fileName = f["name"].str ?: f.obj("file")?.get("filename").str ?: t("message-render.file", "File")
-                    span {
-                        key = react.Key("file-$i")
-                        className = cx("ui-chip", "ui-chip--sm", "message-render-file")
-                        Icon { name = IconName.Clip }
-                        span {
-                            className = cx("truncate")
-                            +fileName
-                        }
-                    }
+    }
+
+private external interface FileChipProps : Props {
+    var block: Block.File
+}
+
+/** A generated document: a chip that downloads it. */
+private val FileChip =
+    FC<FileChipProps>("MessageFile") { props ->
+        val f = props.block.file
+        val url = ownFileUrl(f.contentUrl)
+        div {
+            className = cx("message-render-files")
+            a {
+                className = cx("ui-chip", "ui-chip--sm", "message-render-file")
+                asDynamic()["data-testid"] = "mr-file"
+                if (url != null) {
+                    href = url
+                    asDynamic().download = f.name
                 }
+                Icon { name = IconName.Clip }
+                span {
+                    className = cx("truncate")
+                    +f.name
+                }
+                span {
+                    className = cx("message-render-file-size")
+                    +Format.bytes(f.sizeBytes.toLong())
+                }
+                if (url != null) Icon { name = IconName.Download }
             }
         }
     }
 
-private fun kotlinx.serialization.json.JsonObject.obj(key: String) = this[key].obj
-
-private fun isImage(f: kotlinx.serialization.json.JsonObject): Boolean =
-    f["type"].str == "image" ||
-        (f["content_type"].str ?: f.obj("meta")?.get("content_type").str ?: "").startsWith("image/")
-
-private fun fileUrl(f: kotlinx.serialization.json.JsonObject): String? {
-    f["url"].str?.let { return safeImageUrl(it) }
-    val id = f["id"].str ?: return null
-    return "/api/v1/files/${encodeURIComponent(id)}/content"
+private external interface EmbedProps : Props {
+    var block: Block.Embed
+    var n: Int
 }
+
+/** Embedded content from tools, in a sandboxed frame (scripts run, but in an opaque origin). */
+private val EmbedFrame =
+    FC<EmbedProps>("MessageEmbed") { props ->
+        val b = props.block
+        val url = b.url?.trim()?.takeIf { Citations.isWebLink(it) }
+        if (url == null && b.html.isNullOrBlank()) return@FC
+        iframe {
+            className = cx("message-render-embed")
+            title = b.title ?: t("message-render.embed", "Embedded content {n}", "n" to props.n)
+            asDynamic().sandbox = "allow-scripts allow-popups"
+            if (b.html != null && b.html.isNotBlank()) asDynamic().srcDoc = b.html else src = url
+            asDynamic().loading = "lazy"
+        }
+    }
+
+/** One of our own file URLs (`/api/v1/files/<id>/content`), or null. */
+fun ownFileUrl(url: String): String? = url.takeIf { OWN_FILE.matches(it) && ".." !in it }
+
+private val OWN_FILE = Regex("""^/api/v1/files/[^/?#\\]+/content([?#][^\\]*)?$""")
 
 /**
- * Same-origin images a message may show: a stored file's content or a generated image in the server's cache. Not any
- * path: "Open" puts the URL in a new tab, and some server paths render HTML on this origin (`/content/html`).
+ * An image URL we load: one of our own file URLs, an inline `data:image/…`, or http(s). Anything else is dropped
+ * ("Open" puts the URL in a new tab, so no other path of this origin).
  */
-private val OWN_IMAGE = Regex("""^/(api/v1/files/[^/?#\\]+/content|cache/image/[^?#\\]+)([?#][^\\]*)?$""")
-
-/** An image URL we load: one of our own image paths, an inline `data:image/…`, or http(s). Anything else is dropped. */
 fun safeImageUrl(url: String): String? {
-    val ok = (OWN_IMAGE.matches(url) && ".." !in url) || url.startsWith("data:image/") || Citations.isWebLink(url)
+    val ok = ownFileUrl(url) != null || url.startsWith("data:image/") || Citations.isWebLink(url)
     return url.takeIf { ok }
 }
-
-private external fun encodeURIComponent(s: String): String
-
-/** Embedded HTML from tools and actions, in a sandboxed frame (scripts run, but in an opaque origin). */
-private val Embeds =
-    FC<MessageProps>("MessageEmbeds") { props ->
-        val embeds = props.message.embeds.orEmpty()
-        if (embeds.isEmpty()) return@FC
-        for ((i, e) in embeds.withIndex()) {
-            val html = e.str ?: e.obj?.get("content").str ?: e.obj?.get("html").str ?: continue
-            val isUrl = Citations.isWebLink(html.trim())
-            iframe {
-                key = react.Key("embed-$i")
-                className = cx("message-render-embed")
-                title = t("message-render.embed", "Embedded content {n}", "n" to i + 1)
-                asDynamic().sandbox = "allow-scripts allow-popups"
-                if (isUrl) src = html.trim() else asDynamic().srcDoc = html
-                asDynamic().loading = "lazy"
-            }
-        }
-    }

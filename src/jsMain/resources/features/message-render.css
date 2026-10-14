@@ -225,3 +225,16 @@ button.message-render-status-line:hover { background: var(--hover); color: var(-
 }
 .message-render-error .ui-icon { margin-top: 2px; }
 .message-render-error-text { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Run on a code block, and what it printed */
+.message-render-code-run { color: var(--accent); }
+.message-render-code-out { border-top: 1px solid var(--line); padding: 8px 10px 10px; display: flex; flex-direction: column; gap: 6px; }
+.message-render-code-out-head { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-sm); color: var(--muted); }
+.message-render-code-out[data-state="running"] .message-render-code-out-head { color: var(--accent); }
+.message-render-code-out[data-state="error"] .message-render-code-out-head,
+.message-render-code-out[data-state="timeout"] .message-render-code-out-head { color: var(--danger); }
+.message-render-code-out-time { margin-left: auto; font-variant-numeric: tabular-nums; }
+.message-render-code-out .message-render-output { margin: 0; }
+.message-render-output--result { color: var(--ink); }
+.message-render-image-link { display: inline-block; max-width: 100%; border-radius: var(--radius); }
+.message-render-file-size { color: var(--muted); font-size: var(--fs-xs); flex: none; }

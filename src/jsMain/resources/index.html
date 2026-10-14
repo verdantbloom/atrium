@@ -8,6 +8,9 @@
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self'; media-src 'self' data: blob:; frame-src 'self' https:; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#080b10">
+    <!-- Where Pyodide (Python in the browser, for running code) is loaded from: same origin by default, never a CDN
+         unless an operator points this elsewhere (scripts/pyodide.sh fetches a copy). -->
+    <meta name="atrium-pyodide-base" content="/pyodide/">
     <meta name="color-scheme" content="dark">
     <title>Atrium</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml">

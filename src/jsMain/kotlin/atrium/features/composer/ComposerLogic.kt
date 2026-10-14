@@ -1,17 +1,13 @@
 package atrium.features.composer
 
-import atrium.core.api.ApiJson
-import atrium.core.api.AppConfig
-import atrium.core.api.FileItem
-import atrium.core.api.Model
-import atrium.core.api.SessionUser
-import atrium.core.api.bool
-import atrium.core.api.jsonObject
-import kotlinx.serialization.json.JsonObject
+import atrium.core.server.ChatFeatures
+import atrium.core.server.Model
+import atrium.core.server.Prompt
+import atrium.core.server.ToolCatalogEntry
 
-// Pure composer logic (no DOM): unit-tested in src/jsTest/kotlin/atrium/features/composer.
+// Pure composer logic (no DOM, no server calls): unit-tested in src/jsTest/kotlin/atrium/features/composer.
 
-/** A `/` (prompts) or `#` (knowledge and files) token being typed at the caret. */
+/** A `/` (prompts) or `#` (knowledge, files, web pages) token being typed at the caret. */
 data class Trigger(
     val kind: Kind,
     /** What follows the trigger character. */
@@ -24,40 +20,123 @@ data class Trigger(
     enum class Kind { Prompt, Knowledge }
 }
 
-/** A completion feature the user can switch on in the composer (`features.<feature>` of the request). */
-data class FeatureToggle(
-    val feature: String,
-    /** Chip and switch label. */
+/** A switch of the composer (`features.<key>` of the send request, streaming.md §5.5). */
+enum class Switch(
     val label: String,
-    /** Tag shown in the box while it is on. */
+    /** Tag shown in the docked box while it is on. */
     val short: String,
+) {
+    WebSearch("Search the web", "Web search"),
+    CodeInterpreter("Run code", "Code"),
+}
+
+/** What the server, the user's rights and the model allow, for the composer's switches and lists. */
+data class Gates(
+    /** Instance feature flags (`Me.features`). */
+    val features: Map<String, Boolean>,
+    /** The permission check (`Auth.can`). */
+    val can: (String) -> Boolean,
 )
 
 object ComposerLogic {
-    const val WEB_SEARCH = "web_search"
-    const val CODE_INTERPRETER = "code_interpreter"
+    /**
+     * The switches to offer (web-search.md rule 1, code.md rule 1): the feature flag is on, the user holds the
+     * permission, and the model has the capability.
+     */
+    fun switches(
+        gates: Gates,
+        model: Model?,
+    ): List<Switch> =
+        buildList {
+            if (gates.features["web_search"] == true && gates.can("features.web_search") && model?.capabilities?.webSearch != false) {
+                add(Switch.WebSearch)
+            }
+            if (gates.features["code_interpreter"] == true &&
+                gates.can("features.code_interpreter") &&
+                model?.capabilities?.codeInterpreter != false
+            ) {
+                add(Switch.CodeInterpreter)
+            }
+        }
 
-    /** The features this composer manages (extensions manage their own, e.g. `image_generation`). */
-    val managedFeatures = setOf(WEB_SEARCH, CODE_INTERPRETER)
+    /** Whether [switch] is on: the draft's explicit value, else the model's default (`defaultFeatures`). */
+    fun isOn(
+        switch: Switch,
+        features: ChatFeatures,
+        model: Model?,
+    ): Boolean =
+        when (switch) {
+            Switch.WebSearch -> features.webSearch ?: model?.defaultFeatures?.webSearch ?: false
+            Switch.CodeInterpreter -> features.codeInterpreter ?: model?.defaultFeatures?.codeInterpreter ?: false
+        }
+
+    /** The features with [switch] set to [on]. */
+    fun set(
+        features: ChatFeatures,
+        switch: Switch,
+        on: Boolean,
+    ): ChatFeatures =
+        when (switch) {
+            Switch.WebSearch -> features.copy(webSearch = on)
+            Switch.CodeInterpreter -> features.copy(codeInterpreter = on)
+        }
+
+    /** Switches no longer offered (another model, the admin turned a feature off) are cleared from the draft. */
+    fun withoutStale(
+        features: ChatFeatures,
+        offered: List<Switch>,
+    ): ChatFeatures {
+        var f = features
+        if (Switch.WebSearch !in offered && f.webSearch != null) f = f.copy(webSearch = null)
+        if (Switch.CodeInterpreter !in offered && f.codeInterpreter != null) f = f.copy(codeInterpreter = null)
+        return f
+    }
+
+    /** Built-in tools that the "Search the web" and "Run code" switches (or other features) turn on themselves. */
+    private val featureTools =
+        setOf(
+            "builtin:web_search",
+            "builtin:fetch_url",
+            "builtin:code_run",
+            "builtin:image_generate",
+            "builtin:image_edit",
+            "builtin:memory_search",
+            "builtin:memory_save",
+            "builtin:memory_update",
+            "builtin:memory_delete",
+            "builtin:skill_load",
+            "builtin:skill_read_file",
+        )
 
     /**
-     * The toggles to offer: the server has the feature on (`config.features.enable_*`), the user has the permission
-     * (`permissions.features.*`) and the model doesn't say it can't (`capabilities.*`).
+     * The tools the user can turn on in the composer (`GET /tools`): built-in tools that are offered only when asked
+     * for (notes, calendar, chat search, knowledge search), then tool servers (choosing servers needs `chat.tools`).
+     * Entries that are not available stay listed (disabled, with the reason) except features that are off.
      */
-    fun featureToggles(
-        config: AppConfig?,
-        user: SessionUser?,
-        model: Model?,
-    ): List<FeatureToggle> {
-        val f = config?.features ?: return emptyList()
-        if (user == null) return emptyList()
-        return buildList {
-            if (f.enableWebSearch && user.can("features", WEB_SEARCH) && capable(model, WEB_SEARCH)) {
-                add(FeatureToggle(WEB_SEARCH, "Search the web", "Web search"))
+    fun choosableTools(
+        catalog: List<ToolCatalogEntry>,
+        canChooseServers: Boolean,
+    ): List<ToolCatalogEntry> =
+        catalog.filter { e ->
+            when {
+                e.type == "builtin" -> e.id !in featureTools && e.unavailableReason?.value != "feature_disabled"
+                else -> canChooseServers && e.toolServerId != null && e.id.removePrefix("server:").none { it == '/' }
             }
-            if (f.enableCodeInterpreter && user.can("features", CODE_INTERPRETER) && capable(model, CODE_INTERPRETER)) {
-                add(FeatureToggle(CODE_INTERPRETER, "Run code", "Code"))
-            }
+        }
+
+    /** Why a tool can't be turned on, in plain words. */
+    fun unavailableText(e: ToolCatalogEntry): String? {
+        if (e.available) return null
+        return when (e.unavailableReason?.value) {
+            "permission_denied" -> "You don't have permission to use it."
+            "capability_missing" -> "This model can't use it."
+            "not_configured" -> "Not set up."
+            "server_off" -> "Turned off."
+            "server_not_loading" -> "Not loading right now."
+            "sign_in_needed" -> "Sign in to it first (Settings › Tools)."
+            "sso_token_missing" -> "Sign in again to use it."
+            "personal_servers_disabled" -> "Personal tool servers are turned off."
+            else -> "Not available."
         }
     }
 
@@ -95,23 +174,31 @@ object ComposerLogic {
         return (before + replacement + after) to (before.length + replacement.length)
     }
 
+    /** A `#` query that is a web page address (attached as a page, web-search.md "paste a link"). */
+    fun webAddress(query: String): String? {
+        val q = query.trim()
+        if (!(q.startsWith("https://") || q.startsWith("http://"))) return null
+        val host = q.substringAfter("://").substringBefore('/').substringBefore('?')
+        return if (host.isNotEmpty() && ('.' in host || host.startsWith("localhost"))) q else null
+    }
+
     /** What a key press on Enter should do. */
     enum class EnterAction { Send, Newline }
 
     /**
-     * Enter sends and Shift+Enter adds a line, unless the user chose Ctrl+Enter to send (`ui.ctrlEnterToSend`): then
+     * Enter sends and Shift+Enter adds a line, unless the user turned "send with Enter" off (`sendWithEnter`): then
      * Enter adds a line and Ctrl/⌘+Enter sends. On touch screens Enter adds a line (send with the button).
      * Ctrl/⌘+Enter always sends.
      */
     fun enterAction(
-        ctrlEnterToSend: Boolean,
+        sendWithEnter: Boolean,
         shift: Boolean,
         mod: Boolean,
         touch: Boolean,
     ): EnterAction =
         when {
             mod -> EnterAction.Send
-            shift || ctrlEnterToSend || touch -> EnterAction.Newline
+            shift || !sendWithEnter || touch -> EnterAction.Newline
             else -> EnterAction.Send
         }
 
@@ -132,14 +219,15 @@ object ComposerLogic {
 
     /** Prompts matching [query] by command, then name (case-insensitive); command prefix matches first. */
     fun matchPrompts(
-        prompts: List<PromptItem>,
+        prompts: List<Prompt>,
         query: String,
-    ): List<PromptItem> {
+    ): List<Prompt> {
         val q = query.trim().lowercase()
-        if (q.isEmpty()) return prompts.sortedBy { it.slug.lowercase() }
-        return prompts
-            .filter { q in it.slug.lowercase() || q in it.name.lowercase() }
-            .sortedWith(compareBy({ !it.slug.lowercase().startsWith(q) }, { it.slug.lowercase() }))
+        val active = prompts.filter { it.active }
+        if (q.isEmpty()) return active.sortedBy { it.command.lowercase() }
+        return active
+            .filter { q in it.command.lowercase() || q in it.name.lowercase() }
+            .sortedWith(compareBy({ !it.command.lowercase().startsWith(q) }, { it.command.lowercase() }))
     }
 
     /** True when every word of [query] appears in one of [fields] (case-insensitive). */
@@ -167,11 +255,11 @@ object ComposerLogic {
         recentIds: List<String>,
         maxRecent: Int = 3,
     ): ModelSections {
-        val visible = models.filter { !it.isHidden }
+        val visible = models.filter { !it.hidden && it.enabled }
         if (query.isNotBlank()) {
             return ModelSections(
                 emptyList(),
-                visible.filter { matches(query, it.name, it.id, it.ownedBy, it.tags.joinToString(" ") { t -> t.name }) },
+                visible.filter { matches(query, it.name, it.id, it.ownedBy, it.description, it.tags.joinToString(" ")) },
             )
         }
         val recent = recentIds.mapNotNull { id -> visible.firstOrNull { it.id == id } }.take(maxRecent)
@@ -185,23 +273,19 @@ object ComposerLogic {
         max: Int = 6,
     ): List<String> = (listOf(id) + recent.filter { it != id }).take(max)
 
-    /** The selection after choosing [id]: replaces it, or (adding) toggles it in a multi-model selection. */
+    /** The selection after choosing [id]: replaces it, or (adding) toggles it in a multi-model selection (1–4). */
     fun pickModel(
         current: List<String>,
         id: String,
         add: Boolean,
+        max: Int = 4,
     ): List<String> =
         when {
             !add -> listOf(id)
             id in current -> if (current.size > 1) current - id else current
+            current.size >= max -> current
             else -> current + id
         }
-
-    /** A model capability flag (`info.meta.capabilities.<name>`); missing means allowed. */
-    fun capable(
-        model: Model?,
-        name: String,
-    ): Boolean = model?.capabilities?.get(name).bool != false
 
     /** Images go to the model as pictures (not read as documents). */
     fun isImage(
@@ -217,35 +301,46 @@ object ComposerLogic {
     /** One file the user picked (before it is uploaded). */
     data class Candidate(
         val name: String,
-        val size: Long,
+        val size: Double,
     )
 
-    /** Files that may be attached, and a message for the rest ([maxSizeMb] and [maxCount] come from `config.file`). */
+    /** Files that may be attached, and messages for the rest. */
     data class Checked(
         val accepted: List<Int>,
         val errors: List<String>,
     )
 
+    /**
+     * Check files against the server's limits (`GET /instance` `limits`, files.md rule 3) before uploading:
+     * empty files, [maxBytes], [allowedExtensions] (empty = any), and [maxCount] files per message.
+     */
     fun checkFiles(
         files: List<Candidate>,
         alreadyAttached: Int,
-        maxSizeMb: Double?,
+        maxBytes: Double?,
         maxCount: Int?,
+        allowedExtensions: List<String> = emptyList(),
     ): Checked {
         val accepted = mutableListOf<Int>()
         val errors = mutableListOf<String>()
+        val allowed = allowedExtensions.map { it.lowercase().removePrefix(".") }.toSet()
         for ((i, f) in files.withIndex()) {
+            val ext = f.name.substringAfterLast('.', "").lowercase()
             when {
-                f.size == 0L -> {
+                f.size <= 0.0 -> {
                     errors += "${f.name} is empty."
                 }
 
-                maxSizeMb != null && maxSizeMb > 0 && f.size > maxSizeMb * 1024 * 1024 -> {
-                    errors += "${f.name} is larger than ${formatMb(maxSizeMb)}."
+                maxBytes != null && maxBytes > 0 && f.size > maxBytes -> {
+                    errors += "${f.name} is larger than ${formatSize(maxBytes)}."
+                }
+
+                allowed.isNotEmpty() && ext !in allowed -> {
+                    errors += "${f.name}: this type of file can't be attached."
                 }
 
                 maxCount != null && maxCount > 0 && alreadyAttached + accepted.size >= maxCount -> {
-                    errors += "You can attach up to $maxCount files."
+                    errors += "You can attach up to $maxCount files to a message."
                     break
                 }
 
@@ -257,45 +352,13 @@ object ComposerLogic {
         return Checked(accepted, errors.distinct())
     }
 
-    private fun formatMb(mb: Double): String = if (mb == mb.toLong().toDouble()) "${mb.toLong()} MB" else "$mb MB"
-
-    /** The `files` entry for an uploaded document or image (user message files and completion `files`). */
-    fun fileRecord(
-        item: FileItem,
-        image: Boolean,
-    ): JsonObject {
-        val name = item.meta.name ?: item.filename
-        if (image) {
-            return jsonObject(
-                "type" to "image",
-                "id" to item.id,
-                "url" to "/api/v1/files/${item.id}/content",
-                "name" to name,
-                "content_type" to item.meta.contentType,
-                "size" to item.meta.size,
-            )
+    private fun formatSize(bytes: Double): String {
+        val mb = bytes / (1024 * 1024)
+        return if (mb >= 1) {
+            val r = kotlin.math.round(mb * 10) / 10
+            "${r.toString().removeSuffix(".0")} MB"
+        } else {
+            "${kotlin.math.round(bytes / 1024).toLong()} KB"
         }
-        return jsonObject(
-            "type" to "file",
-            "id" to item.id,
-            "url" to "/api/v1/files/${item.id}",
-            "name" to name,
-            "status" to "uploaded",
-            "size" to item.meta.size,
-            "content_type" to item.meta.contentType,
-            "collection_name" to (item.meta.collectionName ?: "file-${item.id}"),
-            "error" to "",
-            "file" to ApiJson.encodeToJsonElement(FileItem.serializer(), item),
-        )
     }
-
-    /** The `files` entry that attaches a whole knowledge base. */
-    fun knowledgeRecord(kb: KnowledgeItem): JsonObject =
-        jsonObject(
-            "type" to "collection",
-            "id" to kb.id,
-            "name" to kb.name,
-            "description" to kb.description.orEmpty(),
-            "status" to "processed",
-        )
 }

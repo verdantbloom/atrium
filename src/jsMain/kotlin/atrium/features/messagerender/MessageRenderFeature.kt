@@ -1,14 +1,45 @@
 package atrium.features.messagerender
 
 import atrium.app.Feature
-import atrium.core.seams.MessageRenderer
+import atrium.core.conversation.MessageView
+import atrium.core.realtime.Realtime
+import atrium.core.realtime.RealtimeEvents
+import atrium.core.runs.Runs
+import atrium.core.server.Me
 
 /**
- * Feature `message-render`: message bodies (markdown, code, math, tables, sources and citations, reasoning, tool
- * calls, code runs, status lines, errors). Implements the `MessageRenderer` seam with [MessageBody].
+ * Feature `message-render`: reply bodies (markdown, code, math, tables, citations and sources, reasoning, tool calls,
+ * code runs, generated files and images, embeds, progress lines, errors) — the `MessageView` seam — and running code
+ * in the browser with Pyodide: the Run button on Python blocks, and the code interpreter's `browser_code` requests
+ * (`Runs.browserCodeRunner`).
  */
 object MessageRenderFeature : Feature {
     override val id = "message-render"
+    override val usesServerApi = true
 
-    override val messageRenderer: MessageRenderer = MessageBody
+    override val messageView: MessageView = MessageBody
+
+    private var unsubscribe: List<() -> Unit> = emptyList()
+
+    override fun onSignedIn(me: Me) {
+        CodeSupport.reload()
+        Runs.browserCodeRunner = { request -> CodeRuns.answerBrowserCode(request) }
+        unsubscribe.forEach { it() }
+        unsubscribe =
+            listOf(
+                // Feature flags and permissions decide the Run button and where code runs.
+                Realtime.on(RealtimeEvents.InstanceChanged) { _, _ -> CodeSupport.reload() },
+                Realtime.on(RealtimeEvents.UserChanged) { _, _ -> CodeSupport.reload() },
+                Realtime.onReconnect { CodeSupport.reload() },
+            )
+    }
+
+    override fun onSignedOut() {
+        unsubscribe.forEach { it() }
+        unsubscribe = emptyList()
+        Runs.browserCodeRunner = null
+        CodeSupport.clear()
+        CodeRuns.clear()
+        Pyodide.reset()
+    }
 }
