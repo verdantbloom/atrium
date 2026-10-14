@@ -2,6 +2,7 @@ package atrium.features.knowledge
 
 import atrium.core.js.browser
 import kotlinx.coroutines.await
+import web.blob.Blob
 import kotlin.js.Promise
 
 /** A browser `File` with the path it had inside a picked or dropped folder (`docs/a.md`; just `a.md` for files). */
@@ -11,6 +12,9 @@ data class LocalFile(
 ) {
     val name: String get() = file.name.unsafeCast<String>()
     val size: Long get() = (file.size.unsafeCast<Double>()).toLong()
+    val blob: Blob get() = file.unsafeCast<Blob>()
+
+    fun picked(): PickedPath = PickedPath(relativePath, size)
 }
 
 /** Reading files the user picked or dropped, folders included. */
@@ -105,7 +109,7 @@ object FilePicking {
         }
     }
 
-    /** SHA-256 of a file's bytes as lower-case hex (what the server stores as `meta.file_hash`). */
+    /** SHA-256 of a file's bytes as lower-case hex (`crypto.subtle`), as the sync manifest sends it. */
     suspend fun sha256(file: dynamic): String {
         val buffer = (file.arrayBuffer().unsafeCast<Promise<dynamic>>()).await()
         val digest =

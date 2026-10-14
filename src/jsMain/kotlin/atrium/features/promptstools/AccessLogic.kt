@@ -1,117 +1,118 @@
 package atrium.features.promptstools
 
-import atrium.core.api.SessionUser
-import atrium.core.api.bool
-import atrium.core.api.path
+import atrium.core.server.AccessControl
+import atrium.core.server.AccessGrant
+import atrium.core.server.AccessLevel
+import atrium.core.server.EveryoneAccess
+import atrium.core.server.Me
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 
-/** A group or person an item is shared with. [canEdit] adds a write grant to the read grant. */
+/** A user or group an item is shared with, as the access editor shows it. */
 data class Principal(
+    /** `user` or `group`. */
     val type: String,
     val id: String,
-    val canEdit: Boolean = false,
+    val name: String,
+    val level: AccessLevel = AccessLevel.Read,
 ) {
     val isGroup: Boolean get() = type == AccessLogic.GROUP
+    val key: String get() = "$type:$id"
 }
 
-/** The access settings of one item, as the editor shows them. */
+/** The access of one item in the editor: what everyone may do, and the grants. */
 data class AccessValue(
-    val public: Boolean = false,
+    val everyone: EveryoneAccess = EveryoneAccess.None,
     val principals: List<Principal> = emptyList(),
 )
 
-/** What the signed-in user may hand out for one kind of item (`prompts`, `skills`, `tools`). */
+/** What the signed-in user may hand out for one kind of item (permissions.md §4.3). */
 data class SharingRules(
+    /** Any sharing at all (`sharing.<kind>`, or `everyone` with `sharing.<kind>_public`). */
     val canShare: Boolean,
     val allowPublic: Boolean,
     val allowUsers: Boolean,
     val allowGroups: Boolean,
 )
 
-/**
- * Access grants ↔ the editor's model. The server checks read and write separately (a write grant alone doesn't let
- * a group read the item), so "can edit" always sends both.
- */
+/** Access control (README §9, permissions.md §4) ↔ the editor's model. */
 object AccessLogic {
     const val USER = "user"
     const val GROUP = "group"
-    const val WILDCARD = "*"
 
-    fun isPublic(grants: List<Grant>): Boolean =
-        grants.any {
-            it.principalType == USER && it.principalId == WILDCARD &&
-                it.permission == "read"
-        }
+    val PRIVATE = AccessControl(EveryoneAccess.None, emptyList())
 
-    fun fromGrants(grants: List<Grant>): AccessValue {
-        val specific = grants.filter { it.principalType in setOf(USER, GROUP) && it.principalId != WILDCARD }
+    /** The editor's model of [access] (null for callers below write level: shown as private). */
+    fun fromControl(access: AccessControl?): AccessValue {
+        val a = access ?: return AccessValue()
         val principals =
-            specific
+            a.grants
                 .groupBy { it.principalType to it.principalId }
-                .map { (key, list) -> Principal(key.first, key.second, canEdit = list.any { it.permission == "write" }) }
-                .sortedBy { if (it.isGroup) 0 else 1 }
-        return AccessValue(isPublic(grants), principals)
+                .map { (key, list) ->
+                    val best = if (list.any { it.level == AccessLevel.Write }) AccessLevel.Write else AccessLevel.Read
+                    Principal(key.first, key.second, nameOf(list.first()), best)
+                }.sortedWith(compareBy({ if (it.isGroup) 0 else 1 }, { it.name.lowercase() }))
+        return AccessValue(a.everyone, principals)
     }
 
-    fun toGrants(value: AccessValue): List<Grant> {
-        val out = mutableListOf<Grant>()
-        if (value.public) out += Grant(principalType = USER, principalId = WILDCARD, permission = "read")
-        for (p in value.principals.distinctBy { it.type to it.id }) {
-            out += Grant(principalType = p.type, principalId = p.id, permission = "read")
-            if (p.canEdit) out += Grant(principalType = p.type, principalId = p.id, permission = "write")
-        }
-        return out
+    /** The grant's display name (`principal` is a `UserRef` or `GroupRef`). */
+    fun nameOf(grant: AccessGrant): String =
+        (grant.principal?.get("name") as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+            ?: if (grant.principalType == GROUP) "Unknown group" else "Unknown person"
+
+    /** [value] as the API's access; [readOnly] items (tool servers) only have `read` grants. */
+    fun toControl(
+        value: AccessValue,
+        readOnly: Boolean = false,
+    ): AccessControl {
+        val everyone = if (readOnly && value.everyone == EveryoneAccess.Write) EveryoneAccess.Read else value.everyone
+        val grants =
+            value.principals.distinctBy { it.key }.map {
+                AccessGrant(it.type, it.id, if (readOnly) AccessLevel.Read else it.level)
+            }
+        return AccessControl(everyone, grants)
     }
 
-    /** Same grants regardless of order and ids. */
-    fun sameGrants(
-        a: List<Grant>,
-        b: List<Grant>,
+    /** Same access regardless of grant order and display data. */
+    fun same(
+        a: AccessControl?,
+        b: AccessControl?,
     ): Boolean {
-        fun key(list: List<Grant>) = list.map { Triple(it.principalType, it.principalId, it.permission) }.toSet()
+        fun key(x: AccessControl?) =
+            (x ?: PRIVATE).let { c ->
+                c.everyone.value to c.grants.map { Triple(it.principalType, it.principalId, it.level.value) }.toSet()
+            }
         return key(a) == key(b)
     }
 
     fun add(
         value: AccessValue,
         principal: Principal,
-    ): AccessValue =
-        if (value.principals.any { it.type == principal.type && it.id == principal.id }) {
-            value
-        } else {
-            value.copy(principals = value.principals + principal)
-        }
+    ): AccessValue = if (value.principals.any { it.key == principal.key }) value else value.copy(principals = value.principals + principal)
 
     fun remove(
         value: AccessValue,
         principal: Principal,
-    ): AccessValue = value.copy(principals = value.principals.filterNot { it.type == principal.type && it.id == principal.id })
+    ): AccessValue = value.copy(principals = value.principals.filterNot { it.key == principal.key })
 
-    fun setEdit(
+    fun setLevel(
         value: AccessValue,
         principal: Principal,
-        canEdit: Boolean,
-    ): AccessValue =
-        value.copy(
-            principals =
-                value.principals.map {
-                    if (it.type == principal.type &&
-                        it.id == principal.id
-                    ) {
-                        it.copy(canEdit = canEdit)
-                    } else {
-                        it
-                    }
-                },
-        )
+        level: AccessLevel,
+    ): AccessValue = value.copy(principals = value.principals.map { if (it.key == principal.key) it.copy(level = level) else it })
 
-    /** One line for list rows: "Private", "Everyone", "2 groups, 1 person". */
-    fun summary(grants: List<Grant>): String {
-        val v = fromGrants(grants)
+    /** One line for list rows: "Private", "Everyone can use", "2 groups, 1 person". */
+    fun summary(access: AccessControl?): String {
+        val v = fromControl(access)
         val groups = v.principals.count { it.isGroup }
         val people = v.principals.size - groups
         val parts =
             listOfNotNull(
-                "Everyone".takeIf { v.public },
+                when (v.everyone) {
+                    EveryoneAccess.Read -> "Everyone can use"
+                    EveryoneAccess.Write -> "Everyone can edit"
+                    else -> null
+                },
                 plural(groups, "group", "groups").takeIf { groups > 0 },
                 plural(people, "person", "people").takeIf { people > 0 },
             )
@@ -124,18 +125,47 @@ object AccessLogic {
         many: String,
     ) = "$n ${if (n == 1) one else many}"
 
-    /** `sharing.<kind>`, `sharing.public_<kind>` and `access_grants.allow_*`; admins may do everything. */
+    /** The sharing keys of [kind] (`prompts`, `tools`) for [me]; admins may do everything. */
     fun rules(
-        user: SessionUser,
+        me: Me?,
         kind: String,
     ): SharingRules {
-        if (user.isAdmin) return SharingRules(canShare = true, allowPublic = true, allowUsers = true, allowGroups = true)
-        val p = user.permissions
+        if (Rights.isAdmin(me)) return SharingRules(canShare = true, allowPublic = true, allowUsers = true, allowGroups = true)
+        val p = me?.permissions.orEmpty()
+        val share = p["sharing.$kind"] == true
+        val public = p["sharing.${kind}_public"] == true
         return SharingRules(
-            canShare = p.path("sharing", kind).bool == true,
-            allowPublic = p.path("sharing", "public_$kind").bool == true,
-            allowUsers = p.path("access_grants", "allow_users").bool != false,
-            allowGroups = p.path("access_grants", "allow_groups").bool != false,
+            canShare = share || public,
+            allowPublic = public,
+            allowUsers = share && p["sharing.with_users"] == true,
+            allowGroups = share && p["sharing.with_groups"] == true,
         )
+    }
+
+    /**
+     * The access field problems of a `422` as messages per principal key (`group:<id>`) or `everyone`. The server
+     * names grants by their index in the request (`access.grants[3]`), so [sent] is the access that was sent.
+     */
+    fun errors(
+        fieldMessages: Map<String, String>,
+        sent: AccessControl?,
+    ): Map<String, String> {
+        val out = LinkedHashMap<String, String>()
+        for ((field, message) in fieldMessages) {
+            if (!field.startsWith("access")) continue
+            if (field == "access.everyone") {
+                out["everyone"] = message
+                continue
+            }
+            val index =
+                Regex("""^access\.grants\[(\d+)\]""")
+                    .find(field)
+                    ?.groupValues
+                    ?.get(1)
+                    ?.toIntOrNull()
+            val grant = index?.let { sent?.grants?.getOrNull(it) }
+            out[grant?.let { "${it.principalType}:${it.principalId}" } ?: "access"] = message
+        }
+        return out
     }
 }

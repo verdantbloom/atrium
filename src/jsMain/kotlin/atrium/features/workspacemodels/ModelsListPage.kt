@@ -1,18 +1,25 @@
 package atrium.features.workspacemodels
 
 import atrium.app.RouteProps
-import atrium.core.api.ApiError
-import atrium.core.api.bool
-import atrium.core.api.str
-import atrium.core.auth.Session
-import atrium.core.config.Models
 import atrium.core.format.Format
 import atrium.core.i18n.plural
 import atrium.core.i18n.t
 import atrium.core.nav.Link
 import atrium.core.nav.Nav
+import atrium.core.realtime.Realtime
+import atrium.core.realtime.RealtimeEvents
+import atrium.core.server.ApiProblem
+import atrium.core.server.EveryoneAccess
+import atrium.core.server.Model
+import atrium.core.server.ModelUnavailableReason
+import atrium.core.server.ModelUpdate
+import atrium.core.server.Server
+import atrium.core.session.Auth
+import atrium.core.session.ModelCatalog
 import atrium.core.state.AppScope
+import atrium.core.state.Store
 import atrium.core.state.useStore
+import atrium.core.state.useSyncEffect
 import atrium.core.ui.Button
 import atrium.core.ui.ButtonSize
 import atrium.core.ui.ButtonVariant
@@ -25,8 +32,7 @@ import atrium.core.ui.MenuButton
 import atrium.core.ui.MenuEntry
 import atrium.core.ui.MenuItem
 import atrium.core.ui.MenuSeparator
-import atrium.core.ui.Notice
-import atrium.core.ui.NoticeKind
+import atrium.core.ui.Modal
 import atrium.core.ui.SelectField
 import atrium.core.ui.SelectOption
 import atrium.core.ui.Skeleton
@@ -40,6 +46,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import react.FC
 import react.Props
+import react.create
 import react.dom.html.ReactHTML.div
 import react.dom.html.ReactHTML.h1
 import react.dom.html.ReactHTML.input
@@ -53,83 +60,137 @@ import react.useState
 import web.html.HTMLInputElement
 import web.html.InputType
 
+/** The list's filters survive a visit to the editor; reset on sign-out. */
+object ModelListFilters : Store<ModelFilters>(ModelFilters())
+
+/** What a clone or an import changed or left out, shown in a dialog. */
+data class Outcome(
+    val title: String,
+    val intro: String,
+    val lines: List<String>,
+)
+
 /** `/workspace/models`: the custom models the user can see, with search, tags, filters and row actions. */
 val ModelsListPage =
     FC<RouteProps>("WorkspaceModelsListPage") {
-        val user = useStore(Session).user
-        val perms = ModelPerms.of(user)
-        val (query, setQuery) = useState("")
-        val (view, setView) = useState(ModelView.All)
-        val (order, setOrder) = useState(ModelOrder.Updated)
-        val (tag, setTag) = useState<String?>(null)
-        val (tags, setTags) = useState<List<String>>(emptyList())
-        val (rows, setRows) = useState<List<WorkspaceModel>?>(null)
-        val (total, setTotal) = useState(0)
-        val (page, setPage) = useState(1)
-        val (loadingMore, setLoadingMore) = useState(false)
-        val (error, setError) = useState<String?>(null)
+        val me = useStore(Auth).me
+        val perms = ModelPerms.current()
+        val filters = useStore(ModelListFilters)
+        val catalog = useStore(ModelCatalog)
+        val (rows, setRows) = useState<List<Model>?>(null)
+        val (cursor, setCursor) = useState<String?>(null)
+        val (error, setError) = useState<ApiProblem?>(null)
         val (version, setVersion) = useState(0)
-        val (deleting, setDeleting) = useState<WorkspaceModel?>(null)
+        val (tags, setTags) = useState<List<String>>(emptyList())
+        val (loadingMore, setLoadingMore) = useState(false)
+        val (deleting, setDeleting) = useState<Model?>(null)
         val (busy, setBusy) = useState(false)
         val (importing, setImporting) = useState(false)
+        val (exporting, setExporting) = useState(false)
+        val (outcome, setOutcome) = useState<Outcome?>(null)
         val fileInput = useRef<HTMLInputElement>(null)
+        // How many rows a refresh reloads (a realtime change keeps what was loaded); a filter change starts over.
+        val refreshCount = useRef(0)
+        val lastFilters = useRef(filters)
 
-        useEffect(query, view, order, tag, version) {
-            if (query.isNotBlank()) delay(250)
+        useEffect(filters, version) {
+            val sameFilters = lastFilters.current == filters
+            lastFilters.current = filters
+            if (!sameFilters && filters.q.isNotBlank()) delay(250)
+            val limit =
+                if (sameFilters) {
+                    (refreshCount.current ?: 0).coerceIn(
+                        WorkspaceModelsApi.PAGE_SIZE,
+                        1000,
+                    )
+                } else {
+                    WorkspaceModelsApi.PAGE_SIZE
+                }
             try {
-                val first = WorkspaceModelsApi.list(query, view, tag, order, 1)
-                setRows(first.items)
-                setTotal(first.total)
-                setPage(1)
+                val page = WorkspaceModelsApi.page(filters, null, limit)
+                setRows(page.items)
+                refreshCount.current = page.items.size
+                setCursor(page.nextCursor)
                 setError(null)
-            } catch (e: ApiError) {
-                setError(e.detail)
-                setRows(emptyList())
-                setTotal(0)
+            } catch (e: ApiProblem) {
+                setError(e)
             }
         }
         useEffect(version) {
             try {
-                val all = WorkspaceModelsApi.tags()
+                val all =
+                    Server.models
+                        .listModelTags()
+                        .items
+                        .map { it.name }
                 setTags(all)
-                if (tag != null && tags.isNotEmpty() && all.none { it == tag }) setTag(null)
-            } catch (_: ApiError) {
+            } catch (_: ApiProblem) {
                 setTags(emptyList())
+            }
+        }
+        // Live: another tab, device or person changed models; events are hints, so reload what is shown.
+        useSyncEffect(Unit) {
+            var timer: Int? = null
+            val bump = {
+                timer?.let { atrium.core.js.clearTimeout(it) }
+                timer = atrium.core.js.setTimeout({ setVersion { it + 1 } }, 300)
+            }
+            val off1 = Realtime.on(RealtimeEvents.ModelsChanged) { _, _ -> bump() }
+            val off2 = Realtime.onReconnect { bump() }
+            return@useSyncEffect {
+                off1()
+                off2()
+                timer?.let { atrium.core.js.clearTimeout(it) }
             }
         }
 
         fun reload() = setVersion { it + 1 }
 
-        fun replaced(m: WorkspaceModel) {
-            setRows { list -> list?.map { if (it.id == m.id) m.copy(user = it.user, writeAccess = it.writeAccess) else it } }
+        fun replaced(m: Model) {
+            setRows { list -> list?.map { if (it.id == m.id) m else it } }
             refreshPicker()
         }
 
+        fun failed(e: Throwable) {
+            if (e is ApiProblem) {
+                toast(problemText(e), ToastKind.Error)
+                if (e.status == 404 || e.status == 412) reload()
+            } else {
+                toast(e.message ?: t("workspace-models.failed", "Something went wrong."), ToastKind.Error)
+            }
+        }
+
         fun loadMore() {
+            val c = cursor ?: return
             setLoadingMore(true)
             AppScope.launch {
                 try {
-                    val next = WorkspaceModelsApi.list(query, view, tag, order, page + 1)
-                    setRows { prev -> mergeRows(prev.orEmpty(), next.items) }
-                    setTotal(next.total)
-                    setPage(page + 1)
-                } catch (e: ApiError) {
-                    toast(e.detail, ToastKind.Error)
+                    val next = WorkspaceModelsApi.page(filters, c)
+                    setRows { prev ->
+                        val seen = prev.orEmpty().map { it.id }.toSet()
+                        val merged = prev.orEmpty() + next.items.filter { it.id !in seen }
+                        refreshCount.current = merged.size
+                        merged
+                    }
+                    setCursor(next.nextCursor)
+                } catch (e: ApiProblem) {
+                    failed(e)
                 }
                 setLoadingMore(false)
             }
         }
 
-        fun runAction(
+        fun patch(
+            m: Model,
+            body: ModelUpdate,
             done: String,
-            block: suspend () -> Unit,
         ) {
             AppScope.launch {
                 try {
-                    block()
+                    replaced(Server.models.updateModel(m.id, body, ifMatch = m.version))
                     toast(done, ToastKind.Ok)
-                } catch (e: Throwable) {
-                    toast(errorText(e), ToastKind.Error)
+                } catch (e: ApiProblem) {
+                    failed(e)
                 }
             }
         }
@@ -137,8 +198,10 @@ val ModelsListPage =
         val actions =
             RowActions(
                 toggle = { m ->
-                    runAction(
-                        if (m.isActive) {
+                    patch(
+                        m,
+                        ModelUpdate(enabled = !m.enabled),
+                        if (m.enabled) {
                             t(
                                 "workspace-models.turned-off",
                                 "Model turned off",
@@ -146,27 +209,54 @@ val ModelsListPage =
                         } else {
                             t("workspace-models.turned-on", "Model turned on")
                         },
-                    ) {
-                        replaced(WorkspaceModelsApi.toggle(m.id))
-                    }
+                    )
                 },
-                hide = { m, hidden ->
-                    runAction(
-                        if (hidden) {
-                            t(
-                                "workspace-models.hidden",
-                                "Hidden from the model picker",
-                            )
-                        } else {
+                hide = { m ->
+                    patch(
+                        m,
+                        ModelUpdate(hidden = !m.hidden),
+                        if (m.hidden) {
                             t("workspace-models.shown", "Shown in the model picker")
+                        } else {
+                            t("workspace-models.hidden-done", "Hidden from the model picker")
                         },
-                    ) {
-                        val full = WorkspaceModelsApi.get(m.id)
-                        replaced(WorkspaceModelsApi.update(hiddenForm(full, hidden)))
+                    )
+                },
+                clone = { m ->
+                    AppScope.launch {
+                        try {
+                            val copy = Server.models.cloneModel(m.id)
+                            toast(t("workspace-models.cloned", "Copied as “{name}”", "name" to copy.name), ToastKind.Ok)
+                            if (copy.warnings.isNotEmpty()) {
+                                setOutcome(
+                                    Outcome(
+                                        t("workspace-models.clone-warnings", "Copied, with changes"),
+                                        t(
+                                            "workspace-models.clone-warnings-intro",
+                                            "“{name}” was copied as “{copy}”. You can't read some of its attachments, so they were left out:",
+                                            "name" to m.name,
+                                            "copy" to copy.id,
+                                        ),
+                                        copy.warnings.map { it.message },
+                                    ),
+                                )
+                            }
+                            reload()
+                            refreshPicker()
+                        } catch (e: ApiProblem) {
+                            failed(e)
+                        }
                     }
                 },
                 export = { m ->
-                    runAction(t("workspace-models.exported-one", "Model exported")) { downloadModels(listOf(m.id)) }
+                    AppScope.launch {
+                        try {
+                            downloadModels(listOf(m.id))
+                            toast(t("workspace-models.exported-one", "Model exported"), ToastKind.Ok)
+                        } catch (e: ApiProblem) {
+                            failed(e)
+                        }
+                    }
                 },
                 delete = { m -> setDeleting(m) },
             )
@@ -175,13 +265,41 @@ val ModelsListPage =
             setImporting(true)
             AppScope.launch {
                 try {
-                    val models = parseImport(readFileText(file))
-                    WorkspaceModelsApi.import(models)
-                    toast(t("workspace-models.imported", "Imported {n}", "n" to plural(models.size, "model", "models")), ToastKind.Ok)
+                    val export = parseImportFile(readFileText(file))
+                    val result = Server.models.importModels(export)
+                    val n = result.items.size
+                    toast(t("workspace-models.imported", "Imported {n}", "n" to plural(n, "model", "models")), ToastKind.Ok)
+                    if (result.warnings.isNotEmpty()) {
+                        setOutcome(
+                            Outcome(
+                                t("workspace-models.import-warnings", "Imported, with changes"),
+                                t(
+                                    "workspace-models.import-warnings-intro",
+                                    "{n} imported. Some were changed on the way:",
+                                    "n" to plural(n, "model", "models"),
+                                ),
+                                result.warnings.map { w ->
+                                    val name = export.items.getOrNull(w.index)?.name ?: "#${w.index + 1}"
+                                    "$name: ${w.message}"
+                                },
+                            ),
+                        )
+                    }
                     reload()
                     refreshPicker()
-                } catch (e: Throwable) {
-                    toast(errorText(e), ToastKind.Error)
+                } catch (e: ImportProblem) {
+                    toast(e.message ?: "", ToastKind.Error)
+                } catch (e: ApiProblem) {
+                    toast(
+                        if (e.status == 422 &&
+                            e.errors.isNotEmpty()
+                        ) {
+                            e.errors.joinToString(" ") { "${it.field}: ${it.message}" }
+                        } else {
+                            problemText(e)
+                        },
+                        ToastKind.Error,
+                    )
                 }
                 setImporting(false)
             }
@@ -200,7 +318,10 @@ val ModelsListPage =
                     }
                     p {
                         className = cx("ui-page-sub")
-                        +t("workspace-models.sub", "Assistants built on a base model, with their own instructions, knowledge and tools.")
+                        +t(
+                            "workspace-models.sub",
+                            "Assistants built on a base model, with their own instructions, knowledge, tools and voice.",
+                        )
                     }
                 }
                 span { className = cx("spacer") }
@@ -217,13 +338,15 @@ val ModelsListPage =
                             +t("workspace-models.import", "Import")
                         }
                     }
-                    if (perms.export && total > 0) {
+                    if (perms.export) {
                         Button {
                             variant = ButtonVariant.Ghost
                             size = ButtonSize.Sm
                             icon = IconName.Download
+                            loading = exporting
                             testId = "workspace-models-export"
                             onClick = {
+                                setExporting(true)
                                 AppScope.launch {
                                     try {
                                         val n = downloadModels()
@@ -231,12 +354,13 @@ val ModelsListPage =
                                             t("workspace-models.exported", "Exported {n}", "n" to plural(n, "model", "models")),
                                             ToastKind.Ok,
                                         )
-                                    } catch (e: Throwable) {
-                                        toast(errorText(e), ToastKind.Error)
+                                    } catch (e: ApiProblem) {
+                                        failed(e)
                                     }
+                                    setExporting(false)
                                 }
                             }
-                            +t("workspace-models.export", "Export")
+                            +t("workspace-models.export", "Export mine")
                         }
                     }
                     if (perms.create) {
@@ -269,15 +393,6 @@ val ModelsListPage =
                     }
                 }
             }
-            if (!perms.create) {
-                Notice {
-                    kind = NoticeKind.Info
-                    +t(
-                        "workspace-models.read-only",
-                        "You can use the models shared with you. To build your own, ask an admin for access to workspace models.",
-                    )
-                }
-            }
             div {
                 className = cx("workspace-models-tools")
                 div {
@@ -286,26 +401,29 @@ val ModelsListPage =
                         label = t("workspace-models.search", "Search models")
                         hideLabel = true
                         type = "search"
-                        placeholder = t("workspace-models.search-placeholder", "Search by name, ID, base model or owner…")
-                        value = query
-                        onChange = { setQuery(it) }
+                        placeholder = t("workspace-models.search-placeholder", "Search by name, ID, tag, base model or owner…")
+                        value = filters.q
+                        onChange = { v -> ModelListFilters.update { it.copy(q = v) } }
                         autoComplete = "off"
                         inputId = "workspace-models-search"
+                        hint = if (filters.q.trim().length == 1) t("workspace-models.search-short", "Type at least 2 characters.") else null
                     }
                 }
                 SelectField {
                     label = t("workspace-models.show", "Show")
                     hideLabel = true
-                    value = view.name
-                    options = ModelView.entries.map { SelectOption(it.name, it.label) }
-                    onChange = { v -> setView(ModelView.valueOf(v)) }
+                    inputId = "workspace-models-ownership"
+                    value = filters.ownership.name
+                    options = ModelOwnership.entries.map { SelectOption(it.name, it.label) }
+                    onChange = { v -> ModelListFilters.update { it.copy(ownership = ModelOwnership.valueOf(v)) } }
                 }
                 SelectField {
                     label = t("workspace-models.sort", "Sort by")
                     hideLabel = true
-                    value = order.name
-                    options = ModelOrder.entries.map { SelectOption(it.name, it.label) }
-                    onChange = { v -> setOrder(ModelOrder.valueOf(v)) }
+                    inputId = "workspace-models-sort"
+                    value = filters.sort.name
+                    options = ModelSort.entries.map { SelectOption(it.name, it.label) }
+                    onChange = { v -> ModelListFilters.update { it.copy(sort = ModelSort.valueOf(v)) } }
                 }
             }
             if (tags.isNotEmpty()) {
@@ -314,10 +432,10 @@ val ModelsListPage =
                     role = atrium.core.ui.role("group")
                     ariaLabel = t("workspace-models.filter-tags", "Filter by tag")
                     Chip {
-                        label = t("workspace-models.all-tags", "All")
+                        label = t("workspace-models.all-tags", "All tags")
                         small = true
-                        pressed = tag == null
-                        onClick = { setTag(null) }
+                        pressed = filters.tag == null
+                        onClick = { ModelListFilters.update { it.copy(tag = null) } }
                     }
                     for (name in tags) {
                         Chip {
@@ -325,18 +443,19 @@ val ModelsListPage =
                             label = name
                             icon = IconName.Tag
                             small = true
-                            pressed = tag == name
+                            pressed = filters.tag.equals(name, ignoreCase = true)
                             testId = "workspace-models-tag"
-                            onClick = { setTag(if (tag == name) null else name) }
+                            onClick =
+                                { ModelListFilters.update { f -> f.copy(tag = if (f.tag.equals(name, ignoreCase = true)) null else name) } }
                         }
                     }
                 }
             }
             when {
-                error != null -> {
+                error != null && rows == null -> {
                     LoadFailed {
-                        message = t("workspace-models.load-failed", "Couldn't load models: {error}", "error" to error)
-                        onRetry = { setVersion { it + 1 } }
+                        message = t("workspace-models.load-failed", "Couldn't load models: {error}", "error" to problemText(error))
+                        onRetry = { reload() }
                     }
                 }
 
@@ -345,33 +464,33 @@ val ModelsListPage =
                 }
 
                 rows.isEmpty() -> {
-                    val filtered = query.isNotBlank() || tag != null || view != ModelView.All
                     EmptyState {
                         icon = IconName.Bot
+                        heading = 2
                         title =
-                            if (filtered) {
+                            if (filters.filtered) {
                                 t("workspace-models.no-match", "No models match")
                             } else {
                                 t("workspace-models.empty", "No models yet")
                             }
                         body =
                             when {
-                                filtered -> {
+                                filters.filtered -> {
                                     t("workspace-models.no-match-body", "Try another search, tag or filter.")
                                 }
 
-                                perms.create -> {
+                                !perms.create -> {
+                                    t("workspace-models.empty-shared", "Models people share with you show up here.")
+                                }
+
+                                else -> {
                                     t(
                                         "workspace-models.empty-body",
                                         "Give a base model a name, instructions and tools, and it shows up in the chat's model picker.",
                                     )
                                 }
-
-                                else -> {
-                                    t("workspace-models.empty-body-user", "Nobody has shared a model with you yet.")
-                                }
                             }
-                        if (!filtered && perms.create) {
+                        if (!filters.filtered && perms.create) {
                             Button {
                                 variant = ButtonVariant.Primary
                                 icon = IconName.Plus
@@ -383,26 +502,23 @@ val ModelsListPage =
                 }
 
                 else -> {
-                    div {
-                        className = cx("workspace-models-count")
-                        asDynamic()["data-testid"] = "workspace-models-count"
-                        +plural(total, "model", "models")
-                    }
                     ul {
                         className = cx("workspace-models-list")
                         asDynamic()["data-testid"] = "workspace-models-list"
+                        ariaLabel = t("workspace-models.title", "Models")
                         for (m in rows) {
                             ModelRow {
                                 key = react.Key(m.id)
                                 model = m
-                                me = user?.id
+                                meId = me?.id
                                 canCreate = perms.create
                                 canExport = perms.export
+                                inChat = catalog.models.any { it.id == m.id }
                                 this.actions = actions
                             }
                         }
                     }
-                    if (rows.size < total) {
+                    if (cursor != null) {
                         div {
                             className = cx("workspace-models-more")
                             Button {
@@ -438,68 +554,101 @@ val ModelsListPage =
                     setBusy(true)
                     AppScope.launch {
                         try {
-                            WorkspaceModelsApi.delete(target.id)
+                            Server.models.deleteModel(target.id)
                             toast(t("workspace-models.deleted", "Model deleted"), ToastKind.Ok)
+                            setRows { list -> list?.filterNot { it.id == target.id } }
                             setDeleting(null)
-                            reload()
                             refreshPicker()
-                        } catch (e: Throwable) {
-                            toast(errorText(e), ToastKind.Error)
+                        } catch (e: ApiProblem) {
+                            setDeleting(null)
+                            failed(e)
                         }
                         setBusy(false)
                     }
                 }
             }
         }
+
+        OutcomeDialog {
+            this.outcome = outcome
+            onClose = { setOutcome(null) }
+        }
     }
 
-/** Rows of a further page appended, without duplicates (a row can move between pages while loading). */
-fun mergeRows(
-    current: List<WorkspaceModel>,
-    next: List<WorkspaceModel>,
-): List<WorkspaceModel> {
-    val seen = current.map { it.id }.toSet()
-    return current + next.filter { it.id !in seen }
+private external interface OutcomeProps : Props {
+    var outcome: Outcome?
+    var onClose: () -> Unit
 }
 
+private val OutcomeDialog =
+    FC<OutcomeProps>("WorkspaceModelsOutcome") { props ->
+        val o = props.outcome
+        Modal {
+            open = o != null
+            title = o?.title.orEmpty()
+            onClose = props.onClose
+            testId = "workspace-models-outcome"
+            footer =
+                Button.create {
+                    variant = ButtonVariant.Primary
+                    testId = "workspace-models-outcome-ok"
+                    onClick = props.onClose
+                    +t("workspace-models.ok", "OK")
+                }
+            if (o != null) {
+                p {
+                    className = cx("workspace-models-outcome-intro")
+                    +o.intro
+                }
+                ul {
+                    className = cx("workspace-models-outcome-list")
+                    for ((i, line) in o.lines.withIndex()) {
+                        li {
+                            key = react.Key("l$i")
+                            +line
+                        }
+                    }
+                }
+            }
+        }
+    }
+
 class RowActions(
-    val toggle: (WorkspaceModel) -> Unit,
-    val hide: (WorkspaceModel, Boolean) -> Unit,
-    val export: (WorkspaceModel) -> Unit,
-    val delete: (WorkspaceModel) -> Unit,
+    val toggle: (Model) -> Unit,
+    val hide: (Model) -> Unit,
+    val clone: (Model) -> Unit,
+    val export: (Model) -> Unit,
+    val delete: (Model) -> Unit,
 )
 
 private external interface ModelRowProps : Props {
-    var model: WorkspaceModel
-    var me: String?
+    var model: Model
+    var meId: String?
     var canCreate: Boolean
     var canExport: Boolean
+    var inChat: Boolean
     var actions: RowActions
 }
+
+/** Why a model can't be used now, in words. */
+fun unavailableText(reason: ModelUnavailableReason?): String =
+    when (reason) {
+        ModelUnavailableReason.BaseModelDisabled -> "Base model turned off"
+        ModelUnavailableReason.NotOffered -> "Not offered"
+        else -> "Base model unavailable"
+    }
 
 private val ModelRow =
     FC<ModelRowProps>("WorkspaceModelsRow") { props ->
         val m = props.model
-        // Re-render when the picker list changes (a model becomes usable in chat).
-        useStore(Models)
-        val writable = m.writeAccess == true
-        val hidden = m.meta?.get("hidden").bool == true
-        val description =
-            m.meta
-                ?.get("description")
-                .str
-                ?.trim()
-                .orEmpty()
-        val tagList = tagNames(m.meta?.get("tags"))
-        val owner = m.user?.takeIf { it.id != props.me }
+        val writable = m.canWrite()
+        val owner = m.owner?.takeIf { it.id != props.meId }
+        val everyone = m.access?.everyone
         li {
-            className = cx("workspace-models-row", "workspace-models-row--off".takeIf { !m.isActive })
+            className = cx("workspace-models-row", "workspace-models-row--off".takeIf { !m.enabled || !m.available })
             asDynamic()["data-testid"] = "workspace-models-row"
             asDynamic()["data-model-id"] = m.id
-            ModelAvatar {
-                modelId = m.id
-                version = m.updatedAt
-            }
+            ModelAvatar { src = m.iconUrl }
             div {
                 className = cx("workspace-models-row-main")
                 div {
@@ -510,26 +659,31 @@ private val ModelRow =
                         testId = "workspace-models-row-link"
                         +m.name
                     }
-                    if (!m.isActive) {
+                    if (!m.enabled) {
                         Tag {
                             tone = TagTone.Warn
                             +t("workspace-models.off", "Off")
                         }
+                    } else if (!m.available) {
+                        Tag {
+                            tone = TagTone.Warn
+                            +unavailableText(m.unavailableReason)
+                        }
                     }
-                    if (hidden) {
+                    if (m.hidden) {
                         Tag {
                             tone = TagTone.Muted
                             icon = IconName.EyeOff
                             +t("workspace-models.hidden-tag", "Hidden")
                         }
                     }
-                    if (isPublic(m.accessGrants)) {
+                    if (everyone != null && everyone != EveryoneAccess.None) {
                         Tag {
                             tone = TagTone.Muted
                             icon = IconName.Globe
                             +t("workspace-models.public", "Everyone")
                         }
-                    } else if (m.accessGrants.isNotEmpty()) {
+                    } else if (m.access?.grants?.isNotEmpty() == true) {
                         Tag {
                             tone = TagTone.Muted
                             icon = IconName.Users
@@ -562,24 +716,23 @@ private val ModelRow =
                             +t("workspace-models.by", "by {name}", "name" to it.name)
                         }
                     }
-                    m.updatedAt?.let {
-                        span {
-                            className = cx("workspace-models-row-age")
-                            title = Format.dateTime(it)
-                            +t("workspace-models.updated", "updated {age}", "age" to Format.age(it))
-                        }
+                    val updated = Format.epochSeconds(m.updatedAt)
+                    span {
+                        className = cx("workspace-models-row-age")
+                        title = Format.dateTime(updated)
+                        +t("workspace-models.updated", "updated {age}", "age" to Format.age(updated))
                     }
                 }
-                if (description.isNotEmpty()) {
+                m.description?.trim()?.takeIf { it.isNotEmpty() }?.let {
                     p {
                         className = cx("workspace-models-row-desc")
-                        +description
+                        +it
                     }
                 }
-                if (tagList.isNotEmpty()) {
+                if (m.tags.isNotEmpty()) {
                     div {
                         className = cx("workspace-models-row-tags")
-                        for (name in tagList) {
+                        for (name in m.tags) {
                             Tag {
                                 key = react.Key(name)
                                 tone = TagTone.Muted
@@ -594,16 +747,15 @@ private val ModelRow =
                 MenuButton {
                     label = t("workspace-models.actions", "Actions for {name}", "name" to m.name)
                     testId = "workspace-models-row-menu"
-                    items = rowMenu(m, writable, hidden, props)
+                    items = rowMenu(m, writable, props)
                 }
             }
         }
     }
 
 private fun rowMenu(
-    m: WorkspaceModel,
+    m: Model,
     writable: Boolean,
-    hidden: Boolean,
     props: ModelRowProps,
 ): List<MenuEntry> =
     buildList {
@@ -615,7 +767,7 @@ private fun rowMenu(
                 testId = "workspace-models-action-edit",
             ),
         )
-        if (usableInChat(m.id)) {
+        if (props.inChat) {
             add(
                 MenuItem(
                     t("workspace-models.chat", "Chat with it"),
@@ -625,21 +777,28 @@ private fun rowMenu(
                 ),
             )
         }
-        if (props.canCreate) {
+        if (props.canCreate && writable) {
             add(
                 MenuItem(
                     t("workspace-models.clone", "Clone"),
-                    { Nav.go("/workspace/models/new?clone=" + encodeURIComponent(m.id)) },
+                    { props.actions.clone(m) },
                     IconName.Copy,
                     testId = "workspace-models-action-clone",
                 ),
+            )
+        }
+        if (writable && props.canExport) {
+            add(
+                MenuItem(t("workspace-models.export-one", "Export"), {
+                    props.actions.export(m)
+                }, IconName.Download, testId = "workspace-models-action-export"),
             )
         }
         if (writable) {
             add(MenuSeparator)
             add(
                 MenuItem(
-                    if (hidden) {
+                    if (m.hidden) {
                         t(
                             "workspace-models.show-in-picker",
                             "Show in model picker",
@@ -647,26 +806,21 @@ private fun rowMenu(
                     } else {
                         t("workspace-models.hide-in-picker", "Hide from model picker")
                     },
-                    { props.actions.hide(m, !hidden) },
-                    if (hidden) IconName.Eye else IconName.EyeOff,
+                    { props.actions.hide(m) },
+                    if (m.hidden) IconName.Eye else IconName.EyeOff,
                     testId = "workspace-models-action-hide",
                 ),
             )
             add(
                 MenuItem(
-                    if (m.isActive) t("workspace-models.turn-off", "Turn off") else t("workspace-models.turn-on", "Turn on"),
+                    if (m.enabled) t("workspace-models.turn-off", "Turn off") else t("workspace-models.turn-on", "Turn on"),
                     { props.actions.toggle(m) },
-                    IconName.Stop.takeIf { m.isActive } ?: IconName.Check,
+                    if (m.enabled) IconName.Stop else IconName.Check,
                     testId = "workspace-models-action-toggle",
                 ),
             )
-            if (props.canExport) {
-                add(
-                    MenuItem(t("workspace-models.export-one", "Export"), {
-                        props.actions.export(m)
-                    }, IconName.Download, testId = "workspace-models-action-export"),
-                )
-            }
+        }
+        if (m.isOwnerLevel()) {
             add(MenuSeparator)
             add(
                 MenuItem(

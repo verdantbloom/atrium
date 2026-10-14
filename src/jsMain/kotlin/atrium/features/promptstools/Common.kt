@@ -1,7 +1,10 @@
 package atrium.features.promptstools
 
-import atrium.core.api.SessionUser
 import atrium.core.nav.Link
+import atrium.core.server.ApiProblem
+import atrium.core.server.Me
+import atrium.core.server.UserRole
+import atrium.core.session.Auth
 import atrium.core.ui.Chip
 import atrium.core.ui.Icon
 import atrium.core.ui.IconName
@@ -13,21 +16,75 @@ import react.dom.html.ReactHTML.div
 import react.dom.html.ReactHTML.li
 import react.dom.html.ReactHTML.span
 import react.dom.html.ReactHTML.ul
-import react.useEffect
 import react.useState
 
-/** Who may create items of a kind: admins, or `workspace.<kind>` / `workspace.<kind>_import`. */
-fun canCreate(
-    user: SessionUser,
-    kind: String,
-): Boolean = user.isAdmin || user.can("workspace", kind) || user.can("workspace", "${kind}_import")
+/** Who may do what on these pages (permissions.md §3; features/tools.md rule 3). */
+object Rights {
+    fun isAdmin(me: Me?): Boolean = me?.role == UserRole.Admin
 
-/** "by Robin" for items someone else owns, else null. */
-fun ownerNote(
-    user: SessionUser,
-    ownerId: String,
-    owner: OwnerInfo?,
-): String? = if (ownerId == user.id) null else "by ${owner?.name?.takeIf { it.isNotBlank() } ?: "someone else"}"
+    private fun can(
+        me: Me?,
+        key: String,
+    ): Boolean = isAdmin(me) || me?.permissions?.get(key) == true
+
+    private fun feature(
+        me: Me?,
+        name: String,
+    ): Boolean = me?.features?.get(name) == true
+
+    /** Create prompts (`workspace.prompts`). */
+    fun createPrompts(me: Me?): Boolean = can(me, "workspace.prompts")
+
+    /** Import prompts: creating them too (`workspace.prompts` and `workspace.prompts_import`). */
+    fun importPrompts(me: Me?): Boolean = createPrompts(me) && can(me, "workspace.prompts_import")
+
+    fun exportPrompts(me: Me?): Boolean = can(me, "workspace.prompts_export")
+
+    /** Add tool servers: admins, or the feature `personal_tool_servers` with both keys. */
+    fun createToolServers(me: Me?): Boolean =
+        isAdmin(me) ||
+            (
+                feature(me, "personal_tool_servers") && can(me, "workspace.tools") &&
+                    can(me, "features.personal_tool_servers")
+            )
+
+    fun importToolServers(me: Me?): Boolean = createToolServers(me) && can(me, "workspace.tools_import")
+
+    fun exportToolServers(me: Me?): Boolean = can(me, "workspace.tools_export")
+
+    /** The signed-in user (for code outside components). */
+    val me: Me? get() = Auth.me
+}
+
+/** Server field problems as `field → message` (the first one per field), messages starting with a capital. */
+fun ApiProblem.fieldMessages(): Map<String, String> {
+    val out = LinkedHashMap<String, String>()
+    for (e in errors) if (e.field !in out) out[e.field] = e.message.replaceFirstChar { it.uppercase() }
+    return out
+}
+
+/** A message for problems the page doesn't handle specially. */
+fun problemText(
+    e: ApiProblem,
+    action: String,
+): String =
+    when {
+        e.isNetwork -> e.text
+
+        e.code == ApiProblem.PERMISSION_DENIED -> "You don't have permission to $action${e.permission?.let { " ($it)" } ?: ""}."
+
+        e.code == ApiProblem.FEATURE_DISABLED -> "This is turned off on this server${e.feature?.let { " ($it)" } ?: ""}."
+
+        e.code == ApiProblem.FORBIDDEN -> e.detail?.takeIf { it.isNotBlank() } ?: "You aren't allowed to $action."
+
+        e.isNotFound -> "It's gone, or it isn't shared with you anymore."
+
+        e.code == ApiProblem.PAYLOAD_TOO_LARGE -> "The file is too large${e.limitBytes?.let {
+            " (the limit is ${it / (1024 * 1024)} MiB)"
+        } ?: ""}."
+
+        else -> e.text
+    }
 
 external interface BackLinkProps : Props {
     var to: String
@@ -49,6 +106,7 @@ external interface TagEditorProps : Props {
     var tags: List<String>
     var onChange: (List<String>) -> Unit
     var disabled: Boolean?
+    var error: String?
 }
 
 /** Tags as removable chips plus an input: Enter or a comma adds what was typed. */
@@ -85,8 +143,10 @@ val TagEditor =
                 TextField {
                     label = "Tags"
                     value = input
+                    inputId = "prompt-tags"
                     placeholder = "Add tags, separated by commas"
                     hint = "Press Enter to add."
+                    error = props.error
                     autoComplete = "off"
                     onChange = { v -> if (v.endsWith(",")) commit(v) else setInput(v) }
                 }
@@ -110,24 +170,3 @@ val TagEditor =
             }
         }
     }
-
-/**
- * The owner's name for an item someone else owns. The by-id reads answer `user: null`, so it's looked up
- * (`GET /api/v1/users/{id}/info`); null for the user's own items.
- */
-fun useOwnerName(
-    user: SessionUser,
-    ownerId: String?,
-    known: OwnerInfo?,
-): String? {
-    val (name, setName) = useState<String?>(null)
-    useEffect(ownerId) {
-        if (ownerId == null || ownerId == user.id || known?.name?.isNotBlank() == true) return@useEffect
-        setName(runCatching { PeopleApi.info(ownerId).name }.getOrNull())
-    }
-    return when {
-        ownerId == null || ownerId == user.id -> null
-        known?.name?.isNotBlank() == true -> known.name
-        else -> name
-    }
-}

@@ -109,3 +109,35 @@
 @media (max-width: 380px) {
   .workspace-models-params { grid-template-columns: 1fr; }
 }
+
+/* attachments (knowledge, tool servers, skills) */
+.workspace-models-attach { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
+.workspace-models-attach-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column;
+  border: 1px solid var(--line); border-radius: var(--radius-sm); overflow: hidden; }
+.workspace-models-attach-row { display: flex; align-items: center; gap: var(--sp-3); padding: 8px var(--sp-3); border-bottom: 1px solid var(--line); min-width: 0; }
+.workspace-models-attach-row:last-child { border-bottom: 0; }
+.workspace-models-attach-row > .ui-icon { color: var(--accent); flex: none; }
+.workspace-models-attach-row--missing > .ui-icon, .workspace-models-attach-row--missing .workspace-models-attach-name { color: var(--warn); }
+.workspace-models-attach-who { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.workspace-models-attach > .ui-field { max-width: 420px; }
+
+/* suggestions */
+.workspace-models-suggestion { align-items: flex-start; }
+.workspace-models-suggestion-fields { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: var(--sp-2); }
+.workspace-models-suggestion > button { margin-top: 26px; flex: none; }
+
+/* voice */
+.workspace-models-voice { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
+.workspace-models-voice > .ui-field { max-width: 420px; }
+.workspace-models-blend { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-2); }
+.workspace-models-blend-row { display: grid; grid-template-columns: minmax(0, 1fr) 120px auto; gap: var(--sp-2); align-items: end; min-width: 0; }
+.workspace-models-voice > .ui-btn { align-self: flex-start; }
+
+/* outcome dialog (clone / import warnings) */
+.workspace-models-outcome-intro { margin: 0 0 var(--sp-2); color: var(--ink-2); overflow-wrap: anywhere; }
+.workspace-models-outcome-list { margin: 0; padding-left: 1.2em; display: flex; flex-direction: column; gap: 6px; color: var(--ink); overflow-wrap: anywhere; }
+
+@media (max-width: 760px) {
+  .workspace-models-suggestion-fields { grid-template-columns: 1fr; }
+  .workspace-models-blend-row { grid-template-columns: minmax(0, 1fr) 90px auto; }
+}

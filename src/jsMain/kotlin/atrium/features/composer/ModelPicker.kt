@@ -67,7 +67,12 @@ val ModelPicker =
         useEffect(chat.chatId) { picked.current = false }
         useEffect(chat.chatId, chat.isEmpty, defaultModels, models) {
             if (chat.chatId != null || !chat.isEmpty || picked.current == true) return@useEffect
-            val defaults = ModelCatalog.defaultIds()
+            // `/?model=<id>` ("Chat with it" in Workspace › Models) starts the new chat with that model instead.
+            val linked =
+                atrium.core.nav.Nav.value
+                    .query("model")
+                    ?.takeIf { ModelCatalog.byId(it) != null }
+            val defaults = linked?.let { listOf(it) } ?: ModelCatalog.defaultIds()
             if (defaults.isNotEmpty() && store.state.value.models != defaults) store.selectModels(defaults)
         }
 
