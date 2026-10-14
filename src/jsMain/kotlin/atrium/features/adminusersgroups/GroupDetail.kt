@@ -1,9 +1,14 @@
 package atrium.features.adminusersgroups
 
-import atrium.core.api.ApiError
 import atrium.core.i18n.plural
 import atrium.core.i18n.t
 import atrium.core.nav.Nav
+import atrium.core.server.ApiProblem
+import atrium.core.server.Group
+import atrium.core.server.GroupMember
+import atrium.core.server.GroupMembersChange
+import atrium.core.server.GroupUpdate
+import atrium.core.server.Server
 import atrium.core.state.AppScope
 import atrium.core.state.useStore
 import atrium.core.ui.Avatar
@@ -13,6 +18,7 @@ import atrium.core.ui.ButtonVariant
 import atrium.core.ui.ConfirmDialog
 import atrium.core.ui.EmptyState
 import atrium.core.ui.IconName
+import atrium.core.ui.LoadFailed
 import atrium.core.ui.Notice
 import atrium.core.ui.NoticeKind
 import atrium.core.ui.Skeleton
@@ -24,25 +30,28 @@ import atrium.core.ui.TextArea
 import atrium.core.ui.TextField
 import atrium.core.ui.ToastKind
 import atrium.core.ui.Toggle
-import atrium.core.ui.avatarImage
 import atrium.core.ui.cx
 import atrium.core.ui.id
 import atrium.core.ui.role
 import atrium.core.ui.toast
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import react.FC
 import react.Props
 import react.dom.html.ReactHTML.div
 import react.dom.html.ReactHTML.form
 import react.dom.html.ReactHTML.h1
+import react.dom.html.ReactHTML.input
 import react.dom.html.ReactHTML.li
 import react.dom.html.ReactHTML.p
 import react.dom.html.ReactHTML.span
 import react.dom.html.ReactHTML.ul
 import react.useEffect
 import react.useState
+import web.html.InputType
+import web.html.checkbox
 
 private enum class GroupPanel(
     val id: String,
@@ -57,27 +66,53 @@ external interface GroupDetailProps : Props {
     var groupId: String
 }
 
+/** What a failed group change says (`ApiProblem.code`). */
+fun groupProblemText(e: ApiProblem): String =
+    when (e.code) {
+        GroupProblems.NAME_TAKEN -> {
+            t("admin-users-groups.name-taken", "Another group already has this name.")
+        }
+
+        GroupProblems.MANAGED_EXTERNALLY -> {
+            t(
+                "admin-users-groups.group-managed",
+                "This group's name and members come from its source; change them there.",
+            )
+        }
+
+        ApiProblem.VERSION_MISMATCH -> {
+            t(
+                "admin-users-groups.group-conflict",
+                "Someone else changed this group. The latest version is shown now.",
+            )
+        }
+
+        else -> {
+            e.text
+        }
+    }
+
 /** One group: details, permissions and members, as tabs (`&tab=` in the URL). */
 val GroupDetail =
     FC<GroupDetailProps>("AdminGroupDetail") { props ->
         val location = useStore(Nav)
         val panel = GroupPanel.entries.firstOrNull { it.id == location.query("tab") } ?: GroupPanel.Details
         val (group, setGroup) = useState<Group?>(null)
-        val (defaults, setDefaults) = useState<JsonObject?>(null)
-        val (error, setError) = useState<String?>(null)
+        val (ctx, setCtx) = useState<PermissionContext?>(null)
+        val (error, setError) = useState<ApiProblem?>(null)
+        val (version, setVersion) = useState(0)
+        val tick =
+            useLiveTick(AdminEvents.groups) { e ->
+                (e.data["groupId"] as? JsonPrimitive)?.contentOrNull == props.groupId
+            }
 
-        useEffect(props.groupId) {
+        useEffect(props.groupId, version, tick) {
             try {
-                // The admin list carries everything (one group by id answers 401 when it's gone).
-                val found = AdminApi.groups().firstOrNull { it.id == props.groupId }
-                if (found == null) {
-                    setError("")
-                } else {
-                    setGroup(found)
-                    setDefaults(AdminApi.defaultPermissions())
-                }
-            } catch (e: ApiError) {
-                setError(e.detail)
+                setGroup(Server.usersGroups.getGroup(props.groupId))
+                setCtx(loadPermissionContext())
+                setError(null)
+            } catch (e: ApiProblem) {
+                setError(e)
             }
         }
 
@@ -88,22 +123,23 @@ val GroupDetail =
             asDynamic()["data-testid"] = "aug-group"
             BackToGroups { label = t("admin-users-groups.all-groups", "All groups") }
             when {
-                error == "" -> {
+                error?.isNotFound == true -> {
                     EmptyState {
                         icon = IconName.Users
+                        heading = 1
                         title = t("admin-users-groups.group-gone", "This group doesn't exist")
                         body = t("admin-users-groups.group-gone-body", "It may have been deleted. Pick another one from the list.")
                     }
                 }
 
-                error != null -> {
-                    Notice {
-                        kind = NoticeKind.Error
-                        +t("admin-users-groups.group-failed", "Couldn't load the group: {error}", "error" to error)
+                error != null && group == null -> {
+                    LoadFailed {
+                        message = t("admin-users-groups.group-failed", "Couldn't load the group: {error}", "error" to error.text)
+                        onRetry = { setVersion { it + 1 } }
                     }
                 }
 
-                group == null || defaults == null -> {
+                group == null || ctx == null -> {
                     Skeleton { lines = 6 }
                 }
 
@@ -125,10 +161,27 @@ val GroupDetail =
                             }
                         }
                         span { className = cx("spacer") }
+                        if (managedExternally(group.source)) {
+                            Tag {
+                                tone = TagTone.Warn
+                                +groupSourceLabel(group.source)
+                            }
+                        }
                         Tag {
                             tone = TagTone.Muted
                             icon = IconName.Users
+                            asDynamic()["data-testid"] = "aug-group-count"
                             +plural(group.memberCount, "member", "members")
+                        }
+                    }
+                    if (managedExternally(group.source)) {
+                        Notice {
+                            kind = NoticeKind.Info
+                            +t(
+                                "admin-users-groups.group-synced",
+                                "This group is kept in step by {source}: its name and members are managed there. You can still change its description and permissions.",
+                                "source" to groupSourceLabel(group.source),
+                            )
                         }
                     }
                     Tabs {
@@ -147,23 +200,30 @@ val GroupDetail =
                         when (panel) {
                             GroupPanel.Details -> {
                                 GroupDetailsPanel {
+                                    key = react.Key("d-${group.version}")
                                     this.group = group
+                                    this.ctx = ctx
                                     onSaved = { setGroup(it) }
+                                    onStale = { setVersion { it + 1 } }
                                 }
                             }
 
                             GroupPanel.Permissions -> {
                                 GroupPermissionsPanel {
+                                    key = react.Key("p-${group.version}")
                                     this.group = group
-                                    this.defaults = defaults
+                                    this.ctx = ctx
                                     onSaved = { setGroup(it) }
+                                    onStale = { setVersion { it + 1 } }
                                 }
                             }
 
                             GroupPanel.Members -> {
                                 GroupMembersPanel {
                                     this.group = group
-                                    onChanged = { setGroup(it) }
+                                    this.ctx = ctx
+                                    onSaved = { setGroup(it) }
+                                    onStale = { setVersion { it + 1 } }
                                 }
                             }
                         }
@@ -175,14 +235,17 @@ val GroupDetail =
 
 private external interface GroupPanelProps : Props {
     var group: Group
-    var defaults: JsonObject
+    var ctx: PermissionContext
     var onSaved: (Group) -> Unit
-    var onChanged: (Group) -> Unit
+
+    /** The group changed elsewhere (`412`): load it again. */
+    var onStale: () -> Unit
 }
 
 private val GroupDetailsPanel =
     FC<GroupPanelProps>("AdminGroupDetailsPanel") { props ->
         val g = props.group
+        val managed = managedExternally(g.source)
         val (name, setName) = useState(g.name)
         val (description, setDescription) = useState(g.description)
         val (nameError, setNameError) = useState<String?>(null)
@@ -200,13 +263,20 @@ private val GroupDetailsPanel =
             setSaving(true)
             AppScope.launch {
                 try {
-                    val saved = AdminApi.updateGroup(g.id, name.trim(), description.trim(), null)
-                    setName(saved.name)
-                    setDescription(saved.description)
-                    props.onSaved(saved)
+                    val body =
+                        GroupUpdate(
+                            name = name.trim().takeIf { it != g.name },
+                            description = description.trim().takeIf { it != g.description },
+                        )
+                    props.onSaved(Server.usersGroups.updateGroup(g.id, body, ifMatch = g.version))
                     toast(t("admin-users-groups.group-saved", "Group saved"), ToastKind.Ok)
-                } catch (e: ApiError) {
-                    toast(e.detail, ToastKind.Error)
+                } catch (e: ApiProblem) {
+                    if (e.code == GroupProblems.NAME_TAKEN || e.fieldError("name") != null) {
+                        setNameError(e.fieldError("name")?.message ?: groupProblemText(e))
+                    } else {
+                        toast(groupProblemText(e), ToastKind.Error)
+                    }
+                    if (e.code == ApiProblem.VERSION_MISMATCH) props.onStale()
                 }
                 setSaving(false)
             }
@@ -224,6 +294,9 @@ private val GroupDetailsPanel =
                 value = name
                 onChange = { setName(it) }
                 error = nameError
+                disabled = managed
+                hint =
+                    if (managed) t("admin-users-groups.name-managed", "Set by {source}.", "source" to groupSourceLabel(g.source)) else null
                 autoComplete = "off"
                 inputId = "aug-edit-group-name"
             }
@@ -300,12 +373,12 @@ private val GroupDetailsPanel =
                 setDeleteBusy(true)
                 AppScope.launch {
                     try {
-                        AdminApi.deleteGroup(g.id)
+                        Server.usersGroups.deleteGroup(g.id)
                         toast(t("admin-users-groups.group-deleted", "Deleted {name}", "name" to g.name), ToastKind.Ok)
                         setDeleting(false)
                         Nav.go(groupsPath())
-                    } catch (e: ApiError) {
-                        toast(e.detail, ToastKind.Error)
+                    } catch (e: ApiProblem) {
+                        toast(groupProblemText(e), ToastKind.Error)
                     }
                     setDeleteBusy(false)
                 }
@@ -316,20 +389,21 @@ private val GroupDetailsPanel =
 private val GroupPermissionsPanel =
     FC<GroupPanelProps>("AdminGroupPermissionsPanel") { props ->
         val g = props.group
-        val saved = PermissionTree.completeForGroup(g.permissions, props.defaults)
-        val (draft, setDraft) = useState(saved)
+        val keys = props.ctx.keys
+        val (draft, setDraft) = useState(g.permissions)
         val (saving, setSaving) = useState(false)
+        val dirty = !Perms.same(draft, g.permissions, keys)
 
         fun save() {
             setSaving(true)
             AppScope.launch {
                 try {
-                    val updated = AdminApi.updateGroup(g.id, g.name, g.description, draft)
-                    props.onSaved(updated)
-                    setDraft(PermissionTree.completeForGroup(updated.permissions, props.defaults))
+                    val body = GroupUpdate(permissions = Perms.patch(g.permissions, draft, keys))
+                    props.onSaved(Server.usersGroups.updateGroup(g.id, body, ifMatch = g.version))
                     toast(t("admin-users-groups.perms-saved", "Permissions saved"), ToastKind.Ok)
-                } catch (e: ApiError) {
-                    toast(e.detail, ToastKind.Error)
+                } catch (e: ApiProblem) {
+                    toast(groupProblemText(e), ToastKind.Error)
+                    if (e.code == ApiProblem.VERSION_MISMATCH) props.onStale()
                 }
                 setSaving(false)
             }
@@ -342,97 +416,141 @@ private val GroupPermissionsPanel =
                 "Members get everything switched on here on top of the default permissions. Switching something off here doesn't take it away if everyone has it.",
             )
         }
+        p {
+            className = cx("admin-users-groups-muted")
+            asDynamic()["data-testid"] = "aug-group-perms-total"
+            +t("admin-users-groups.n-of-m", "{on} of {n} on", "on" to Perms.countOn(draft, keys), "n" to keys.size)
+        }
         PermissionsEditor {
             value = draft
-            template = props.defaults
-            everyone = props.defaults
+            catalog = props.ctx.catalog
+            everyone = props.ctx.defaults.permissions
+            disabled = saving
             onChange = { setDraft(it) }
             testId = "aug-group-perms"
         }
         SaveBar {
-            dirty = !PermissionTree.sameSwitches(draft, saved, props.defaults)
+            this.dirty = dirty
             this.saving = saving
             onSave = { save() }
-            onDiscard = { setDraft(saved) }
+            onDiscard = { setDraft(g.permissions) }
             extra = null
         }
     }
 
-/** Members first, then everyone else; a switch per person adds or removes them. */
+/**
+ * Everyone, members first (`GET /groups/{id}/members?scope=all`): a switch per person adds or removes them at once
+ * (`PUT`/`DELETE …/members/{userId}`); ticking people and "Add"/"Remove selected" changes many in one request
+ * (`PATCH …/members`). Synced groups show the list read-only.
+ */
 private val GroupMembersPanel =
     FC<GroupPanelProps>("AdminGroupMembersPanel") { props ->
         val g = props.group
+        val managed = managedExternally(g.source)
         val (query, setQuery) = useState("")
-        val (rows, setRows) = useState<List<AdminUser>?>(null)
-        val (total, setTotal) = useState(0)
-        val (page, setPage) = useState(1)
+        val (rows, setRows) = useState<List<GroupMember>?>(null)
+        val (cursor, setCursor) = useState<String?>(null)
         val (loadingMore, setLoadingMore) = useState(false)
         val (error, setError) = useState<String?>(null)
         val (busyIds, setBusyIds) = useState<Set<String>>(emptySet())
-        val order = "group_id:${g.id}"
+        val (selection, setSelection) = useState(MemberSelection())
+        val (bulkBusy, setBulkBusy) = useState(false)
+        val (reload, setReload) = useState(0)
+        val q = UserPaging.query(query)
 
-        useEffect(query) {
-            if (query.isNotBlank()) delay(250)
+        useEffect(q, reload) {
+            if (q != null) delay(250)
             try {
-                val first = AdminApi.users(query, order, "desc", 1)
-                setRows(first.users)
-                setTotal(first.total)
-                setPage(1)
+                val first = Server.usersGroups.listGroupMembers(g.id, limit = 50, q = q, scope = "all")
+                setRows(first.items)
+                setCursor(first.nextCursor)
                 setError(null)
-            } catch (e: ApiError) {
-                setError(e.detail)
+            } catch (e: ApiProblem) {
+                setError(e.text)
                 setRows(emptyList())
             }
         }
 
         fun more() {
+            val c = cursor ?: return
             setLoadingMore(true)
             AppScope.launch {
                 try {
-                    val next = AdminApi.users(query, order, "desc", page + 1)
-                    setRows { prev -> (prev.orEmpty() + next.users).distinctBy { it.id } }
-                    setTotal(next.total)
-                    setPage(page + 1)
-                } catch (e: ApiError) {
-                    toast(e.detail, ToastKind.Error)
+                    val next = Server.usersGroups.listGroupMembers(g.id, cursor = c, limit = 50, q = q, scope = "all")
+                    setRows { prev -> (prev.orEmpty() + next.items).distinctBy { it.user.id } }
+                    setCursor(next.nextCursor)
+                } catch (e: ApiProblem) {
+                    toast(e.text, ToastKind.Error)
                 }
                 setLoadingMore(false)
             }
         }
 
+        fun countChanged(n: Int) = props.onSaved(g.copy(memberCount = n))
+
         fun toggle(
-            u: AdminUser,
+            m: GroupMember,
             member: Boolean,
         ) {
-            setBusyIds { it + u.id }
+            setBusyIds { it + m.user.id }
             AppScope.launch {
                 try {
-                    val updated = if (member) AdminApi.addMembers(g.id, listOf(u.id)) else AdminApi.removeMembers(g.id, listOf(u.id))
-                    setRows { list ->
-                        list?.map {
-                            if (it.id != u.id) {
-                                it
-                            } else {
-                                it.copy(groupIds = if (member) it.groupIds + g.id else it.groupIds - g.id)
-                            }
-                        }
+                    if (member) {
+                        Server.usersGroups.addGroupMember(
+                            g.id,
+                            m.user.id,
+                        )
+                    } else {
+                        Server.usersGroups.removeGroupMember(g.id, m.user.id)
                     }
-                    props.onChanged(updated)
-                } catch (e: ApiError) {
-                    toast(e.detail, ToastKind.Error)
+                    setRows { list -> list?.map { if (it.user.id == m.user.id) it.copy(member = member) else it } }
+                    countChanged(g.memberCount + if (member) 1 else -1)
+                } catch (e: ApiProblem) {
+                    toast(groupProblemText(e), ToastKind.Error)
                 }
-                setBusyIds { it - u.id }
+                setBusyIds { it - m.user.id }
+            }
+        }
+
+        fun bulk(adding: Boolean) {
+            val memberOf = rows.orEmpty().associate { it.user.id to it.member }
+            val (add, remove) = selection.split { memberOf[it] == true }
+            val change = if (adding) GroupMembersChange(add = add) else GroupMembersChange(remove = remove)
+            if ((adding && add.isEmpty()) || (!adding && remove.isEmpty())) return
+            setBulkBusy(true)
+            AppScope.launch {
+                try {
+                    val result = Server.usersGroups.changeGroupMembers(g.id, change)
+                    countChanged(result.memberCount)
+                    setSelection(MemberSelection())
+                    setReload { it + 1 }
+                    toast(
+                        if (adding) {
+                            t("admin-users-groups.bulk-added", "Added {n}", "n" to plural(add.size, "person", "people"))
+                        } else {
+                            t("admin-users-groups.bulk-removed", "Removed {n}", "n" to plural(remove.size, "person", "people"))
+                        },
+                        ToastKind.Ok,
+                    )
+                } catch (e: ApiProblem) {
+                    toast(groupProblemText(e), ToastKind.Error)
+                }
+                setBulkBusy(false)
             }
         }
 
         p {
             className = cx("admin-users-groups-panel-sub")
             asDynamic()["data-testid"] = "aug-member-count"
-            +t(
-                "admin-users-groups.members-sub",
-                "{n} in this group. Switch someone on to add them.",
-                "n" to plural(g.memberCount, "person", "people"),
-            )
+            +if (managed) {
+                t("admin-users-groups.members-sub-managed", "{n} in this group.", "n" to plural(g.memberCount, "person", "people"))
+            } else {
+                t(
+                    "admin-users-groups.members-sub",
+                    "{n} in this group. Switch someone on to add them.",
+                    "n" to plural(g.memberCount, "person", "people"),
+                )
+            }
         }
         div {
             className = cx("admin-users-groups-search")
@@ -445,6 +563,43 @@ private val GroupMembersPanel =
                 onChange = { setQuery(it) }
                 autoComplete = "off"
                 inputId = "aug-members-search"
+            }
+        }
+        if (!managed && selection.ids.isNotEmpty()) {
+            val memberOf = rows.orEmpty().associate { it.user.id to it.member }
+            val (add, remove) = selection.split { memberOf[it] == true }
+            div {
+                className = cx("admin-users-groups-bulkbar")
+                asDynamic()["data-testid"] = "aug-bulk"
+                span {
+                    className = cx("admin-users-groups-muted")
+                    +t("admin-users-groups.selected", "{n} selected", "n" to selection.ids.size)
+                }
+                span { className = cx("spacer") }
+                Button {
+                    variant = ButtonVariant.Secondary
+                    size = ButtonSize.Sm
+                    disabled = add.isEmpty()
+                    loading = bulkBusy
+                    testId = "aug-bulk-add"
+                    onClick = { bulk(true) }
+                    +t("admin-users-groups.bulk-add", "Add {n}", "n" to add.size)
+                }
+                Button {
+                    variant = ButtonVariant.Secondary
+                    size = ButtonSize.Sm
+                    disabled = remove.isEmpty()
+                    loading = bulkBusy
+                    testId = "aug-bulk-remove"
+                    onClick = { bulk(false) }
+                    +t("admin-users-groups.bulk-remove", "Remove {n}", "n" to remove.size)
+                }
+                Button {
+                    variant = ButtonVariant.Ghost
+                    size = ButtonSize.Sm
+                    onClick = { setSelection(MemberSelection()) }
+                    +t("admin-users-groups.clear-selection", "Clear")
+                }
             }
         }
         when {
@@ -470,16 +625,26 @@ private val GroupMembersPanel =
                 ul {
                     className = cx("admin-users-groups-member-list")
                     asDynamic()["data-testid"] = "aug-member-list"
-                    for (u in rows) {
-                        val member = g.id in u.groupIds
+                    for (m in rows) {
+                        val u = m.user
                         li {
                             key = react.Key(u.id)
-                            className = cx("admin-users-groups-member-row", "admin-users-groups-member-row--in".takeIf { member })
+                            className = cx("admin-users-groups-member-row", "admin-users-groups-member-row--in".takeIf { m.member })
                             asDynamic()["data-testid"] = "aug-member-row"
-                            asDynamic()["data-email"] = u.email
+                            asDynamic()["data-email"] = m.email
+                            asDynamic()["data-member"] = m.member.toString()
+                            if (!managed) {
+                                input {
+                                    type = InputType.checkbox
+                                    className = cx("admin-users-groups-check")
+                                    checked = u.id in selection.ids
+                                    ariaLabel = t("admin-users-groups.select-person", "Select {name}", "name" to u.name)
+                                    onChange = { e -> setSelection(selection.toggle(u.id, e.target.checked)) }
+                                }
+                            }
                             Avatar {
                                 name = u.name
-                                imageUrl = avatarImage(u.profileImageUrl)
+                                imageUrl = u.avatarUrl
                             }
                             span {
                                 className = cx("admin-users-groups-who")
@@ -489,32 +654,33 @@ private val GroupMembersPanel =
                                 }
                                 span {
                                     className = cx("admin-users-groups-email")
-                                    +u.email
+                                    +m.email
                                 }
                             }
-                            if (u.role != Roles.USER) {
+                            if (m.role != atrium.core.server.UserRole.User) {
                                 Tag {
-                                    tone = if (u.role == Roles.PENDING) TagTone.Warn else TagTone.Accent
-                                    +Roles.label(u.role)
+                                    tone = if (m.role == atrium.core.server.UserRole.Pending) TagTone.Warn else TagTone.Accent
+                                    +Roles.label(m.role)
                                 }
                             }
                             Toggle {
                                 label = t("admin-users-groups.member-of", "{name} is a member", "name" to u.name)
                                 hideLabel = true
-                                checked = member
-                                disabled = u.id in busyIds
-                                onChange = { toggle(u, it) }
+                                checked = m.member
+                                disabled = managed || u.id in busyIds
+                                onChange = { toggle(m, it) }
                             }
                         }
                     }
                 }
-                if (rows.size < total) {
+                if (cursor != null) {
                     div {
                         className = cx("admin-users-groups-more-row")
                         Button {
                             variant = ButtonVariant.Secondary
                             size = ButtonSize.Sm
                             loading = loadingMore
+                            testId = "aug-members-more"
                             onClick = { more() }
                             +t("admin-users-groups.more", "Show more")
                         }

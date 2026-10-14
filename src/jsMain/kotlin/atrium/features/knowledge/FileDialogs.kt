@@ -209,7 +209,7 @@ val MoveDialog =
                     className = cx("knowledge-crumbs")
                     asDynamic()["aria-label"] = t("knowledge.move-path", "Folder to move to")
                     button {
-                        type = ButtonType.button
+                        type = "button".unsafeCast<ButtonType>()
                         className = cx("knowledge-crumb")
                         onClick = { setAt(null) }
                         +t("knowledge.all-files", "All files")
@@ -223,7 +223,7 @@ val MoveDialog =
                         }
                         button {
                             key = react.Key(b.id)
-                            type = ButtonType.button
+                            type = "button".unsafeCast<ButtonType>()
                             className = cx("knowledge-crumb")
                             onClick = { setAt(b.id) }
                             +b.name
@@ -249,7 +249,7 @@ val MoveDialog =
                                 li {
                                     key = react.Key(d.id)
                                     button {
-                                        type = ButtonType.button
+                                        type = "button".unsafeCast<ButtonType>()
                                         className = cx("knowledge-move-dir")
                                         asDynamic()["data-testid"] = "knowledge-move-dir"
                                         onClick = { setAt(d.id) }

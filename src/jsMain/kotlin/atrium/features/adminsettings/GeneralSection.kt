@@ -1,141 +1,106 @@
 package atrium.features.adminsettings
 
-import atrium.core.config.Config
 import atrium.core.i18n.t
+import atrium.core.session.Auth
 import atrium.core.state.AppScope
-import atrium.core.ui.SelectOption
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
 import react.FC
 import react.Props
 
-private val ROLE = path("DEFAULT_USER_ROLE")
-private val JWT = path("JWT_EXPIRES_IN")
-private val ADMIN_EMAIL = path("ADMIN_EMAIL")
-private val WEBUI_URL = path("WEBUI_URL")
+private val INSTANCE_NAME = path("instanceName")
+private val PUBLIC_URL = path("publicUrl")
+private val LOCALE = path("defaultLocale")
 
-/** Field checks of the General form (exposed for tests). */
-fun checkGeneral(d: kotlinx.serialization.json.JsonObject): FieldErrors =
+/** A feature switch of the `general` section (permissions.md §5) with the feature name it controls. */
+data class FeatureSwitch(
+    val key: String,
+    val feature: String,
+    val label: String,
+    val description: String,
+)
+
+/** The feature switches of the `general` section, in the order the page shows them (rule G1). */
+val FEATURE_SWITCHES =
+    listOf(
+        FeatureSwitch("projectsEnabled", "projects", "Projects", "Folders that group chats with shared instructions and files."),
+        FeatureSwitch("notesEnabled", "notes", "Notes", "Personal notes, also as a tool in chats."),
+        FeatureSwitch("channelsEnabled", "channels", "Channels", "Group conversations between people, with models on call."),
+        FeatureSwitch("memoriesEnabled", "memories", "Memories", "Facts the assistant remembers about each person."),
+        FeatureSwitch("ratingsEnabled", "ratings", "Message ratings", "Thumbs up and down on replies, for evaluations."),
+        FeatureSwitch("calendarEnabled", "calendar", "Calendar", "Personal calendars, events and reminders."),
+        FeatureSwitch("automationsEnabled", "automations", "Automations", "Prompts that run on a schedule."),
+        FeatureSwitch("userWebhooksEnabled", "user_webhooks", "Personal webhooks", "Let people send their own notifications to a webhook."),
+    )
+
+/** Field checks of the General form (rule G1, G2); the server checks the rest (a query in the URL, ...). */
+fun checkGeneral(d: JsonObject): FieldErrors =
     buildMap {
-        checkJwtExpiry(d.text(JWT))?.let { put(pathKey(JWT), it) }
-        if (d.text(ROLE) !in USER_ROLES) put(pathKey(ROLE), "Choose pending, user or admin.")
-        val email = d.text(ADMIN_EMAIL).trim()
-        if (email.isNotEmpty() &&
-            !Regex("""^[^@\s]+@[^@\s]+$""").matches(email)
-        ) {
-            put(pathKey(ADMIN_EMAIL), "Enter an email address, or leave it empty.")
-        }
-        checkUrl(d.text(WEBUI_URL))?.let { put(pathKey(WEBUI_URL), it) }
+        checkLength(d.text(INSTANCE_NAME), "Name", max = 60, min = 1)?.let { put(pathKey(INSTANCE_NAME), it) }
+        checkUrl(d.text(PUBLIC_URL))?.let { put(pathKey(PUBLIC_URL), it) }
+        checkLocale(d.text(LOCALE))?.let { put(pathKey(LOCALE), it) }
     }
 
-/** Admin › Settings › General: sign-up, roles, sessions, admin contact, sharing and features, webhooks. */
+/** Admin › Settings › General: the server's name and address, its default language, and the feature switches. */
 val GeneralSection =
     FC<Props>("AdminSettingsGeneral") {
-        val form = useConfigForm("general") { AdminSettingsApi.adminConfig() }
+        val form = useSectionForm("general", "general")
         FormFrame {
             this.form = form
             testId = "as-general-form"
             onSave = {
-                form.save(::checkGeneral) { body, _ ->
-                    val saved = AdminSettingsApi.saveAdminConfig(body)
-                    // Sign-up, sharing and feature flags show up in /api/config: refresh it for the rest of the app.
-                    AppScope.launch { runCatching { Config.load() } }
-                    saved
+                form.saveSection(::checkGeneral) { _, _ ->
+                    // Feature switches change what this admin's own menus show: read /me and /instance again.
+                    AppScope.launch {
+                        Auth.refreshInstance()
+                        Auth.refreshMe()
+                    }
+                    null
                 }
             }
             Section {
-                title = t("admin-settings.general.accounts", "Accounts")
-                description = t("admin-settings.general.accounts-desc", "Who can create an account and what they start with.")
-                testId = "as-general-accounts"
-                toggleRow(
-                    form,
-                    path("ENABLE_SIGNUP"),
-                    t("admin-settings.general.signup", "Allow sign-ups"),
-                    t("admin-settings.general.signup-desc", "Anyone who can reach the sign-in page can create an account."),
-                )
-                selectInput(
-                    form,
-                    ROLE,
-                    t("admin-settings.general.role", "Role for new accounts"),
-                    listOf(
-                        SelectOption("pending", "Pending: an admin approves them first"),
-                        SelectOption("user", "User"),
-                        SelectOption("admin", "Admin"),
-                    ),
-                )
-                if (form.draft?.containsKey("ENABLE_LOGIN_FORM") == true) {
-                    toggleRow(
+                title = t("admin-settings.general.instance", "This server")
+                description = t("admin-settings.general.instance-desc", "How Atrium introduces itself, and where people reach it.")
+                testId = "as-general-instance"
+                FieldGrid {
+                    textInput(
                         form,
-                        path("ENABLE_LOGIN_FORM"),
-                        t("admin-settings.general.login-form", "Email and password sign-in"),
-                        t("admin-settings.general.login-form-desc", "Turn off to allow only single sign-on (OAuth, LDAP, trusted header)."),
+                        INSTANCE_NAME,
+                        t("admin-settings.general.name", "Name"),
+                        hint = t("admin-settings.general.name-hint", "Shown in the page title and on the sign-in page."),
+                        placeholder = "Atrium",
+                    )
+                    textInput(
+                        form,
+                        LOCALE,
+                        t("admin-settings.general.locale", "Default language"),
+                        hint = t("admin-settings.general.locale-hint", "A language tag such as en or de-CH, for people who chose none."),
+                        placeholder = "en",
                     )
                 }
-                toggleRow(
-                    form,
-                    path("ENABLE_API_KEYS"),
-                    t("admin-settings.general.api-keys", "API keys"),
-                    t("admin-settings.general.api-keys-desc", "Let people create keys to use the API from scripts."),
-                )
-            }
-            Section {
-                title = t("admin-settings.general.sessions", "Sessions")
                 textInput(
                     form,
-                    JWT,
-                    t("admin-settings.general.jwt", "Sign-in lasts"),
-                    hint =
-                        describeJwtExpiry(form.text(JWT))
-                            ?: t("admin-settings.general.jwt-hint", "A number and a unit: ms, s, m, h, d or w. -1 means no expiry."),
-                    placeholder = "4w",
-                )
-            }
-            Section {
-                title = t("admin-settings.general.contact", "Admin contact")
-                toggleRow(
-                    form,
-                    path("SHOW_ADMIN_DETAILS"),
-                    t("admin-settings.general.show-admin", "Show admin contact"),
-                    t("admin-settings.general.show-admin-desc", "People waiting for approval see who to ask."),
-                )
-                textInput(
-                    form,
-                    ADMIN_EMAIL,
-                    t("admin-settings.general.admin-email", "Contact email"),
-                    hint = t("admin-settings.general.admin-email-hint", "Leave empty to show the first admin's address."),
-                    type = "email",
-                )
-            }
-            Section {
-                title = t("admin-settings.general.features", "Sharing and features")
-                toggleRow(
-                    form,
-                    path("ENABLE_COMMUNITY_SHARING"),
-                    t("admin-settings.general.community", "Community sharing"),
-                    t("admin-settings.general.community-desc", "Offer sharing chats outside this server."),
-                )
-                toggleRow(form, path("ENABLE_MESSAGE_RATING"), t("admin-settings.general.rating", "Message ratings"))
-                toggleRow(form, path("ENABLE_FOLDERS"), t("admin-settings.general.folders", "Folders"))
-                toggleRow(form, path("ENABLE_NOTES"), t("admin-settings.general.notes", "Notes"))
-                toggleRow(form, path("ENABLE_MEMORIES"), t("admin-settings.general.memories", "Memories"))
-                toggleRow(form, path("ENABLE_CHANNELS"), t("admin-settings.general.channels", "Channels"))
-                toggleRow(
-                    form,
-                    path("ENABLE_USER_WEBHOOKS"),
-                    t("admin-settings.general.user-webhooks", "Personal webhooks"),
-                    t("admin-settings.general.user-webhooks-desc", "Let people send their own notifications to a webhook."),
-                )
-            }
-            Section {
-                title = t("admin-settings.general.address", "Server address")
-                textInput(
-                    form,
-                    WEBUI_URL,
+                    PUBLIC_URL,
                     t("admin-settings.general.url", "Public URL"),
-                    hint = t("admin-settings.general.url-hint", "Used in links the server sends out (notifications, sign-in callbacks)."),
+                    hint =
+                        t(
+                            "admin-settings.general.url-hint",
+                            "The address people use, without a query. Used for links in notifications and webhooks and for single sign-on.",
+                        ),
                     type = "url",
                     placeholder = "https://atrium.example.com",
+                    nullable = true,
                 )
             }
+            Section {
+                title = t("admin-settings.general.features", "Features")
+                description =
+                    t(
+                        "admin-settings.general.features-desc",
+                        "Turning a feature off hides it for everyone at once. Its data is kept and comes back when you turn it on again.",
+                    )
+                testId = "as-general-features"
+                for (f in FEATURE_SWITCHES) toggleRow(form, path(f.key), f.label, f.description)
+            }
         }
-        if (form.loaded) WebhooksPanel {}
     }

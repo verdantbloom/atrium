@@ -1,210 +1,454 @@
 package atrium.features.adminsettings
 
-import atrium.core.config.Config
 import atrium.core.i18n.t
+import atrium.core.server.ApiProblem
+import atrium.core.server.WebSearchTestResult
 import atrium.core.state.AppScope
+import atrium.core.ui.Button
+import atrium.core.ui.ButtonVariant
 import atrium.core.ui.SelectOption
+import atrium.core.ui.TextField
+import atrium.core.ui.cx
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import react.ChildrenBuilder
 import react.FC
 import react.Props
+import react.dom.html.ReactHTML.a
+import react.dom.html.ReactHTML.div
+import react.dom.html.ReactHTML.li
+import react.dom.html.ReactHTML.ol
+import react.dom.html.ReactHTML.span
+import react.useState
 
-enum class FieldKind { Text, Secret, Url }
-
-/** A provider setting inside the `web` block. */
+/** One field of a search provider's settings. */
 data class ProviderField(
     val key: String,
     val label: String,
-    val kind: FieldKind = FieldKind.Text,
-    val required: Boolean = false,
+    val kind: String = "text",
+    val options: List<SelectOption> = emptyList(),
+    val hint: String? = null,
 )
 
+/** A search provider (`engine`) with its block under `providers` and its fields (features/web-search.md rule 3). */
 data class SearchProvider(
-    val id: String,
+    val engine: String,
     val label: String,
-    val fields: List<ProviderField> = emptyList(),
+    val block: String,
+    val fields: List<ProviderField>,
 )
 
-private fun key(
-    k: String,
-    label: String = "API key",
-) = ProviderField(k, label, FieldKind.Secret, required = true)
+private val KEY = ProviderField("apiKey", "API key", "secret")
 
-/** Every search provider the server supports, with the settings each one needs (`web` keys of the retrieval config). */
-val SEARCH_PROVIDERS: List<SearchProvider> =
+val SEARCH_PROVIDERS =
     listOf(
         SearchProvider(
             "searxng",
             "SearXNG",
-            listOf(ProviderField("SEARXNG_QUERY_URL", "Query URL", FieldKind.Url, true), ProviderField("SEARXNG_LANGUAGE", "Language")),
+            "searxng",
+            listOf(
+                ProviderField("queryUrl", "Search URL", "url", hint = "e.g. http://searxng:8080/search"),
+                ProviderField("language", "Language", hint = "A SearXNG language code, or all."),
+            ),
         ),
         SearchProvider(
             "google_pse",
-            "Google PSE",
-            listOf(key("GOOGLE_PSE_API_KEY"), ProviderField("GOOGLE_PSE_ENGINE_ID", "Engine ID", required = true)),
+            "Google Programmable Search",
+            "googlePse",
+            listOf(KEY, ProviderField("engineId", "Search engine id (cx)")),
         ),
-        SearchProvider("brave", "Brave", listOf(key("BRAVE_SEARCH_API_KEY"))),
-        SearchProvider("brave_llm_context", "Brave (LLM context)", listOf(key("BRAVE_SEARCH_API_KEY"))),
-        SearchProvider("kagi", "Kagi", listOf(key("KAGI_SEARCH_API_KEY"))),
-        SearchProvider("mojeek", "Mojeek", listOf(key("MOJEEK_SEARCH_API_KEY"))),
-        SearchProvider("bocha", "Bocha", listOf(key("BOCHA_SEARCH_API_KEY"))),
-        SearchProvider("serpstack", "Serpstack", listOf(key("SERPSTACK_API_KEY"))),
-        SearchProvider("serper", "Serper", listOf(key("SERPER_API_KEY"))),
-        SearchProvider("serply", "Serply", listOf(key("SERPLY_API_KEY"))),
-        SearchProvider("serphouse", "SerpHouse", listOf(key("SERPHOUSE_API_KEY"), ProviderField("SERPHOUSE_DOMAIN", "Search domain"))),
-        SearchProvider("searchapi", "SearchApi", listOf(key("SEARCHAPI_API_KEY"), ProviderField("SEARCHAPI_ENGINE", "Engine"))),
-        SearchProvider("serpapi", "SerpApi", listOf(key("SERPAPI_API_KEY"), ProviderField("SERPAPI_ENGINE", "Engine"))),
-        SearchProvider("duckduckgo", "DuckDuckGo", listOf(ProviderField("DDGS_BACKEND", "Backend"))),
-        SearchProvider("tavily", "Tavily", listOf(key("TAVILY_API_KEY"))),
-        SearchProvider("jina", "Jina", listOf(key("JINA_API_KEY"), ProviderField("JINA_API_BASE_URL", "API URL", FieldKind.Url))),
+        SearchProvider("brave", "Brave Search", "brave", listOf(KEY)),
+        SearchProvider("kagi", "Kagi", "kagi", listOf(KEY)),
+        SearchProvider("mojeek", "Mojeek", "mojeek", listOf(KEY)),
+        SearchProvider("bocha", "Bocha", "bocha", listOf(KEY)),
+        SearchProvider("serpstack", "serpstack", "serpstack", listOf(KEY, ProviderField("https", "Use HTTPS (paid plans)", "bool"))),
+        SearchProvider("serper", "Serper", "serper", listOf(KEY)),
+        SearchProvider("serply", "Serply", "serply", listOf(KEY)),
+        SearchProvider(
+            "searchapi",
+            "SearchApi",
+            "searchapi",
+            listOf(KEY, ProviderField("engine", "SearchApi engine", hint = "Default google.")),
+        ),
+        SearchProvider("serpapi", "SerpApi", "serpapi", listOf(KEY, ProviderField("engine", "SerpApi engine", hint = "Default google."))),
+        SearchProvider("duckduckgo", "DuckDuckGo", "duckduckgo", emptyList()),
+        SearchProvider(
+            "tavily",
+            "Tavily",
+            "tavily",
+            listOf(
+                KEY,
+                ProviderField(
+                    "searchDepth",
+                    "Search depth",
+                    "select",
+                    listOf(SelectOption("basic", "Basic"), SelectOption("advanced", "Advanced")),
+                ),
+            ),
+        ),
+        SearchProvider("jina", "Jina", "jina", listOf(KEY, ProviderField("apiUrl", "API URL", "url", hint = "Default https://s.jina.ai/"))),
         SearchProvider(
             "bing",
             "Bing",
+            "bing",
             listOf(
-                key("BING_SEARCH_V7_SUBSCRIPTION_KEY", "Subscription key"),
-                ProviderField("BING_SEARCH_V7_ENDPOINT", "Endpoint", FieldKind.Url),
+                ProviderField("subscriptionKey", "Subscription key", "secret"),
+                ProviderField("endpoint", "Endpoint", "url"),
+                ProviderField("market", "Market", hint = "e.g. en-US"),
             ),
         ),
-        SearchProvider("exa", "Exa", listOf(key("EXA_API_KEY"))),
-        SearchProvider("perplexity", "Perplexity", listOf(key("PERPLEXITY_API_KEY"), ProviderField("PERPLEXITY_MODEL", "Model"))),
+        SearchProvider("exa", "Exa", "exa", listOf(KEY)),
+        SearchProvider("perplexity", "Perplexity", "perplexity", listOf(KEY, ProviderField("model", "Model", hint = "Default sonar."))),
         SearchProvider(
-            "perplexity_search",
-            "Perplexity Search",
-            listOf(key("PERPLEXITY_API_KEY"), ProviderField("PERPLEXITY_SEARCH_API_URL", "API URL", FieldKind.Url)),
+            "sougou",
+            "Sogou (Tencent Cloud)",
+            "sougou",
+            listOf(ProviderField("sid", "SecretId"), ProviderField("secret", "SecretKey", "secret")),
         ),
-        SearchProvider("sougou", "Sougou", listOf(key("SOUGOU_API_SID", "SID"), key("SOUGOU_API_SK", "Secret key"))),
         SearchProvider(
             "firecrawl",
             "Firecrawl",
-            listOf(key("FIRECRAWL_API_KEY"), ProviderField("FIRECRAWL_API_BASE_URL", "API URL", FieldKind.Url)),
+            "firecrawl",
+            listOf(KEY, ProviderField("apiUrl", "API URL", "url", hint = "Default https://api.firecrawl.dev")),
         ),
         SearchProvider(
             "yacy",
             "YaCy",
+            "yacy",
             listOf(
-                ProviderField("YACY_QUERY_URL", "Query URL", FieldKind.Url, true),
-                ProviderField("YACY_USERNAME", "Username"),
-                ProviderField("YACY_PASSWORD", "Password", FieldKind.Secret),
+                ProviderField("queryUrl", "Search URL", "url", hint = "e.g. http://yacy:8090/yacysearch.json"),
+                ProviderField("username", "User name"),
+                ProviderField("password", "Password", "secret"),
             ),
         ),
-        SearchProvider("ollama_cloud", "Ollama Cloud", listOf(key("OLLAMA_CLOUD_WEB_SEARCH_API_KEY"))),
-        SearchProvider("linkup", "Linkup", listOf(key("LINKUP_API_KEY"))),
-        SearchProvider("youcom", "You.com", listOf(key("YOUCOM_API_KEY"))),
         SearchProvider(
-            "yandex",
-            "Yandex",
-            listOf(key("YANDEX_WEB_SEARCH_API_KEY"), ProviderField("YANDEX_WEB_SEARCH_URL", "API URL", FieldKind.Url)),
-        ),
-        SearchProvider("staan", "Staan", listOf(key("STAAN_API_KEY"), ProviderField("STAAN_MARKET", "Market"))),
-        SearchProvider("openserp", "OpenSERP", listOf(ProviderField("OPENSERP_BASE_URL", "Server URL", FieldKind.Url, true))),
-        SearchProvider(
-            "microsoft_web_iq",
-            "Microsoft Web IQ",
-            listOf(key("MICROSOFT_WEB_IQ_API_KEY"), ProviderField("MICROSOFT_WEB_IQ_API_BASE_URL", "API URL", FieldKind.Url)),
-        ),
-        SearchProvider(
-            "external",
-            "Your own search service",
+            "linkup",
+            "Linkup",
+            "linkup",
             listOf(
-                ProviderField("EXTERNAL_WEB_SEARCH_URL", "Search URL", FieldKind.Url, true),
-                ProviderField("EXTERNAL_WEB_SEARCH_API_KEY", "API key", FieldKind.Secret),
+                KEY,
+                ProviderField("depth", "Depth", "select", listOf(SelectOption("standard", "Standard"), SelectOption("deep", "Deep"))),
             ),
         ),
+        SearchProvider("external", "Your own search service", "external", listOf(ProviderField("url", "URL", "url"), KEY)),
     )
 
-private fun web(k: String) = path("web", k)
+private fun prov(
+    block: String,
+    key: String,
+) = path("providers", block, key)
 
-private val ON = web("ENABLE_WEB_SEARCH")
-private val ENGINE = web("WEB_SEARCH_ENGINE")
-
-val WEB_RULES =
+val WEB_SEARCH_RULES =
     listOf(
-        NumberRule(web("WEB_SEARCH_RESULT_COUNT"), "Results", min = 1.0),
-        NumberRule(web("WEB_SEARCH_CONCURRENT_REQUESTS"), "Parallel searches", min = 0.0),
+        NumberRule(path("resultCount"), "Results", min = 1.0, max = 50.0),
+        NumberRule(path("concurrency"), "Queries at once", min = 1.0, max = 20.0),
+        NumberRule(path("timeoutSeconds"), "Time limit", min = 1.0, max = 120.0),
     )
 
-val WEB_LISTS: ListRules = mapOf(web("WEB_SEARCH_DOMAIN_FILTER_LIST") to ::parseList)
+val WEB_SEARCH_LISTS: ListRules = mapOf(path("domainFilter") to { s -> parseList(s).map { it.lowercase() } })
 
-/** Web search checks: a provider and its required settings when search is on, valid URLs always. */
-fun checkWeb(d: JsonObject): FieldErrors =
+/** Each secret of a provider travels with the provider's URL fields (rule S6). */
+val WEB_SEARCH_SECRETS: List<SecretRule> =
+    SEARCH_PROVIDERS.flatMap { p ->
+        val urls = p.fields.filter { it.kind == "url" }.map { prov(p.block, it.key) }
+        p.fields.filter { it.kind == "secret" }.map { SecretRule(prov(p.block, it.key), urls) }
+    }
+
+val WEB_LOADER_RULES =
+    listOf(
+        NumberRule(path("timeoutSeconds"), "Time limit", min = 1.0, max = 300.0),
+        NumberRule(path("maxBytes"), "Most bytes", min = 65536.0, max = 104_857_600.0),
+        NumberRule(path("maxChars"), "Most characters", min = 1000.0, max = 1_000_000.0),
+        NumberRule(path("maxRedirects"), "Redirects", min = 0.0, max = 10.0),
+        NumberRule(path("concurrency"), "Pages at once", min = 1.0, max = 32.0),
+    )
+
+val WEB_LOADER_SECRETS =
+    listOf(
+        SecretRule(path("firecrawl", "apiKey"), listOf(path("firecrawl", "apiUrl"))),
+        SecretRule(path("tavilyExtract", "apiKey"), emptyList()),
+    )
+
+val LOADER_ENGINES =
+    listOf(
+        SelectOption("builtin", "Built in (the server loads pages itself)"),
+        SelectOption("playwright_remote", "A remote browser (Playwright)"),
+        SelectOption("firecrawl", "Firecrawl"),
+        SelectOption("tavily_extract", "Tavily Extract"),
+    )
+
+private val DOMAIN = Regex("^!?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$")
+
+/** The domain filter: host names, `!` in front to exclude (rule 9). */
+fun checkDomains(items: List<String>): String? {
+    if (items.size > 200) return "At most 200 entries."
+    val bad = items.filterNot { DOMAIN.matches(it) }
+    return if (bad.isEmpty()) null else "Not a host name: ${bad.joinToString(", ")}"
+}
+
+fun checkWebSearch(d: JsonObject): FieldErrors =
     buildMap {
-        val provider = SEARCH_PROVIDERS.firstOrNull { it.id == d.text(ENGINE) }
-        if (d.flag(ON) && d.text(ENGINE).isEmpty()) put(pathKey(ENGINE), "Choose a provider, or turn web search off.")
-        for (f in provider?.fields.orEmpty()) {
-            val p = web(f.key)
-            val v = d.text(p)
-            if (f.kind == FieldKind.Url) checkUrl(v)?.let { put(pathKey(p), it) }
-            if (d.flag(ON) && f.required && v.isBlank()) put(pathKey(p), "${f.label} is required.")
+        val domains = (d.at(path("domainFilter")) as? kotlinx.serialization.json.JsonArray)?.mapNotNull { it.str }.orEmpty()
+        checkDomains(domains)?.let { put("domainFilter", it) }
+        for (p in SEARCH_PROVIDERS) {
+            for (f in p.fields.filter { it.kind == "url" }) {
+                checkUrl(
+                    d.text(prov(p.block, f.key)),
+                )?.let { put(pathKey(prov(p.block, f.key)), it) }
+            }
         }
     }
 
-/** Only the `web` block of the retrieval config. */
-fun webOnly(o: JsonObject): JsonObject = JsonObject(mapOf("web" to (o["web"] as? JsonObject ?: JsonObject(emptyMap()))))
+private fun ChildrenBuilder.providerFields(
+    form: ConfigForm,
+    p: SearchProvider,
+) {
+    if (p.fields.isEmpty()) {
+        note(t("admin-settings.web.ddg", "Nothing to set up. DuckDuckGo may limit how often the server can search."))
+        return
+    }
+    FieldGrid {
+        for (f in p.fields) {
+            val fp = prov(p.block, f.key)
+            when (f.kind) {
+                "secret" -> {
+                    knobSecret(form, fp, f.label, f.hint)
+                }
 
-/** Admin › Settings › Web search: on/off, the provider and its keys, how many results. */
-val WebSearchSection =
-    FC<Props>("AdminSettingsWebSearch") {
-        val form = useConfigForm("web", WEB_RULES, WEB_LISTS, ::webOnly) { AdminSettingsApi.retrieval() }
-        val provider = SEARCH_PROVIDERS.firstOrNull { it.id == form.text(ENGINE) }
-        FormFrame {
-            this.form = form
-            testId = "as-web-form"
-            onSave = {
-                form.save(::checkWeb) { body, _ ->
-                    // The server replaces the whole web block: send every web setting back.
-                    val saved = webOnly(AdminSettingsApi.saveRetrieval(webOnly(body)))
-                    AppScope.launch { runCatching { Config.load() } }
-                    saved
+                "url" -> {
+                    textInput(form, fp, f.label, hint = f.hint, type = "url", nullable = true)
+                }
+
+                "select" -> {
+                    selectInput(form, fp, f.label, f.options, f.hint)
+                }
+
+                "bool" -> {}
+
+                else -> {
+                    textInput(form, fp, f.label, hint = f.hint, nullable = true)
                 }
             }
-            Section {
-                title = t("admin-settings.web", "Web search")
-                description = t("admin-settings.web-desc", "Let chats look things up on the web.")
-                toggleRow(form, ON, "Web search", "Shows a web search switch in the composer.")
-                selectInput(
-                    form,
-                    ENGINE,
-                    "Provider",
-                    listOf(SelectOption("", "Choose a provider")) + SEARCH_PROVIDERS.map { SelectOption(it.id, it.label) },
-                )
-                if (provider != null && provider.fields.isNotEmpty()) {
+        }
+    }
+    for (f in p.fields.filter { it.kind == "bool" }) toggleRow(form, prov(p.block, f.key), f.label)
+}
+
+/** Admin › Settings › Web search: the provider, how results are used, and how pages are loaded (web-search.md). */
+val WebSearchSection =
+    FC<Props>("AdminSettingsWebSearch") {
+        val form = useKnobForm("web-search", "web-search", WEB_SEARCH_RULES, WEB_SEARCH_LISTS)
+        val loader = useKnobForm("web-loader", "web-loader", WEB_LOADER_RULES)
+        val engine = form.text(path("engine"))
+        val provider = SEARCH_PROVIDERS.firstOrNull { it.engine == engine }
+        div {
+            className = cx("admin-settings-stack")
+            FormFrame {
+                this.form = form
+                testId = "as-web-form"
+                onSave = { form.saveKnob(WEB_SEARCH_SECRETS, check = ::checkWebSearch) }
+                Section {
+                    title = t("admin-settings.web.search", "Web search")
+                    description = t("admin-settings.web.search-desc", "Models search the web and answer with sources.")
+                    testId = "as-web-search"
+                    toggleRow(form, path("enabled"), "Web search", "Offer web search in chats.")
+                    selectInput(
+                        form,
+                        path("engine"),
+                        "Provider",
+                        listOf(SelectOption("", "Choose a provider…")) + SEARCH_PROVIDERS.map { SelectOption(it.engine, it.label) },
+                    )
+                    provider?.let { providerFields(form, it) }
+                    WebSearchTry { this.form = form }
+                }
+                Section {
+                    title = t("admin-settings.web.results", "Results")
+                    testId = "as-web-results"
                     FieldGrid {
-                        for (f in provider.fields) {
-                            when (f.kind) {
-                                FieldKind.Secret -> secretInput(form, web(f.key), f.label)
-                                FieldKind.Url -> textInput(form, web(f.key), f.label, type = "url")
-                                FieldKind.Text -> textInput(form, web(f.key), f.label)
+                        numberInput(form, path("resultCount"), "Results per search", hint = "1 to 50.")
+                        numberInput(form, path("concurrency"), "Searches at once", hint = "1 to 20.")
+                        numberInput(form, path("timeoutSeconds"), "Time limit (seconds)", hint = "1 to 120.")
+                    }
+                    listInput(
+                        form,
+                        path("domainFilter"),
+                        "Only these sites",
+                        hint = "Host names separated by commas; a ! in front leaves a site out (!pinterest.com). Empty: every site.",
+                        placeholder = "wikipedia.org, !pinterest.com",
+                    )
+                    toggleRow(form, path("snippetsOnly"), "Use search snippets only", "Don't load the pages; the snippets are the sources.")
+                    toggleRow(
+                        form,
+                        path("bypassEmbedding"),
+                        "Give pages whole",
+                        "Put loaded pages into the context whole instead of their most relevant parts.",
+                    )
+                    toggleRow(
+                        form,
+                        path("confirmBeforeSearch"),
+                        "Ask before searching",
+                        "A reply pauses until the person allows each search.",
+                    )
+                    toggleRow(
+                        form,
+                        path("trustProxyEnv"),
+                        "Use the server's proxy",
+                        "Send searches and page loads through HTTP_PROXY / HTTPS_PROXY.",
+                    )
+                }
+            }
+            FormFrame {
+                this.form = loader
+                testId = "as-loader-form"
+                onSave =
+                    {
+                        loader.saveKnob(WEB_LOADER_SECRETS, check = { d ->
+                            buildMap { checkUrl(d.text(path("firecrawl", "apiUrl")))?.let { put("firecrawl.apiUrl", it) } }
+                        })
+                    }
+                Section {
+                    title = t("admin-settings.web.loader", "Loading pages")
+                    description =
+                        t("admin-settings.web.loader-desc", "How the server reads the pages a search found, and links people paste.")
+                    testId = "as-web-loader"
+                    selectInput(loader, path("engine"), "Loader", LOADER_ENGINES)
+                    when (loader.text(path("engine"))) {
+                        "playwright_remote" -> {
+                            textInput(loader, path("playwright", "wsUrl"), "Playwright server (ws://…)", nullable = true)
+                        }
+
+                        "firecrawl" -> {
+                            FieldGrid {
+                                textInput(
+                                    loader,
+                                    path("firecrawl", "apiUrl"),
+                                    "Firecrawl URL",
+                                    hint = "Empty: the search provider's, or Firecrawl's.",
+                                    type = "url",
+                                    nullable = true,
+                                )
+                                knobSecret(loader, path("firecrawl", "apiKey"), "API key", hint = "Empty: the Firecrawl search key.")
+                            }
+                        }
+
+                        "tavily_extract" -> {
+                            FieldGrid {
+                                knobSecret(loader, path("tavilyExtract", "apiKey"), "API key", hint = "Empty: the Tavily search key.")
+                                selectInput(
+                                    loader,
+                                    path("tavilyExtract", "extractDepth"),
+                                    "Depth",
+                                    listOf(SelectOption("basic", "Basic"), SelectOption("advanced", "Advanced")),
+                                )
+                            }
+                        }
+                    }
+                    FieldGrid {
+                        numberInput(loader, path("timeoutSeconds"), "Time limit per page (seconds)", hint = "1 to 300.")
+                        numberInput(loader, path("concurrency"), "Pages at once", hint = "1 to 32.")
+                        numberInput(loader, path("maxBytes"), "Most bytes read per page", hint = "64 KiB to 100 MiB.")
+                        numberInput(loader, path("maxChars"), "Most characters kept per page", hint = "1000 to 1000000.")
+                        numberInput(loader, path("maxRedirects"), "Redirects followed", hint = "0 to 10.")
+                        textInput(loader, path("userAgent"), "User agent")
+                    }
+                    toggleRow(loader, path("verifySsl"), "Check TLS certificates", "Refuse pages with invalid certificates.")
+                }
+            }
+        }
+    }
+
+private external interface WebSearchTryProps : Props {
+    var form: ConfigForm
+}
+
+/** "Try it": one search with the values on screen (`POST /admin/web-search/test`), saved or not. */
+private val WebSearchTry =
+    FC<WebSearchTryProps>("AdminSettingsWebSearchTry") { props ->
+        val form = props.form
+        val (query, setQuery) = useState("")
+        val (busy, setBusy) = useState(false)
+        val (result, setResult) = useState<WebSearchTestResult?>(null)
+        val (problem, setProblem) = useState<ApiProblem?>(null)
+
+        fun run() {
+            if (query.isBlank() || busy) return
+            setBusy(true)
+            setProblem(null)
+            setResult(null)
+            AppScope.launch {
+                try {
+                    val unsaved = form.unsavedPatch(WEB_SEARCH_SECRETS)
+                    val body =
+                        JsonObject(
+                            buildMap {
+                                put("query", JsonPrimitive(query.trim()))
+                                if (unsaved.isNotEmpty()) put("settings", unsaved)
+                            },
+                        )
+                    setResult(postJson(WebSearchTestResult.serializer(), "/api/v1/admin/web-search/test", body))
+                } catch (e: ApiProblem) {
+                    setProblem(e)
+                }
+                setBusy(false)
+            }
+        }
+
+        div {
+            className = cx("admin-settings-try")
+            asDynamic()["data-testid"] = "as-web-try"
+            div {
+                className = cx("admin-settings-try-row")
+                TextField {
+                    label = t("admin-settings.web.try", "Try a search")
+                    value = query
+                    inputId = "as-web-try-query"
+                    placeholder = t("admin-settings.web.try-placeholder", "What to search for")
+                    autoComplete = "off"
+                    onChange = { setQuery(it) }
+                }
+                Button {
+                    variant = ButtonVariant.Secondary
+                    loading = busy
+                    disabled = query.isBlank()
+                    testId = "as-web-try-run"
+                    onClick = { run() }
+                    +t("admin-settings.web.try-run", "Search")
+                }
+            }
+            problemNotice(problem, "as-web-try-error")
+            result?.let { r ->
+                CheckResult {
+                    lines =
+                        listOf(
+                            CheckLine(
+                                r.engine?.value ?: "Provider",
+                                r.ok,
+                                if (r.ok) "${r.items.size} results, ${r.latencyMs} ms" else r.error?.message(),
+                            ),
+                        )
+                    testId = "as-web-try-result"
+                }
+                if (r.items.isNotEmpty()) {
+                    ol {
+                        className = cx("admin-settings-results")
+                        for (item in r.items.take(10)) {
+                            li {
+                                key = react.Key(item.url)
+                                a {
+                                    href = item.url
+                                    asDynamic().target = "_blank"
+                                    rel = "noopener noreferrer"
+                                    +item.title.ifBlank { item.url }
+                                }
+                                span {
+                                    className = cx("admin-settings-text")
+                                    +" ${item.url}"
+                                }
                             }
                         }
                     }
                 }
-            }
-            Section {
-                title = t("admin-settings.web.results", "Results")
-                FieldGrid {
-                    numberInput(form, web("WEB_SEARCH_RESULT_COUNT"), "Results per search")
-                    numberInput(form, web("WEB_SEARCH_CONCURRENT_REQUESTS"), "Parallel searches", hint = "0 = no limit.")
-                }
-                listInput(
-                    form,
-                    web("WEB_SEARCH_DOMAIN_FILTER_LIST"),
-                    "Only these domains",
-                    hint = "Comma-separated. Start one with ! to exclude it. Empty searches everywhere.",
-                    placeholder = "wikipedia.org, !example.com",
-                )
-                toggleRow(
-                    form,
-                    web("BYPASS_WEB_SEARCH_EMBEDDING_AND_RETRIEVAL"),
-                    "Give pages to the model whole",
-                    "Skip splitting and searching the fetched pages.",
-                )
-                toggleRow(form, web("BYPASS_WEB_SEARCH_WEB_LOADER"), "Use search snippets only", "Don't fetch the result pages.")
-                toggleRow(
-                    form,
-                    web("ENABLE_WEB_SEARCH_CONFIRMATION"),
-                    "Ask before searching",
-                    "People confirm before their query is sent to the provider.",
-                )
             }
         }
     }

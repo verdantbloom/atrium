@@ -1,14 +1,13 @@
 package atrium.features.adminconnectionsmodels
 
-import atrium.core.api.ApiError
-import atrium.core.config.Config
-import atrium.core.config.Models
+import atrium.core.realtime.Realtime
+import atrium.core.realtime.RealtimeEvents
+import atrium.core.server.ApiProblem
 import atrium.core.ui.Notice
 import atrium.core.ui.NoticeKind
 import atrium.core.ui.Toggle
 import atrium.core.ui.cx
 import atrium.core.ui.id
-import kotlinx.coroutines.delay
 import react.FC
 import react.Props
 import react.PropsWithChildren
@@ -16,24 +15,65 @@ import react.dom.html.ReactHTML.div
 import react.dom.html.ReactHTML.h2
 import react.dom.html.ReactHTML.p
 import react.dom.html.ReactHTML.span
-import react.useEffectOnce
-import web.dom.ElementId
-import web.dom.document
+import react.useEffect
+import react.useState
 
 /** Prefix of every class and test id of this feature. */
 internal const val P = "admin-connections-models"
 
+/** What the server shows instead of a stored secret (an API key); sending it back keeps the stored value. */
+internal const val MASK = "********"
+
+/** The server refuses non-admins on every endpoint of these pages (403), or the item is gone (404). */
+internal fun isDenied(e: ApiProblem) = e.status == 401 || e.status == 403
+
 /**
- * Reload what the rest of the app shows from these settings: the model list behind every model picker (re-reading
- * the connections) and `/api/config` (default models for new chats).
+ * A failure in our words: the problem's own text (with the field problems), or the message of anything else. A
+ * `412 version_mismatch` means someone else saved first.
  */
-internal suspend fun refreshAppModels(config: Boolean = false) {
-    runCatching { Models.load(refresh = true) }
-    if (config) runCatching { Config.load() }
+internal fun problemText(e: Throwable): String {
+    if (e !is ApiProblem) return e.message?.takeIf { it.isNotBlank() } ?: "Something went wrong."
+    return when {
+        e.code == ApiProblem.VERSION_MISMATCH -> {
+            "Someone else changed this while you were editing. Close it and open it again to see their changes."
+        }
+
+        e.code == ApiProblem.PERMISSION_DENIED || e.status == 403 -> {
+            "Only admins can change this."
+        }
+
+        e.code == ApiProblem.NOT_FOUND -> {
+            "It isn't there any more. Someone may have removed it."
+        }
+
+        e.errors.isNotEmpty() && e.code == ApiProblem.VALIDATION_FAILED -> {
+            e.errors.joinToString(" ") { "${it.field}: ${it.message}" }
+        }
+
+        else -> {
+            e.text
+        }
+    }
 }
 
-/** The server answers non-admins with 401/403 on every endpoint here. */
-internal fun isDenied(e: ApiError) = e.status == 401 || e.status == 403
+/**
+ * A counter that grows on every `models.changed` event and after a realtime reconnect (events are not replayed),
+ * so pages can put it in their load effect's dependencies and show what the server has now.
+ */
+internal fun useModelsChanged(): Int {
+    val (n, setN) = useState(0)
+    useEffect(Unit) {
+        val off = Realtime.on(RealtimeEvents.ModelsChanged) { _, _ -> setN { it + 1 } }
+        val off2 = Realtime.onReconnect { setN { it + 1 } }
+        try {
+            kotlinx.coroutines.awaitCancellation()
+        } finally {
+            off()
+            off2()
+        }
+    }
+    return n
+}
 
 internal external interface SectionHeadProps : PropsWithChildren {
     var title: String
@@ -99,7 +139,7 @@ internal val SwitchRow =
 
 internal external interface LoadErrorProps : Props {
     var what: String
-    var error: ApiError
+    var error: ApiProblem
 }
 
 /** "Couldn't load …", or the admins-only message for a permission error. */
@@ -111,7 +151,7 @@ internal val LoadError =
                 if (isDenied(props.error)) {
                     "Only admins can change ${props.what}. Ask an admin if something needs to change."
                 } else {
-                    "Couldn't load ${props.what}: ${props.error.detail}"
+                    "Couldn't load ${props.what}: ${props.error.text}"
                 }
             )
         }

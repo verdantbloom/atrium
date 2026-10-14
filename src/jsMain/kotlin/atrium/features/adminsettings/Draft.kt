@@ -76,12 +76,6 @@ fun parseList(text: String): List<String> =
 /** A JSON array of strings. */
 fun stringArray(items: List<String>): JsonArray = JsonArray(items.map { JsonPrimitive(it) })
 
-/** The top-level keys whose values differ between [a] and [b]. */
-fun changedKeys(
-    a: JsonObject,
-    b: JsonObject,
-): Set<String> = (a.keys + b.keys).filterTo(LinkedHashSet()) { a[it] != b[it] }
-
 /**
  * How a number field is checked and sent. Fields hold the typed text while editing; [normalize] turns it into a JSON
  * number (or null / `""` when the field may be empty) before saving.
@@ -174,31 +168,6 @@ fun isDirty(
 
 // ---- field checks (messages are shown under the field) ----------------------------------------------------------
 
-/** The server's `JWT_EXPIRES_IN` pattern: `-1`, `0` or a number with a unit (`ms`, `s`, `m`, `h`, `d`, `w`). */
-private val JWT_EXPIRY = Regex("""^(-1|0|-?\d+(\.\d+)?(ms|s|m|h|d|w))$""")
-
-/** The server ignores (doesn't store) an expiry in any other shape, so it is checked here. */
-fun checkJwtExpiry(text: String): String? =
-    if (JWT_EXPIRY.matches(text.trim())) null else "Use a number and a unit, like 4w, 12h or 30m. -1 or 0 means no expiry."
-
-/** A short human reading of a valid expiry (`4w` → "4 weeks"). */
-fun describeJwtExpiry(text: String): String? {
-    val t = text.trim()
-    if (t == "-1" || t == "0") return "Sign-ins never expire."
-    val m = Regex("""^(\d+(\.\d+)?)(ms|s|m|h|d|w)$""").find(t) ?: return null
-    val n = m.groupValues[1]
-    val unit =
-        when (m.groupValues[3]) {
-            "ms" -> "millisecond"
-            "s" -> "second"
-            "m" -> "minute"
-            "h" -> "hour"
-            "d" -> "day"
-            else -> "week"
-        }
-    return "Sign-ins last $n $unit${if (n == "1") "" else "s"}."
-}
-
 /** An `http://` or `https://` URL; [optional] allows an empty field. */
 fun checkUrl(
     text: String,
@@ -208,17 +177,6 @@ fun checkUrl(
     if (t.isEmpty()) return if (optional) null else "Enter a URL."
     val ok = Regex("""^https?://[^\s/?#]+[^\s]*$""").matches(t)
     return if (ok) null else "Enter a full URL starting with http:// or https://."
-}
-
-/** Image size as the server accepts it: `WIDTHxHEIGHT`, or `auto` for gpt-image models only. */
-fun checkImageSize(
-    size: String,
-    model: String,
-): String? {
-    val s = size.trim()
-    if (s.isEmpty()) return null
-    if (s == "auto") return if (model.startsWith("gpt-image")) null else "\"auto\" only works with gpt-image models."
-    return if (Regex("""^\d+x\d+$""").matches(s)) null else "Use width x height without spaces, like 512x512."
 }
 
 /** Chunk overlap must stay below the chunk size (both already valid numbers). */
@@ -231,5 +189,35 @@ fun checkOverlap(
     return if (o >= s) "Overlap must be smaller than the chunk size." else null
 }
 
-/** Accepted values for the default role of new accounts. */
-val USER_ROLES = listOf("pending", "user", "admin")
+/** [text] trimmed is at most [max] characters (and at least [min]); null when it is. */
+fun checkLength(
+    text: String,
+    label: String,
+    max: Int,
+    min: Int = 0,
+): String? {
+    val n = text.trim().length
+    return when {
+        n < min && min == 1 -> "$label is required."
+        n < min -> "$label needs at least $min characters."
+        n > max -> "$label can have at most $max characters (now $n)."
+        else -> null
+    }
+}
+
+/** An email address, or empty when [optional]. */
+fun checkEmail(
+    text: String,
+    optional: Boolean = true,
+): String? {
+    val t = text.trim()
+    if (t.isEmpty()) return if (optional) null else "Enter an email address."
+    return if (Regex("""^[^@\s]+@[^@\s]+\.[^@\s]+$""").matches(t)) null else "Enter an email address like name@example.com."
+}
+
+/** A BCP 47 language tag such as `en`, `de-CH` or `zh-Hant-TW`. */
+fun checkLocale(text: String): String? {
+    val t = text.trim()
+    if (t.isEmpty()) return "Enter a language tag, like en or de-CH."
+    return if (Regex("""^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*$""").matches(t)) null else "Use a language tag such as en, fr or de-CH."
+}

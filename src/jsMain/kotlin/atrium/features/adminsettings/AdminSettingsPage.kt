@@ -28,10 +28,13 @@ class SettingsSection(
 /** The page's own sections (general, sign-in, interface, ...); the service sections are in [KNOB_SECTIONS]. */
 val CORE_SECTIONS: List<SettingsSection> by lazy {
     listOf(
-        SettingsSection("general", "General", GeneralSection, listOf("signup", "jwt", "webhook", "sharing", "role"), order = 10),
-        SettingsSection("auth", "Authentication", AuthSection, listOf("ldap", "oauth", "sso", "trusted header"), order = 20),
-        SettingsSection("interface", "Interface", InterfaceSection, listOf("banners", "suggestions", "prompts"), order = 80),
-        SettingsSection("database", "Database", DatabaseSection, listOf("export", "import", "backup", "download"), order = 90),
+        SettingsSection("general", "General", GeneralSection, listOf("name", "url", "features", "language"), order = 10),
+        SettingsSection("auth", "Sign-in", AuthSection, listOf("signup", "ldap", "oauth", "sso", "trusted header", "sessions"), order = 20),
+        SettingsSection("interface", "Interface", InterfaceSection, listOf("suggestions", "prompts", "defaults"), order = 80),
+        SettingsSection("banners", "Banners", BannersSection, listOf("announcement", "maintenance", "notice"), order = 82),
+        SettingsSection("webhooks", "Webhooks", WebhooksSection, listOf("events", "deliveries", "signature"), order = 85),
+        SettingsSection("backup", "Backup", DatabaseSection, listOf("export", "import", "restore", "database", "download"), order = 90),
+        SettingsSection("audit", "Audit log", AuditSection, listOf("audit", "history", "who changed"), order = 95),
     )
 }
 

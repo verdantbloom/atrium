@@ -70,11 +70,29 @@ fun mergePatch(
     return JsonObject(out)
 }
 
-/** The server's field problems by field path (`embedding.apiKey`), first message per field. */
+/**
+ * The server's field problems by field path (`embedding.apiKey`), first message per field. List indexes are written
+ * as path segments (`promptSuggestions[2].title` → `promptSuggestions.2.title`) so they match [pathKey].
+ */
 fun ApiProblem.fieldErrors(): FieldErrors =
     buildMap {
-        for (e in errors) if (e.field !in this) put(e.field, e.message)
+        for (e in errors) {
+            val key = fieldPathKey(e.field)
+            if (key !in this) put(key, e.message)
+        }
     }
+
+/** A server field path in [pathKey] form: `a[0].b` → `a.0.b`. */
+fun fieldPathKey(field: String): String = field.replace(Regex("""\[(\d+)\]"""), ".$1").removePrefix(".")
+
+/** Who saved the section last and when (null for a section never saved). */
+fun JsonObject.sectionUpdatedAt(): String? = (this["updatedAt"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+
+fun JsonObject.sectionUpdatedBy(): String? =
+    ((this["updatedBy"] as? JsonObject)?.get("name") as? JsonPrimitive)
+        ?.takeIf {
+            it.isString
+        }?.content
 
 /** Section calls on the shared client (a section is addressed by its kebab-case name: `web-search`). */
 object SettingsApi {

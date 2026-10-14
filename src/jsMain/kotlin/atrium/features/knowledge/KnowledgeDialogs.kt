@@ -475,7 +475,7 @@ val AccessDialog =
                                         li {
                                             key = react.Key("${c.type}:${c.id}")
                                             button {
-                                                type = ButtonType.button
+                                                type = "button".unsafeCast<ButtonType>()
                                                 className = cx("knowledge-result")
                                                 asDynamic()["data-testid"] = "knowledge-access-candidate"
                                                 onClick = { add(c) }
