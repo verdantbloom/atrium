@@ -23,7 +23,7 @@
 .images-panel { min-width: 0; }
 .images-form { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
 .images-form .ui-field { margin: 0; min-width: 0; }
-.images-form-row { display: grid; grid-template-columns: minmax(0, 170px) minmax(0, 150px) minmax(0, 1fr); gap: var(--sp-3); align-items: start; }
+.images-form-row { display: grid; grid-template-columns: minmax(0, 230px) minmax(0, 150px) minmax(0, 1fr); gap: var(--sp-3); align-items: start; }
 .images-form-wide { min-width: 0; }
 .images-form-actions { display: flex; align-items: center; justify-content: flex-end; gap: var(--sp-3); }
 .images-hint--keys { margin-right: auto; }

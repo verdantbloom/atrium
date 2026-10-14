@@ -169,6 +169,8 @@ try {
     await waitFor(async () => /Choose the image to change first/.test(await page.$eval('[data-testid="images-form"]', (e) => e.textContent)), { what: 'the missing-image hint' });
     await (await page.$('[data-testid="images-file-input"]')).uploadFile(upload);
     await waitFor(() => loaded('.images-source-img'), { what: 'the chosen picture' });
+    // the picture is uploaded first (the preview shows at once): wait until it is stored
+    await waitFor(async () => /Uploaded picture/.test(await page.$eval('[data-testid="images-source"]', (e) => e.innerText)), { what: 'the upload done' });
     await page.click('[data-testid="images-submit"]');
     await waitFor(async () => (await page.$$eval(JOB, (els) => els[0]?.dataset.status)) === 'succeeded' && /Make the sea stormy/.test(await page.$eval(JOB, (e) => e.innerText)), {
       timeout: 30000,
