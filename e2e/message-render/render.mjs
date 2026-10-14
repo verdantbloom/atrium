@@ -314,6 +314,9 @@ try {
   });
 
   await s.step('the sources button lists every source; long passages expand', async () => {
+    // (The screenshots reloaded the page for the phone size and back: start from a settled page.)
+    await openChat(ids.rich);
+    await page.waitForSelector(`${body} [data-testid="mr-sources-all"]`, { visible: true });
     await page.click(`${body} [data-testid="mr-sources-all"]`);
     await page.waitForSelector('[data-testid="mr-sources-panel"]', { visible: true });
     const more = '[data-testid="mr-source"]:first-child .message-render-more';

@@ -484,6 +484,11 @@ try {
     await page.keyboard.press('Enter');
     await page.keyboard.up('Control');
     await page.waitForSelector('[data-testid="message-user"]', { visible: true });
+    await waitPath(s, /^\/c\/[0-9a-f-]{36}$/);
+    await waitFor(async () => (await page.$$eval('[data-testid="message-assistant"]', (els) => els.map((e) => e.dataset.status))).join() === 'completed', {
+      what: 'the reply',
+      timeout: 40000,
+    });
     await streamingDone();
     await seed.call('PATCH', '/api/v1/me/settings', { sendWithEnter: true }, ann);
   });
@@ -519,6 +524,12 @@ try {
     await typeIn('Hello from Robin');
     await page.keyboard.press('Enter');
     await page.waitForSelector('[data-testid="message-user"]', { visible: true });
+    await waitFor(() => sends.length === 1, { what: 'the send request' });
+    await waitPath(s, /^\/c\/[0-9a-f-]{36}$/);
+    await waitFor(async () => (await page.$$eval('[data-testid="message-assistant"]', (els) => els.map((e) => e.dataset.status))).join() === 'completed', {
+      what: 'the reply',
+      timeout: 40000,
+    });
     await streamingDone();
     if (JSON.stringify(sends[0]?.models) !== '["mock"]') throw new Error(`models ${JSON.stringify(sends[0]?.models)}`);
     await waitFor(async () => (await count('.ui-toast')) === 0, { timeout: 10000, what: 'toasts to go' });

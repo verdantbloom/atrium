@@ -54,6 +54,8 @@ try {
     await shots(s, SHOTS, 'tool-confirmation', { prepare: () => page.waitForSelector('[data-testid="tool-confirmation"]', { visible: true }) });
     await axe(s, 'tool-confirmation');
     await noSidewaysScroll(s, 'tool-confirmation');
+    await s.idle();
+    await page.waitForSelector('[data-testid="tool-confirmation"] [role="switch"]', { visible: true });
     await page.click('[data-testid="tool-confirmation"] .ui-toggle input, [data-testid="tool-confirmation"] [role="switch"]');
     await page.click('[data-testid="tool-allow"]');
     await waitFor(async () => !(await page.$('[data-testid="tool-confirmation"]')), { what: 'the question answered' });

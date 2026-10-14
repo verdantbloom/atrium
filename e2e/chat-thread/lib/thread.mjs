@@ -22,6 +22,8 @@ export const sel = {
 
 /** Type a message and send it (Enter on a desktop; the send button on a touch screen, where Enter adds a line). */
 export async function send(s, text, page = s.page) {
+  // A screenshot at the phone size reloads the page: let it finish booting before typing.
+  if (page === s.page) await s.idle(300);
   await page.waitForSelector(`${sel.input}:not([disabled])`, { visible: true });
   await page.click(sel.input);
   await page.type(sel.input, text);
