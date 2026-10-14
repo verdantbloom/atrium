@@ -1,4 +1,4 @@
-/* Feature "prompts-tools": Workspace → Prompts, Skills and Tools. Owned by the prompts-tools task.
+/* Feature "prompts-tools": Workspace › Prompts and Tools. Owned by the prompts-tools task.
    Every class is prefixed "prompts-tools-"; colours and spacing come from css/tokens.css. */
 
 /* ---- shared bits ---- */
@@ -98,9 +98,13 @@ a.prompts-tools-row-title:hover .prompts-tools-row-name { text-decoration: under
 .prompts-tools-access legend { padding: 0 6px; margin-left: -6px; }
 .prompts-tools-access-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .prompts-tools-access-row {
-  display: flex; align-items: center; gap: 10px; padding: 6px 8px; min-width: 0;
+  display: flex; flex-direction: column; gap: 4px; padding: 6px 8px; min-width: 0;
   border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel-solid);
 }
+.prompts-tools-access-row--error { border-color: var(--danger-line); }
+.prompts-tools-access-who { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.prompts-tools-access-level { font-size: var(--fs-sm); flex: none; }
+.prompts-tools-access-everyone { max-width: 420px; min-width: 0; }
 .prompts-tools-access-icon { display: inline-grid; place-items: center; width: 20px; height: 20px; color: var(--ink-2); flex: none; }
 .prompts-tools-access-name { flex: 1; font-size: var(--fs-md); color: var(--ink); }
 .prompts-tools-access-perm { flex: 0 0 132px; min-width: 0; }
@@ -134,9 +138,40 @@ a.prompts-tools-row-title:hover .prompts-tools-row-name { text-decoration: under
   font-family: var(--font); font-size: var(--fs-sm); color: var(--ink-2); background: var(--raise); border-radius: var(--radius-sm);
 }
 
-/* tool server dialog */
-.prompts-tools-server-form { padding-top: 4px; }
-.prompts-tools-dialog-foot { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--sp-2); }
+.prompts-tools-version--live { border-color: var(--ok-line); }
+
+/* messages */
+.prompts-tools-error { margin: 0; color: var(--danger); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.prompts-tools-banner { display: flex; align-items: flex-start; gap: var(--sp-2); margin: 0 0 var(--sp-4); min-width: 0; }
+.prompts-tools-banner > .ui-notice { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.prompts-tools-import-lines { margin: 6px 0 0; padding-left: 18px; font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.prompts-tools-conflict { display: flex; flex-direction: column; gap: var(--sp-2); margin: 0 0 var(--sp-4); min-width: 0; }
+.prompts-tools-footnote { margin-top: var(--sp-3); }
+.prompts-tools-row-error { margin: 0; color: var(--danger); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+
+/* tool server editor */
+.prompts-tools-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.prompts-tools-fieldset {
+  display: flex; flex-direction: column; gap: var(--sp-3); margin: 0; padding: 14px; min-width: 0;
+  border: 1px solid var(--line); border-radius: var(--radius); background: var(--card);
+}
+.prompts-tools-fieldset legend { padding: 0 6px; margin-left: -6px; }
+.prompts-tools-header-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto; gap: var(--sp-2); align-items: start; min-width: 0; }
+.prompts-tools-choices {
+  list-style: none; margin: 0; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; min-width: 0;
+  border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--raise); max-height: 280px; overflow-y: auto;
+}
+.prompts-tools-choices li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; font-size: var(--fs-sm); min-width: 0; }
+.prompts-tools-choices .prompts-tools-spec-name { flex: 1 1 160px; min-width: 0; }
+.prompts-tools-checkbox { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-2); cursor: pointer; }
+.prompts-tools-checkbox input { accent-color: var(--accent); width: 15px; height: 15px; margin: 0; }
+.prompts-tools-check-area:empty { display: none; }
+.prompts-tools-check { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
+.prompts-tools-check .ui-notice { overflow-wrap: anywhere; }
+.prompts-tools-skipped { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.prompts-tools-skipped .prompts-tools-label { margin: 0; }
+.prompts-tools-check-tools summary { cursor: pointer; color: var(--ink-2); font-size: var(--fs-sm); margin-bottom: 6px; }
+.prompts-tools-spec-desc { flex-basis: 100%; }
 
 @media (max-width: 760px) {
   .prompts-tools-grid, .prompts-tools-access-add { grid-template-columns: minmax(0, 1fr); }
@@ -145,4 +180,7 @@ a.prompts-tools-row-title:hover .prompts-tools-row-name { text-decoration: under
   .prompts-tools-row-actions { margin-left: 0; }
   .prompts-tools-access-perm { flex-basis: 112px; }
   .prompts-tools-version-head .prompts-tools-muted { margin-left: 0; flex-basis: 100%; }
+  .prompts-tools-header-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .prompts-tools-header-row > :nth-child(2) { grid-column: 1; grid-row: 2; }
+  .prompts-tools-header-row > :nth-child(3) { grid-column: 2; grid-row: 1; }
 }
