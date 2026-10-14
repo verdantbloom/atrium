@@ -84,18 +84,31 @@ val KnowledgeDetailPage =
         val syncInput = useRef<HTMLInputElement>(null)
         val (pickerKey, setPickerKey) = useState(0)
 
+        // Whether this page showed the base already: a 404 then means access was taken away (a deletion is told
+        // apart by `knowledge.deleted`, which arrives first).
+        val shownOnce = useRef(false)
+
         suspend fun load() {
             try {
                 setKb(Server.knowledge.getKnowledgeBase(id))
+                shownOnce.current = true
                 setGone(null)
             } catch (e: ApiProblem) {
-                setGone(if (e.isNotFound) Unavailable.Missing else Unavailable.Failed(KnowledgeLogic.message(e)))
+                setGone { was ->
+                    when {
+                        !e.isNotFound -> Unavailable.Failed(KnowledgeLogic.message(e))
+                        was == Unavailable.Deleted -> was
+                        shownOnce.current == true -> Unavailable.Revoked
+                        else -> Unavailable.Missing
+                    }
+                }
             }
         }
 
         useEffect(id, attempt) {
             setKb(null)
             setGone(null)
+            shownOnce.current = false
             load()
         }
 
