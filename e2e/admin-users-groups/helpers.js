@@ -43,7 +43,10 @@ export async function switchState(s, scope, name) {
 export async function setSwitch(s, scope, name, on) {
   await waitFor(async () => (await (await findSwitch(s, scope, name)).evaluate((b) => !!b)), { what: `switch ${name}` });
   if ((await switchState(s, scope, name)) === on) return;
-  await (await findSwitch(s, scope, name)).click();
+  // a switch is disabled while the page saves something else
+  await waitFor(async () => (await (await findSwitch(s, scope, name)).evaluate((b) => b.getAttribute('aria-disabled') !== 'true')), { what: `switch ${name} enabled` });
+  // the element's own click(): a toast may sit over the switch
+  await (await findSwitch(s, scope, name)).evaluate((b) => b.click());
   await waitFor(async () => (await switchState(s, scope, name)) === on, { what: `switch ${name} = ${on}` });
 }
 
