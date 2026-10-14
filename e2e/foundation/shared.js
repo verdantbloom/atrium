@@ -25,5 +25,7 @@ export const lastReply = (page) =>
     const all = document.querySelectorAll('[data-testid="message-assistant"]');
     const el = all[all.length - 1];
     if (!el) return null;
-    return { status: el.dataset.status, text: el.querySelector('[data-testid="message-text"]')?.textContent || '', count: all.length };
+    // The default message view's text, or the message-render feature's body when that feature is mounted.
+    const body = el.querySelector('[data-testid="message-text"]') || el.querySelector('[data-testid="message-render"]');
+    return { status: el.dataset.status, text: (body?.textContent || '').trim(), count: all.length };
   });

@@ -204,18 +204,7 @@ class SwitchesTest {
 }
 
 class ToolsTest {
-    private val catalog =
-        ServerJson.decodeFromString(
-            ToolCatalog.serializer(),
-            """{"items":[
-              {"id":"builtin:web_search","type":"builtin","name":"Search the web","description":null,"toolServerId":null,"serverKind":null,"gates":{"feature":"web_search","permission":"features.web_search","capability":null},"available":false,"unavailableReason":"feature_disabled","needsSignIn":false,"confirm":false,"toolCount":null},
-              {"id":"builtin:note_create","type":"builtin","name":"Create a note","description":"Writes a note","toolServerId":null,"serverKind":null,"gates":{"feature":"notes","permission":"features.notes","capability":null},"available":true,"unavailableReason":null,"needsSignIn":false,"confirm":true,"toolCount":null},
-              {"id":"builtin:calendar_list_events","type":"builtin","name":"Calendar","description":null,"toolServerId":null,"serverKind":null,"gates":{"feature":"calendar","permission":"features.calendar","capability":null},"available":false,"unavailableReason":"permission_denied","needsSignIn":false,"confirm":false,"toolCount":null},
-              {"id":"builtin:image_generate","type":"builtin","name":"Create images","description":null,"toolServerId":null,"serverKind":null,"gates":{"feature":"image_generation","permission":null,"capability":null},"available":true,"unavailableReason":null,"needsSignIn":false,"confirm":false,"toolCount":null},
-              {"id":"server:s1","type":"server","name":"Stamp office","description":"Stamps","toolServerId":"s1","serverKind":"openapi","gates":{"feature":null,"permission":null,"capability":null},"available":true,"unavailableReason":null,"needsSignIn":false,"confirm":true,"toolCount":1},
-              {"id":"server:s1/stamp","type":"server_tool","name":"stamp","description":null,"toolServerId":"s1","serverKind":"openapi","gates":{"feature":null,"permission":null,"capability":null},"available":true,"unavailableReason":null,"needsSignIn":false,"confirm":true,"toolCount":null}
-            ]}""",
-        ).items
+    private val catalog = ServerJson.decodeFromString(ToolCatalog.serializer(), TOOL_CATALOG).items
 
     @Test
     fun onlyToolsTheUserTurnsOnThemselves() {
@@ -289,3 +278,13 @@ class FilesTest {
         assertFalse(Attachments.reading(listOf(a), emptyMap()))
     }
 }
+
+private const val TOOL_CATALOG =
+    """{"items":[
+              {"id":"builtin:web_search","type":"builtin","name":"Search the web","description":null,"toolServerId":null,"serverKind":null,"gates":{"feature":"web_search","permission":"features.web_search","capability":null},"available":false,"unavailableReason":"feature_disabled","needsSignIn":false,"confirm":false,"toolCount":null},
+              {"id":"builtin:note_create","type":"builtin","name":"Create a note","description":"Writes a note","toolServerId":null,"serverKind":null,"gates":{"feature":"notes","permission":"features.notes","capability":null},"available":true,"unavailableReason":null,"needsSignIn":false,"confirm":true,"toolCount":null},
+              {"id":"builtin:calendar_list_events","type":"builtin","name":"Calendar","description":null,"toolServerId":null,"serverKind":null,"gates":{"feature":"calendar","permission":"features.calendar","capability":null},"available":false,"unavailableReason":"permission_denied","needsSignIn":false,"confirm":false,"toolCount":null},
+              {"id":"builtin:image_generate","type":"builtin","name":"Create images","description":null,"toolServerId":null,"serverKind":null,"gates":{"feature":"image_generation","permission":null,"capability":null},"available":true,"unavailableReason":null,"needsSignIn":false,"confirm":false,"toolCount":null},
+              {"id":"server:s1","type":"server","name":"Stamp office","description":"Stamps","toolServerId":"s1","serverKind":"openapi","gates":{"feature":null,"permission":null,"capability":null},"available":true,"unavailableReason":null,"needsSignIn":false,"confirm":true,"toolCount":1},
+              {"id":"server:s1/stamp","type":"server_tool","name":"stamp","description":null,"toolServerId":"s1","serverKind":"openapi","gates":{"feature":null,"permission":null,"capability":null},"available":true,"unavailableReason":null,"needsSignIn":false,"confirm":true,"toolCount":null}
+            ]}"""

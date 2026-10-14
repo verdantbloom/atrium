@@ -1,18 +1,17 @@
-// message-render: how stored replies look and behave. Chats are seeded through the API with the message shapes of
-// contract/streaming.md and contract/fixtures (output items, sources, statusHistory, errors), then opened in the UI.
+// message-render e2e (1/2): how stored replies look and behave. Chats are seeded through `POST /chats/import`
+// (`atrium.chats.v1`) with the reply shapes of Atrium API v1 (parts: reasoning, text, tool calls, code runs, files,
+// embeds; citations; status steps; errors), then opened in the UI: markdown with raw HTML neutralised, code (highlighted,
+// copy, download), math, progress lines, reasoning, citations and the sources panel, tool calls, code runs, generated
+// files and images, embeds, an error reply.
 //
-//   node atrium/e2e/message-render/render.mjs http://127.0.0.1:21220
+//   scripts/backend.sh 22420 start && node e2e/message-render/render.mjs http://127.0.0.1:22420
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { launch, signIn, shots, axe, noSidewaysScroll, finish, apiToken, api, waitFor, sleep } from '../lib.mjs';
+import { axe, finish, launch, noSidewaysScroll, seeder, shots, signIn, sleep, waitFor } from '../lib.mjs';
+import { SHOTS, importChat, reply } from '../chat-thread/lib/thread.mjs';
 
 const BASE = process.argv[2];
-// The server namespaces its code-interpreter output items; take the exact wire value from the recorded contract.
-const CODE_INTERPRETER = /"type": "([a-z_]+:code_interpreter)"/.exec(
-  fs.readFileSync(new URL('../../../contract/fixtures/pipeline-agentic/code-interpreter.json', import.meta.url), 'utf8'),
-)[1];
-const SHOTS = process.env.ATRIUM_SHOTS || new URL('../../../reports/atrium-message-render', import.meta.url).pathname;
 const s = await launch(BASE, { tag: 'message-render', out: SHOTS });
 const { page } = s;
 
@@ -58,138 +57,120 @@ const ANSWER = [
   `![Teal gradient](${PNG})`,
 ].join('\n');
 
+
 const LONG_PASSAGE =
   'Alpha particles are helium nuclei. They are stopped by paper. ' +
   'An alpha particle consists of two protons and two neutrons bound together, identical to a helium-4 nucleus. '.repeat(5);
 
-const SOURCES = [
-  {
-    source: { id: 'kb-physics', type: 'collection', name: 'Physics' },
-    document: [LONG_PASSAGE, 'Beta particles are electrons or positrons emitted by some nuclei.'],
-    metadata: [
-      { name: 'radiation.md', source: 'radiation.md', file_id: 'f1' },
-      { name: 'beta.md', source: 'beta.md', file_id: 'f2' },
-    ],
-    distances: [0.5062, 0.4967],
-  },
-  {
-    source: { name: 'particle guide', type: 'web_search', urls: ['https://example.org/particles'] },
-    document: ['Gamma rays are photons with high energy.'],
-    metadata: [{ title: 'Particle guide', source: 'https://example.org/particles' }],
-  },
+const T = '2026-10-01T09:00:00.000Z';
+const CITATIONS = [
+  { index: 1, sourceType: 'knowledge', sourceId: 'f1', title: 'radiation.md', url: null, fileId: null, knowledgeBaseId: null, snippets: [{ text: LONG_PASSAGE, score: 0.5062, page: null, location: 'Radiation > Alpha' }, { text: 'Alpha particles lose energy quickly.', score: 0.48, page: null, location: null }] },
+  { index: 2, sourceType: 'knowledge', sourceId: 'f2', title: 'beta.md', url: null, fileId: null, knowledgeBaseId: null, snippets: [{ text: 'Beta particles are electrons or positrons emitted by some nuclei.', score: 0.4967, page: 3, location: null }] },
+  { index: 3, sourceType: 'web', sourceId: 'https://example.org/particles', title: 'Particle guide', url: 'https://example.org/particles', fileId: null, knowledgeBaseId: null, snippets: [{ text: 'Gamma rays are photons with high energy.', score: null, page: null, location: null }] },
 ];
-
-const STATUS = [
-  { action: 'web_search', description: 'Searching the web', done: false },
-  { action: 'web_search_queries_generated', queries: ['alpha beta particles'], done: false },
+const STEPS = [
+  { id: 'q', kind: 'query_generation', text: '', done: true, error: false, hidden: false, queries: ['alpha beta particles'], links: [], count: null, startedAt: T, finishedAt: T },
+  { id: 'h', kind: 'other', text: 'internal', done: true, error: false, hidden: true, queries: [], links: [], count: null, startedAt: T, finishedAt: T },
   {
-    action: 'web_search',
-    description: 'Searched {{count}} sites',
-    urls: ['https://example.org/particles', 'https://example.net/radiation'],
-    items: [
-      { link: 'https://example.org/particles', title: 'Particle guide', snippet: 'Gamma rays are photons.' },
-      { link: 'https://example.net/radiation', title: 'Radiation basics', snippet: 'Alpha, beta, gamma.' },
-    ],
+    id: 'w',
+    kind: 'web_search',
+    text: 'Searched {{count}} sites',
     done: true,
+    error: false,
+    hidden: false,
+    queries: ['alpha beta particles'],
+    links: [
+      { url: 'https://example.org/particles', title: 'Particle guide' },
+      { url: 'https://example.net/radiation', title: 'Radiation basics' },
+    ],
+    count: 2,
+    startedAt: T,
+    finishedAt: T,
   },
 ];
+const USAGE = { inputTokens: 1200, outputTokens: 340, reasoningTokens: 80, cachedInputTokens: 0, estimated: false, modelCalls: 1, durationMs: 4200, timeToFirstTokenMs: 380 };
 
-const now = Math.floor(Date.now() / 1000);
-const msgText = (text, id) => ({ type: 'message', id, status: 'completed', role: 'assistant', content: [{ type: 'output_text', text }] });
-
-function chatBody(title, assistant, userText) {
-  return {
-    chat: {
-      title,
-      models: ['mock'],
-      history: {
-        currentId: 'a1',
-        messages: {
-          u1: { id: 'u1', parentId: null, childrenIds: ['a1'], role: 'user', content: userText, timestamp: now - 60, models: ['mock'] },
-          a1: { id: 'a1', parentId: 'u1', childrenIds: [], role: 'assistant', model: 'mock', modelIdx: 0, done: true, timestamp: now - 50, ...assistant },
-        },
-      },
-      messages: [],
-      tags: [],
-      files: [],
-      timestamp: Date.now(),
-    },
-  };
-}
-
-const RICH = chatBody(
-  'Rendering showcase',
-  {
-    content: ANSWER,
-    output: [
-      {
-        type: 'reasoning',
-        id: 'r_1',
-        status: 'completed',
-        start_tag: '<think>',
-        end_tag: '</think>',
-        attributes: { type: 'reasoning_content' },
-        content: [{ type: 'output_text', text: 'The user wants a **summary** of particle types. I will cite the knowledge base.' }],
-        summary: null,
-        started_at: now - 55,
-        ended_at: now - 51,
-        duration: 4,
-      },
-      msgText(ANSWER, 'msg_1'),
-    ],
-    sources: SOURCES,
-    statusHistory: STATUS,
-  },
-  'Summarise the particle notes',
-);
-
-const TOOLS = chatBody(
-  'Tools and code',
-  {
-    content: 'Paris is at **21 °C**. The half-life script printed `25.0%`.',
-    output: [
-      { type: 'function_call', id: 'call_w1', call_id: 'call_w1', name: 'get_weather', arguments: '{"city":"Paris","units":"c"}', status: 'completed' },
-      { type: 'function_call_output', id: 'fco_1', call_id: 'call_w1', output: [{ type: 'input_text', text: '{"city": "Paris", "temp": 21, "units": "c"}' }], status: 'completed' },
-      { type: 'function_call', id: 'c_fail', call_id: 'c_fail', name: 'failing', arguments: '{}', status: 'completed' },
-      { type: 'function_call_output', id: 'fco_2', call_id: 'c_fail', output: [{ type: 'input_text', text: 'boom' }], status: 'failed' },
-      {
-        type: CODE_INTERPRETER,
-        id: 'ci_1',
-        status: 'completed',
-        start_tag: '<code_interpreter>',
-        end_tag: '</code_interpreter>',
-        attributes: { type: 'code', lang: 'python' },
-        lang: 'python',
-        code: 'left = 100 * 0.5 ** (10 / 5)\nprint(f"{left}%")',
-        output: { stdout: '25.0%\n', stderr: '', result: null },
-        started_at: now - 54,
-        ended_at: now - 52,
-        duration: 2,
-      },
-      msgText('Paris is at **21 °C**. The half-life script printed `25.0%`.', 'msg_2'),
-    ],
-  },
-  'Weather in Paris, then run the half-life script',
-);
-
-const ERRORED = chatBody(
-  'Error reply',
-  { content: '', error: { content: 'The model provider is rate limiting requests (429). Try again in a minute.' } },
-  'Hello?',
-);
-
-let token;
-const ids = {};
 let err;
+const ids = {};
 try {
-  await s.step('seed chats through the API', async () => {
-    token = await apiToken(BASE);
-    for (const [k, body] of Object.entries({ rich: RICH, tools: TOOLS, error: ERRORED })) {
-      ids[k] = (await api(BASE, token, 'POST', '/api/v1/chats/new', body)).id;
-    }
+  const seed = await seeder(BASE);
+  await seed.shareModels();
+  const ann = await seed.user({ name: 'Ann Reader' });
+
+  await s.step('seed chats through the API (chat import)', async () => {
+    const png = await seed.file({ name: 'gradient.png', content: Buffer.from(PNG.split(',')[1], 'base64'), type: 'image/png', purpose: 'image_input' }, ann);
+    const csv = await seed.file({ name: 'results.csv', content: 'decay,rate\nalpha,4\n', type: 'text/csv' }, ann);
+    const ref = (f) => ({ id: f.id, name: f.name, mediaType: f.mediaType, sizeBytes: f.sizeBytes, contentUrl: `/api/v1/files/${f.id}/content` });
+    ids.rich = await importChat(seed, ann, {
+      title: 'Rendering showcase',
+      turns: [
+        [
+          'Summarise the particle notes',
+          reply({
+            content: ANSWER,
+            parts: [
+              { type: 'reasoning', text: 'The user wants a **summary** of particle types. I will cite the knowledge base.', durationMs: 4000, redacted: false },
+              { type: 'text', text: ANSWER },
+            ],
+            citations: CITATIONS,
+            statusSteps: STEPS,
+            usage: USAGE,
+          }),
+        ],
+      ],
+    });
+    const tool = (id, name, args, status, result) => ({ type: 'tool_call', id, toolId: `server:x/${name}`, name, displayName: name, arguments: args, status, result, startedAt: T, finishedAt: T });
+    ids.tools = await importChat(seed, ann, {
+      title: 'Tools and code',
+      turns: [
+        [
+          'Weather in Paris, then run the half-life script',
+          reply({
+            content: 'Paris is at **21 °C**. The half-life script printed `25.0%`.',
+            parts: [
+              tool('call_w1', 'get_weather', { city: 'Paris', units: 'c' }, 'succeeded', { text: '{"city": "Paris", "temp": 21, "units": "c"}', files: [], isError: false, truncated: false }),
+              tool('c_fail', 'failing', {}, 'failed', { text: 'boom', files: [], isError: true, truncated: false }),
+              tool('c_no', 'stamp', { text: 'x' }, 'denied', null),
+              {
+                type: 'code_execution',
+                id: 'ci_1',
+                language: 'python',
+                code: 'left = 100 * 0.5 ** (10 / 5)\nprint(f"{left}%")',
+                status: 'succeeded',
+                stdout: '25.0%\n',
+                stderr: '',
+                result: null,
+                files: [],
+                durationMs: 2000,
+                executedBy: 'jupyter',
+              },
+              { type: 'text', text: 'Paris is at **21 °C**. The half-life script printed `25.0%`.' },
+              { type: 'file', file: ref(png), origin: 'code' },
+              { type: 'file', file: ref(csv), origin: 'tool' },
+              { type: 'embed', title: 'Forecast card', url: null, html: '<p id="inside">Sunny all week</p>' },
+            ],
+          }),
+        ],
+      ],
+    });
+    ids.error = await importChat(seed, ann, {
+      title: 'Error reply',
+      turns: [
+        [
+          'Hello?',
+          reply({
+            content: '',
+            parts: [],
+            status: 'failed',
+            finishReason: 'error',
+            error: { type: 'about:blank', title: 'Upstream error', status: 502, code: 'upstream_error', detail: 'The model provider is rate limiting requests (429). Try again in a minute.', requestId: 'r1', errors: [] },
+          }),
+        ],
+      ],
+    });
   });
 
-  await s.step('sign in', () => signIn(s));
+  await s.step('sign in', () => signIn(s, ann));
 
   const openChat = async (id) => {
     await s.goto(`/c/${id}`, { waitFor: '[data-testid="message-render"]' });
@@ -276,7 +257,7 @@ try {
     if (!/Searched 2 sites/.test(status)) throw new Error(`status ${status}`);
     await page.click(`${body} [data-testid="mr-status"] button`);
     const steps = await page.$$eval(`${body} .message-render-status-list > li`, (l) => l.map((x) => x.firstChild.textContent));
-    if (steps.join(' / ') !== 'Searching the web / Searching the web for “alpha beta particles” / Searched 2 sites') throw new Error(`steps ${steps}`);
+    if (steps.join(' / ') !== 'Searching for “alpha beta particles” / Searched 2 sites') throw new Error(`steps ${steps}`);
     const links = await page.$$eval(`${body} .message-render-status-links a`, (l) => l.map((a) => [a.href, a.target, a.rel].join(' ')));
     if (links.length !== 2 || !links.every((l) => / _blank noopener noreferrer$/.test(l))) throw new Error(`status links ${links}`);
 
@@ -341,7 +322,7 @@ try {
     const after = await page.$eval('[data-testid="mr-source"]:first-child .message-render-passage-text', (p) => p.textContent.length);
     if (!(after > before)) throw new Error(`passage did not expand ${before} → ${after}`);
     const score = await page.$eval('[data-testid="mr-source"]:first-child .message-render-passage-foot', (e) => e.textContent);
-    if (!/Relevance 0\.51/.test(score)) throw new Error(`score ${score}`);
+    if (!/Relevance 0\.51/.test(score) || !/Radiation > Alpha/.test(score)) throw new Error(`passage foot ${score}`);
     await page.click('[data-testid="mr-sources-panel"] [aria-label="Close"]');
     await waitFor(async () => !(await page.$('[data-testid="mr-sources-panel"]')), { what: 'panel closed' });
   });
@@ -349,7 +330,7 @@ try {
   await s.step('tool calls and a code run', async () => {
     await openChat(ids.tools);
     const tools = await page.$$eval(`${body} [data-testid="mr-tool"]`, (l) => l.map((t) => [t.dataset.state, t.querySelector('button').textContent].join(':')));
-    if (tools.join('|') !== 'done:Used get_weather|error:failing failed') throw new Error(`tools ${tools}`);
+    if (tools.join('|') !== 'succeeded:Used get_weather|failed:failing failed|denied:stamp was declined') throw new Error(`tools ${tools}`);
     await page.click(`${body} [data-testid="mr-tool"] button`);
     const io = await page.$eval(`${body} [data-testid="mr-tool"] .message-render-block-body`, (e) => [...e.querySelectorAll('pre code')].map((c) => c.textContent));
     if (io.length !== 2 || !io[0].includes('"city": "Paris"') || !io[1].includes('"temp": 21')) throw new Error(`tool io ${JSON.stringify(io)}`);
@@ -364,6 +345,12 @@ try {
     }
     const text = await page.$eval(`${body} > .message-render-md strong`, (e) => e.textContent);
     if (text !== '21 °C') throw new Error(`answer ${text}`);
+    // Generated files: the image inline (it opens in a new tab), the document as a download chip.
+    await waitFor(() => page.$eval(`${body} [data-testid="mr-images"] img`, (i) => i.complete && i.naturalWidth === 120), { what: 'the generated image' });
+    const chip = await page.$eval(`${body} [data-testid="mr-file"]`, (a) => [a.textContent, a.getAttribute('download'), /^\/api\/v1\/files\/[^/]+\/content$/.test(a.getAttribute('href'))].join('|'));
+    if (!/^results\.csv/.test(chip) || !chip.endsWith('|results.csv|true')) throw new Error(`file chip ${chip}`);
+    const frame = await page.$eval(`${body} iframe.message-render-embed`, (f) => [f.getAttribute('sandbox'), f.title, f.getAttribute('srcdoc')].join('|'));
+    if (frame !== 'allow-scripts allow-popups|Forecast card|<p id="inside">Sunny all week</p>') throw new Error(`embed ${frame}`);
     await shots(s, SHOTS, 'tools-code', {
       prepare: async () => {
         await page.waitForSelector(`${body} [data-testid="mr-tool"]`);

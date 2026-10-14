@@ -5,6 +5,7 @@ import atrium.core.conversation.Draft
 import atrium.core.runs.RecordedStreams
 import atrium.core.runs.RunReducer
 import atrium.core.runs.RunView
+import atrium.core.server.Chat
 import atrium.core.server.ChatThread
 import atrium.core.server.FinishReason
 import atrium.core.server.Message
@@ -73,7 +74,8 @@ class MergeRunTest {
         val first = s.messages.last().content
         s = ThreadLogic.mergeRun(s, late)
         assertEquals(2, s.messages.size)
-        assertTrue(s.messages.last().content.startsWith(first) && s.messages.last().content.length > first.length)
+        val grown = s.messages.last().content
+        assertTrue(grown.startsWith(first) && grown.length > first.length)
         assertTrue(s.isStreaming)
         assertEquals(setOf(late.replyIds.single()), s.streamingIds)
     }
@@ -131,7 +133,7 @@ class MergeRunTest {
     @Test
     fun aGeneratedTitleReachesTheChat() {
         val view = play(RecordedStreams.basic)
-        val chat = ServerJson.decodeFromString(atrium.core.server.Chat.serializer(), CHAT)
+        val chat = ServerJson.decodeFromString(Chat.serializer(), CHAT)
         val s = ThreadLogic.mergeRun(ConversationState(chat = chat, messages = listOf(view.userMessage!!)), view)
         assertEquals("Hello there", s.title)
     }

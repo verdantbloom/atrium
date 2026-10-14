@@ -42,7 +42,8 @@ val ConversationState.writingIds: Set<String>
 val ConversationState.writing: Boolean
     get() =
         runs.values.any { r ->
-            !r.finished && (r.replyIds.isEmpty() || r.messages.any { it.status == MessageStatus.Pending || it.status == MessageStatus.Streaming })
+            !r.finished &&
+                (r.replyIds.isEmpty() || r.messages.any { it.status == MessageStatus.Pending || it.status == MessageStatus.Streaming })
         }
 
 object ThreadLogic {

@@ -5,8 +5,9 @@
 #
 #   scripts/pyodide.sh fetch          download the pinned core package into .tools/pyodide/<version>/ (checked against
 #                                     the registry's sha512) and point .tools/pyodide/current at it
-#   scripts/pyodide.sh link [dir]     serve it from a frontend build: <dir>/pyodide -> .tools/pyodide/current
-#                                     (default dir: build/dist/js/productionExecutable)
+#   scripts/pyodide.sh link [dir]     serve it from a frontend build: a hard-linked copy in <dir>/pyodide/ (default dir:
+#                                     build/dist/js/productionExecutable). Not a symlink: a rebuild empties <dir>, and
+#                                     would delete the copy in .tools through a symlink.
 #   scripts/pyodide.sh path           print the directory of the current copy (empty and exit 1 when missing)
 #
 # The npm package is Pyodide's core (interpreter and standard library, ~14 MB). Packages such as numpy or matplotlib
@@ -51,8 +52,13 @@ link() {
 	local dir="${1:-$ATRIUM/build/dist/js/productionExecutable}"
 	[ -f "$TOOLS/current/pyodide.mjs" ] || { echo "pyodide.sh: no Pyodide yet; run scripts/pyodide.sh fetch" >&2; exit 1; }
 	[ -d "$dir" ] || { echo "pyodide.sh: no frontend build at $dir" >&2; exit 1; }
-	ln -sfn "$(cd "$TOOLS/current" && pwd -P)" "$dir/pyodide"
-	echo "pyodide.sh: $dir/pyodide -> $(readlink "$dir/pyodide")" >&2
+	local src
+	src="$(cd "$TOOLS/current" && pwd -P)"
+	[ -L "$dir/pyodide" ] && rm "$dir/pyodide"
+	rm -rf "$dir/pyodide"
+	mkdir -p "$dir/pyodide"
+	cp -l "$src"/* "$dir/pyodide/" 2>/dev/null || cp "$src"/* "$dir/pyodide/"
+	echo "pyodide.sh: $dir/pyodide/ has Pyodide $(basename "$src")" >&2
 }
 
 case "${1:-fetch}" in

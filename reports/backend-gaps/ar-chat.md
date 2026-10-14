@@ -17,3 +17,20 @@ built from atrium-server `main`), started by `scripts/backend.sh` with `owc mock
   spec files disagree; the client follows chats.md (the only way to ask the first question again).
 - **Test:** `e2e/chat-thread/1-thread.mjs`, step "a new version of the first question" — marked
   `// BACKEND-GAP ar-chat-1` and skipped. RUN-47 (a new version of a later question) is tested and passes.
+
+## ar-chat-2: knowledge-base and note attachments come back without their name
+
+- **Endpoints:** `POST /api/v1/chats/{chatId}/messages` (the `userMessage` in the answer and in `run.created`),
+  `GET /api/v1/chats/{chatId}/thread`.
+- **Request:** a send with `"attachments":[{"type":"knowledge_base","knowledgeBaseId":"<kb>"},
+  {"type":"note","noteId":"<note>"},{"type":"file","fileId":"<file>"}]` (the knowledge base is named "Handbook", the
+  note "N").
+- **Expected:** `KnowledgeAttachment.name` and `NoteAttachment.title` are `readOnly` fields of the response
+  (`spec/openapi.yaml`, components `KnowledgeAttachment`, `NoteAttachment`), filled by the server like
+  `FileAttachment.name` (which it does fill), so a question shows what was attached ("Handbook", "N").
+- **Actual:** `200`/`201` with `{"type":"knowledge_base","knowledgeBaseId":"…","deleted":false}` and
+  `{"type":"note","noteId":"…"}`: no `name`, no `title` (the file attachment has its `name`). The question's chips
+  can only say "Knowledge" / "Note".
+- **Test:** `e2e/composer/composer.mjs`, step "send with files, knowledge, Run code and a tool", the check of the
+  knowledge base's name on the sent question — marked `// BACKEND-GAP ar-chat-2` and skipped (the rest of the step
+  runs).
