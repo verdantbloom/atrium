@@ -58,7 +58,7 @@ private sealed interface Loaded {
  */
 val SharedChatPage =
     FC<RouteProps>("SharedChatPage") { props ->
-        val token = props.params["token"].orEmpty()
+        val token = props.params["id"].orEmpty()
         val auth = useStore(Auth)
         val signedIn = auth.status == AuthStatus.SignedIn
         val settled = auth.status != AuthStatus.Unknown

@@ -25,7 +25,7 @@ object ShareFeature : Feature {
 
     override val routes =
         listOf(
-            RouteDef("/s/:token", "Shared chat", SharedChatPage, access = Access.Public, layout = Layout.Bare, inPalette = false),
+            RouteDef("/s/:id", "Shared chat", SharedChatPage, access = Access.Public, layout = Layout.Bare, inPalette = false),
         )
 
     override val settingsTabs =

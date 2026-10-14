@@ -443,7 +443,19 @@ object SidebarStore : Store<SidebarState>(SidebarState(sort = ChatSort.parse(loc
                 pinned = s.pinned.copy(items = s.pinned.items.map { if (it.id == chat.id) it.copy(projectId = projectId) else it }),
                 chats =
                     if (projectId != null || !s.projectsEnabled) {
-                        s.chats.copy(items = s.chats.items.map { if (it.id == chat.id) it.copy(projectId = projectId) else it }.filter { SidebarLogic.inChats(it, s.projectsEnabled) })
+                        s.chats.copy(
+                            items =
+                                s.chats.items
+                                    .map {
+                                        if (it.id ==
+                                            chat.id
+                                        ) {
+                                            it.copy(projectId = projectId)
+                                        } else {
+                                            it
+                                        }
+                                    }.filter { SidebarLogic.inChats(it, s.projectsEnabled) },
+                        )
                     } else {
                         s.chats
                     },

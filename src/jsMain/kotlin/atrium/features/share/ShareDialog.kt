@@ -334,13 +334,15 @@ val ShareDialog =
                         } else {
                             LinkBox { this.link = link }
                             if (link.effectiveAudience != link.audience) {
-                                Notice {
-                                    kind = NoticeKind.Warn
+                                div {
                                     asDynamic()["data-testid"] = "share-narrowed"
-                                    +(
-                                        "Your account can no longer share this widely. The link works for " +
-                                            "“${Audience.of(link.effectiveAudience).label.lowercase()}” until that is allowed again."
-                                    )
+                                    Notice {
+                                        kind = NoticeKind.Warn
+                                        +(
+                                            "Your account can no longer share this widely. The link works for " +
+                                                "“${Audience.of(link.effectiveAudience).label.lowercase()}” until that is allowed again."
+                                        )
+                                    }
                                 }
                             }
                             AccessEditor {
@@ -414,10 +416,12 @@ private val LinkBox =
                 +"${Format.dateTime(Format.epochSeconds(l.snapshotAt))}. Update the link to include newer messages."
             }
             if (l.expired) {
-                Notice {
-                    kind = NoticeKind.Warn
+                div {
                     asDynamic()["data-testid"] = "share-expired"
-                    +"This link has expired. Choose a new expiry to open it again."
+                    Notice {
+                        kind = NoticeKind.Warn
+                        +"This link has expired. Choose a new expiry to open it again."
+                    }
                 }
             }
         }

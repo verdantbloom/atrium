@@ -126,8 +126,10 @@ class SidebarStoreTest {
             assertTrue(s.chats.hasMore)
             assertEquals(2, s.archivedCount)
             assertFalse(s.projectsEnabled, "no signed-in user: no projects")
-            val first = requests.first { it.startsWith("GET /api/v1/chats?") && "projectId=none" in it }
-            assertTrue("pinned=false" in first && "archived=false" in first && "sort=-updatedAt" in first, first)
+            val first = requests.first { it.startsWith("GET /api/v1/chats?") && "pinned=false" in it }
+            assertTrue("archived=false" in first && "sort=-updatedAt" in first, first)
+            // Projects are off (no signed-in user): the Chats section lists project chats too.
+            assertFalse("projectId" in first, first)
             SidebarStore.loadMore()
             until("page 2") { SidebarStore.value.chats.items.size == 120 && !SidebarStore.value.chats.loading }
             assertTrue(requests.any { "cursor=60" in it })
@@ -155,7 +157,7 @@ class SidebarStoreTest {
             until("reload") { requests.any { it.startsWith("GET /api/v1/chats/stats") } }
             delay(50)
             assertEquals(120, SidebarStore.value.chats.items.size)
-            assertEquals(2, requests.count { it.startsWith("GET /api/v1/chats?") && "projectId=none" in it })
+            assertEquals(2, requests.count { it.startsWith("GET /api/v1/chats?") && "pinned=false" in it })
         }
 
     @Test
