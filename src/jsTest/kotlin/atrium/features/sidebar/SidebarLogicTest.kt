@@ -1,28 +1,20 @@
 package atrium.features.sidebar
 
-import atrium.core.api.ApiError
-import atrium.core.api.ApiJson
-import atrium.core.api.ChatListItem
-import atrium.core.api.FolderListItem
-import kotlinx.serialization.builtins.ListSerializer
+import atrium.core.server.ApiProblem
+import atrium.core.server.ChatPage
+import atrium.core.server.ChatSearchSnippetHighlightsItem
+import atrium.core.server.FieldError
+import atrium.core.server.ServerJson
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlin.js.Date
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
-
-private fun chat(
-    id: String,
-    updated: Long,
-    created: Long = updated,
-    title: String = id,
-) = ChatListItem(id = id, title = title, updatedAt = updated, createdAt = created)
-
-private fun folder(
-    id: String,
-    name: String,
-    parent: String? = null,
-) = FolderListItem(id = id, name = name, parentId = parent)
 
 class SidebarLogicTest {
     // Noon, so "hours ago" stays on the same calendar day.
@@ -33,139 +25,232 @@ class SidebarLogicTest {
 
     @Test
     fun mergeDropsRowsAlreadyListed() {
-        val merged = SidebarLogic.merge(listOf(chat("a", 3), chat("b", 2)), listOf(chat("b", 2), chat("c", 1)))
+        val merged = SidebarLogic.merge(listOf(summary("a"), summary("b")), listOf(summary("b"), summary("c")))
         assertEquals(listOf("a", "b", "c"), merged.map { it.id })
     }
 
     @Test
-    fun serverOrderIsKeptExceptForCreated() {
-        val rows = listOf(chat("a", 30, created = 1), chat("b", 20, created = 25), chat("c", 10, created = 5))
-        assertEquals(listOf("a", "b", "c"), SidebarLogic.order(rows, ChatSort.Updated).map { it.id })
-        assertEquals(listOf("a", "b", "c"), SidebarLogic.order(rows, ChatSort.Title).map { it.id })
-        assertEquals(listOf("b", "c", "a"), SidebarLogic.order(rows, ChatSort.Created).map { it.id })
+    fun sortsAreTheServerValues() {
+        assertEquals(listOf("-updatedAt", "-createdAt", "title"), ChatSort.entries.map { it.server })
+        assertEquals(ChatSort.Created, ChatSort.parse("created"))
+        assertEquals(ChatSort.Updated, ChatSort.parse("bogus"))
+        assertEquals(ChatSort.Updated, ChatSort.parse(null))
     }
 
     @Test
-    fun createdOrderWithRealTimestamps() {
+    fun timeGroupsFollowTheSortTime() {
         val rows =
             listOf(
-                chat("001", 1791830314, created = 1791830214),
-                chat("002", 1791828694, created = 1791828594),
-                chat("003", 1791823294, created = 1787503294),
-                chat("004", 1791736894, created = 1791736794),
-            )
-        assertEquals(listOf("001", "002", "004", "003"), SidebarLogic.order(rows, ChatSort.Created).map { it.id })
-    }
-
-    @Test
-    fun timeGroupsInOrder() {
-        val rows =
-            listOf(
-                chat("t1", nowS - 60),
-                chat("t2", nowS - 3600),
-                chat("y", daysAgo(1)),
-                chat("w", daysAgo(4)),
-                chat("m", daysAgo(20)),
-                chat("old", daysAgo(400)),
+                summary("a", updated = nowS - 60),
+                summary("b", updated = nowS - 3600),
+                summary("c", updated = daysAgo(1)),
+                summary("d", updated = daysAgo(3)),
+                summary("e", updated = daysAgo(20)),
             )
         val groups = SidebarLogic.group(rows, ChatSort.Updated, now)
-        assertEquals(listOf("Today", "Yesterday", "Previous 7 days", "Previous 30 days", "2025"), groups.map { it.label })
-        assertEquals(listOf("t1", "t2"), groups[0].chats.map { it.id })
-    }
-
-    @Test
-    fun createdGroupsUseCreationTime() {
-        val rows = listOf(chat("a", nowS, created = daysAgo(1)))
-        assertEquals(listOf("Yesterday"), SidebarLogic.group(rows, ChatSort.Created, now).map { it.label })
-        assertEquals(listOf("Today"), SidebarLogic.group(rows, ChatSort.Updated, now).map { it.label })
-    }
-
-    @Test
-    fun titleOrderHasNoTimeGroups() {
-        val groups = SidebarLogic.group(listOf(chat("a", nowS), chat("b", daysAgo(90))), ChatSort.Title, now)
-        assertEquals(1, groups.size)
-        assertEquals("", groups[0].label)
+        assertEquals(listOf("Today", "Yesterday", "Previous 7 days", "Previous 30 days"), groups.map { it.label })
+        assertEquals(listOf("a", "b"), groups[0].chats.map { it.id })
+        // Created order groups by creation time.
+        val created = SidebarLogic.group(listOf(summary("x", updated = nowS, created = daysAgo(2))), ChatSort.Created, now)
+        assertEquals("Previous 7 days", created.single().label)
+        // Title order: one group without a heading.
+        assertEquals(listOf(""), SidebarLogic.group(rows, ChatSort.Title, now).map { it.label })
         assertTrue(SidebarLogic.group(emptyList(), ChatSort.Updated, now).isEmpty())
     }
 
     @Test
-    fun treeNestsAndSortsByName() {
-        val folders = listOf(folder("w", "work"), folder("c", "Clients", "w"), folder("a", "Archive"), folder("x", "acme", "c"))
-        val tree = SidebarLogic.tree(folders)
-        assertEquals(listOf("Archive", "work"), tree.map { it.folder.name })
-        val work = tree[1]
-        assertEquals(listOf("Clients"), work.children.map { it.folder.name })
-        assertEquals(2, work.children[0].children[0].depth)
+    fun sectionsFollowRule8() {
+        val pinnedInProject = summary("p", pinned = true, projectId = "x")
+        assertTrue(SidebarLogic.inPinned(pinnedInProject))
+        assertTrue(SidebarLogic.inProject(pinnedInProject, "x"))
+        assertFalse(SidebarLogic.inChats(pinnedInProject))
+        assertTrue(SidebarLogic.inChats(summary("c")))
+        val archived = summary("a", archived = true, pinned = true)
+        assertFalse(SidebarLogic.inPinned(archived))
+        assertFalse(SidebarLogic.inChats(summary("a", archived = true)))
     }
 
     @Test
-    fun treeSurvivesMissingParentsAndLoops() {
-        val folders = listOf(folder("a", "A", "missing"), folder("b", "B", "c"), folder("c", "C", "b"))
-        val tree = SidebarLogic.tree(folders)
-        assertEquals(setOf("A", "B", "C"), tree.map { it.folder.name }.toSet())
+    fun chatUpdatedIsAppliedInPlace() {
+        val c = summary("a", updated = 100, lastRead = 100, tags = listOf("x"))
+        val changes =
+            JsonObject(
+                mapOf(
+                    "title" to JsonPrimitive("Trip"),
+                    "tags" to JsonArray(listOf(JsonPrimitive("Work"), JsonPrimitive("Home"))),
+                    "messageCount" to JsonPrimitive(4),
+                ),
+            )
+        val next = SidebarLogic.applyChanges(c, changes, null)
+        assertEquals("Trip", next.title)
+        assertEquals(listOf("Work", "Home"), next.tags)
+        assertEquals(4, next.messageCount)
+        assertFalse(next.unread)
+        // A null title makes it untitled; a later updatedAt makes it unread (read before the change).
+        val later = SidebarLogic.applyChanges(c, JsonObject(mapOf("title" to JsonNull)), iso(200))
+        assertNull(later.title)
+        assertTrue(later.unread)
+        // Mark as unread: lastReadAt null.
+        assertTrue(SidebarLogic.applyChanges(c, JsonObject(mapOf("lastReadAt" to JsonNull)), null).unread)
+        // Read again after the change.
+        val read = SidebarLogic.applyChanges(later, JsonObject(mapOf("lastReadAt" to JsonPrimitive(iso(300)))), null)
+        assertFalse(read.unread)
+        assertEquals("New chat", SidebarLogic.titleOf(later.title))
+        assertEquals("New chat", SidebarLogic.titleOf("   "))
+    }
+
+    @Test
+    fun whichChangesMoveRows() {
+        val c = summary("a", updated = 100)
+
+        fun ch(vararg keys: String) = JsonObject(keys.associateWith { JsonPrimitive(true) })
+        assertTrue(SidebarLogic.movesRows(ch("pinned"), null, c, ChatSort.Updated))
+        assertTrue(SidebarLogic.movesRows(ch("projectId"), null, c, ChatSort.Title))
+        assertTrue(SidebarLogic.movesRows(ch("archived"), null, c, ChatSort.Created))
+        assertFalse(SidebarLogic.movesRows(ch("title"), null, c, ChatSort.Updated))
+        assertTrue(SidebarLogic.movesRows(ch("title"), null, c, ChatSort.Title))
+        assertFalse(SidebarLogic.movesRows(ch("tags"), iso(100), c, ChatSort.Updated))
+        assertTrue(SidebarLogic.movesRows(ch("messageCount"), iso(200), c, ChatSort.Updated))
+        assertFalse(SidebarLogic.movesRows(ch("messageCount"), iso(200), c, ChatSort.Created))
+    }
+
+    @Test
+    fun unreadComparesInstants() {
+        assertTrue(SidebarLogic.unread(null, iso(5)))
+        assertTrue(SidebarLogic.unread("2026-10-13T14:05:09.120Z", "2026-10-13T14:05:09.121Z"))
+        assertFalse(SidebarLogic.unread("2026-10-13T14:05:09.121Z", "2026-10-13T14:05:09.121Z"))
+    }
+
+    private val projects =
+        listOf(
+            project("w", "Work"),
+            project("c", "clients", parent = "w", depth = 2),
+            project("a", "Acme", parent = "c", depth = 3),
+            project("h", "Home"),
+            project("o", "orphan", parent = "missing", depth = 2),
+        )
+
+    @Test
+    fun treeSortsByNameAndPlacesOrphansAtTheTop() {
+        val tree = SidebarLogic.tree(projects)
+        assertEquals(listOf("Home", "orphan", "Work"), tree.map { it.project.name })
+        val work = tree.first { it.project.id == "w" }
+        assertEquals(
+            "c",
+            work.children
+                .single()
+                .project.id,
+        )
+        assertEquals(
+            2,
+            work.children
+                .single()
+                .children
+                .single()
+                .depth,
+        )
+    }
+
+    @Test
+    fun treeSurvivesAParentLoop() {
+        val loop = listOf(project("x", parent = "y"), project("y", parent = "x"))
+        assertEquals(setOf("x", "y"), SidebarLogic.tree(loop).map { it.project.id }.toSet())
     }
 
     @Test
     fun nestingRules() {
-        val folders = listOf(folder("w", "Work"), folder("c", "Clients", "w"), folder("x", "Acme", "c"), folder("h", "Home"))
-        assertEquals(setOf("w", "c", "x"), SidebarLogic.subtree(folders, "w"))
-        assertFalse(SidebarLogic.canNest(folders, "w", "x"), "into its own subproject")
-        assertFalse(SidebarLogic.canNest(folders, "w", "w"), "into itself")
-        assertFalse(SidebarLogic.canNest(folders, "c", "w"), "already there")
-        assertFalse(SidebarLogic.canNest(folders, "w", null), "already top level")
-        assertTrue(SidebarLogic.canNest(folders, "c", null))
-        assertTrue(SidebarLogic.canNest(folders, "h", "x"))
-        assertEquals("Work / Clients / Acme", SidebarLogic.path(folders, "x"))
+        assertEquals(setOf("w", "c", "a"), SidebarLogic.subtree(projects, "w"))
+        assertEquals(3, SidebarLogic.height(projects, "w"))
+        assertEquals(3, SidebarLogic.depthOf(projects, "a"))
+        assertFalse(SidebarLogic.canNest(projects, "w", "a"), "not under its own descendant")
+        assertFalse(SidebarLogic.canNest(projects, "w", "w"), "not into itself")
+        assertFalse(SidebarLogic.canNest(projects, "c", "w"), "already there")
+        assertTrue(SidebarLogic.canNest(projects, "h", "a"))
+        assertTrue(SidebarLogic.canNest(projects, "c", null))
+        assertFalse(SidebarLogic.canNest(projects, "w", null), "already top level")
+        assertEquals("Work / clients / Acme", SidebarLogic.path(projects, "a"))
     }
 
     @Test
-    fun listEdits() {
-        val rows = listOf(chat("a", 1, title = "One"), chat("b", 2, title = "Two"))
-        assertEquals(listOf("b"), SidebarLogic.without(rows, "a")?.map { it.id })
-        assertEquals(listOf("New", "Two"), SidebarLogic.retitled(rows, "a", "New")?.map { it.title })
+    fun depthLimitOfEightLevels() {
+        // A chain p1 > p2 > ... > p8, and a project q with one subproject.
+        val chain = (1..8).map { project("p$it", parent = if (it == 1) null else "p${it - 1}", depth = it) }
+        val all = chain + project("q") + project("q2", parent = "q", depth = 2)
+        assertFalse(SidebarLogic.canAddUnder(all, "p8"))
+        assertTrue(SidebarLogic.canAddUnder(all, "p7"))
+        assertTrue(SidebarLogic.canNest(all, "q", "p6"), "q at 7, q2 at 8")
+        assertFalse(SidebarLogic.canNest(all, "q", "p7"), "q2 would be at depth 9")
     }
 
     @Test
-    fun sortIdsRoundTrip() {
-        for (s in ChatSort.entries) assertEquals(s, ChatSort.parse(s.id))
-        assertEquals(ChatSort.Updated, ChatSort.parse(null))
-        assertEquals(ChatSort.Updated, ChatSort.parse("bogus"))
-        assertEquals("created_at", ChatSort.Created.archivedKey)
-        assertEquals("title", ChatSort.Title.serverKey)
-        assertEquals("asc", ChatSort.Title.serverDir)
+    fun snippetRunsMarkTheMatches() {
+        val text = "We set the budget for Q3 budgeting"
+        val runs = SidebarLogic.snippetRuns(text, listOf(ChatSearchSnippetHighlightsItem(11, 6), ChatSearchSnippetHighlightsItem(25, 6)))
+        assertEquals(listOf("We set the ", "budget", " for Q3 ", "budget", "ing"), runs.map { it.text })
+        assertEquals(listOf(false, true, false, true, false), runs.map { it.match })
+        // Out-of-range and overlapping ranges never throw or repeat text.
+        val odd = SidebarLogic.snippetRuns("abc", listOf(ChatSearchSnippetHighlightsItem(1, 10), ChatSearchSnippetHighlightsItem(0, 2), ChatSearchSnippetHighlightsItem(9, 1)))
+        assertEquals("abc", odd.joinToString("") { it.text })
+        assertEquals(listOf(SnippetRun("abc", false)), SidebarLogic.snippetRuns("abc", emptyList()))
     }
 
     @Test
-    fun errorsInOurWords() {
-        assertEquals("A project with that name already exists here.", friendlyError(ApiError(400, "[ERROR: Folder already exists]")))
-        assertEquals(
-            "A project can't go inside itself or one of its subprojects.",
-            friendlyError(ApiError(400, "[ERROR: Cannot move a folder into itself or one of its subfolders]")),
-        )
-        assertEquals("That item no longer exists.", friendlyError(ApiError(401, "Something went wrong :/")))
-        assertEquals("Odd", friendlyError(ApiError(500, "[ERROR: Odd]")))
+    fun searchQueries() {
+        assertFalse(SidebarLogic.searchable(" a "))
+        assertTrue(SidebarLogic.searchable("ab"))
+        assertFalse(SidebarLogic.searchable("x".repeat(201)))
+        assertEquals("tag:work", SidebarLogic.tagFilter("work"))
+        assertEquals("tag:\"road trip\"", SidebarLogic.tagFilter("road trip"))
+        assertEquals("false", SidebarLogic.archivedParam("budget"))
+        assertNull(SidebarLogic.archivedParam("budget archived:true"))
+        assertNull(SidebarLogic.archivedParam("ARCHIVED:any"))
     }
 
-    /** contract/fixtures/chats/list.json, folders/crud.json: the list rows decode. */
     @Test
-    fun fixtureRowsDecode() {
-        val chats =
-            ApiJson.decodeFromString(
-                ListSerializer(ChatListItem.serializer()),
-                """[{"id": "c0000000-0000-0000-0000-000000000061", "title": "Chat 61", "updated_at": 1700000610,
-                "created_at": 1700000610, "last_read_at": null, "snippet": null, "active": false, "archived": false}]""",
-            )
-        assertEquals(1700000610L, chats[0].createdAt)
-        assertFalse(chats[0].unread)
-        val folders =
-            ApiJson.decodeFromString(
-                ListSerializer(FolderListItem.serializer()),
-                """[{"id": "f1", "name": "Work", "meta": null, "parent_id": null, "is_expanded": true, "unread_count": 0,
-                "created_at": 1700002000, "updated_at": 1700002001},
-                {"id": "f2", "name": "Renamed", "meta": {"icon": "star"}, "parent_id": "f3", "is_expanded": false,
-                "unread_count": 0, "created_at": 1700002100, "updated_at": 1700002101}]""",
-            )
-        assertTrue(folders[0].isExpanded)
-        assertEquals("f3", folders[1].parentId)
+    fun tagsAreNormalisedAndDeduplicatedByKey() {
+        assertEquals("Home Office", SidebarLogic.normalizeTag("  Home   Office "))
+        assertEquals(listOf("Work"), SidebarLogic.addTag(listOf("Work"), " work "))
+        assertEquals(listOf("Work", "Home Office"), SidebarLogic.addTag(listOf("Work"), "Home  Office"))
+        assertEquals(listOf("Work"), SidebarLogic.addTag(listOf("Work"), "   "))
+    }
+
+    @Test
+    fun problemsInOurWords() {
+        fun p(
+            status: Int,
+            code: String,
+            errors: List<FieldError> = emptyList(),
+        ) = ApiProblem(status = status, code = code, title = "t", detail = "server text", errors = errors)
+        assertEquals("A project with that name already exists here.", SidebarLogic.problemText(p(409, "projects.name_taken")))
+        assertEquals("Projects can be nested at most 8 levels deep.", SidebarLogic.problemText(p(409, "projects.too_deep")))
+        assertTrue("inside itself" in SidebarLogic.problemText(p(409, "projects.cycle")))
+        assertEquals("That item no longer exists.", SidebarLogic.problemText(p(404, "not_found")))
+        assertEquals("Too long", SidebarLogic.problemText(p(422, "validation_failed", listOf(FieldError("title", "length", "Too long")))))
+        assertEquals("server text", SidebarLogic.problemText(p(500, "internal")))
+    }
+
+    @Test
+    fun fileNamesFromTitles() {
+        assertEquals("Q3 budget.md", SidebarApi.fileName("Q3 budget", "md"))
+        assertEquals("a b c.txt", SidebarApi.fileName("a/b:c", "txt"))
+        assertEquals("chat.json", SidebarApi.fileName(null, "json"))
+        assertEquals("chat.json", SidebarApi.fileName("  ", "json"))
+    }
+
+    @Test
+    fun decodesAServerChatPage() {
+        val json =
+            """{"items":[{"id":"0192a","title":null,"pinned":true,"archived":false,"archivedAt":null,"projectId":"p1",
+            "tags":["Work"],"messageCount":2,"lastMessageAt":"2026-10-13T14:05:09.120Z","lastReadAt":null,"unread":true,
+            "active":true,"createdAt":"2026-10-13T14:05:00.000Z","updatedAt":"2026-10-13T14:05:09.120Z",
+            "snippet":{"messageId":"m1","text":"the budget","highlights":[{"start":4,"length":6}]},"future":1}],
+            "nextCursor":"abc"}"""
+        val page = ServerJson.decodeFromString(ChatPage.serializer(), json)
+        val c = page.items.single()
+        assertEquals("abc", page.nextCursor)
+        assertNull(c.title)
+        assertTrue(c.unread && c.active && c.pinned)
+        val snippet = c.snippet!!
+        assertEquals(listOf("the ", "budget"), SidebarLogic.snippetRuns(snippet.text, snippet.highlights).map { it.text })
     }
 }

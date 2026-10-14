@@ -2,19 +2,22 @@ package atrium.features.share
 
 import atrium.app.RouteProps
 import atrium.app.Seams
-import atrium.core.api.ApiError
-import atrium.core.api.Chat
-import atrium.core.api.ChatMessage
-import atrium.core.auth.Session
-import atrium.core.auth.SessionStatus
+import atrium.core.conversation.ConversationSignals
 import atrium.core.format.Format
 import atrium.core.js.browser
 import atrium.core.nav.Link
 import atrium.core.nav.Nav
-import atrium.core.seams.ChatListSignal
+import atrium.core.server.ApiProblem
+import atrium.core.server.Message
+import atrium.core.server.MessageRole
+import atrium.core.server.Server
+import atrium.core.server.SharedChat
+import atrium.core.session.Auth
+import atrium.core.session.AuthStatus
 import atrium.core.state.AppScope
 import atrium.core.state.useStore
 import atrium.core.ui.Button
+import atrium.core.ui.ButtonSize
 import atrium.core.ui.ButtonVariant
 import atrium.core.ui.Icon
 import atrium.core.ui.IconName
@@ -25,11 +28,13 @@ import atrium.core.ui.cx
 import kotlinx.coroutines.launch
 import react.FC
 import react.Props
+import react.dom.html.ReactHTML.a
 import react.dom.html.ReactHTML.article
 import react.dom.html.ReactHTML.div
 import react.dom.html.ReactHTML.footer
 import react.dom.html.ReactHTML.h1
 import react.dom.html.ReactHTML.header
+import react.dom.html.ReactHTML.img
 import react.dom.html.ReactHTML.p
 import react.dom.html.ReactHTML.span
 import react.useEffect
@@ -38,7 +43,7 @@ import react.useState
 /** The load result of a shared page. */
 private sealed interface Loaded {
     data class Ok(
-        val chat: Chat,
+        val chat: SharedChat,
     ) : Loaded
 
     data class Failed(
@@ -48,33 +53,37 @@ private sealed interface Loaded {
 }
 
 /**
- * `/s/<share id>`: the read-only snapshot behind a link. Public: it works signed out when the link is open to
- * anyone; otherwise it asks to sign in. Signed-in readers can continue the chat (a copy in their own chats).
+ * `/s/<token>`: the read-only snapshot behind a link (`GET /shared/{token}`). Public: it works signed out when the
+ * link is open to anyone; otherwise it asks to sign in. Readers who may continue get a copy in their own chats.
  */
 val SharedChatPage =
     FC<RouteProps>("SharedChatPage") { props ->
-        val shareId = props.params["id"].orEmpty()
-        val session = useStore(Session)
-        val signedIn = session.status == SessionStatus.SignedIn
+        val token = props.params["token"].orEmpty()
+        val auth = useStore(Auth)
+        val signedIn = auth.status == AuthStatus.SignedIn
+        val settled = auth.status != AuthStatus.Unknown
         val (loaded, setLoaded) = useState<Loaded?>(null)
         val (attempt, setAttempt) = useState(0)
 
-        useEffect(shareId, signedIn, attempt) {
+        useEffect(token, signedIn, settled, attempt) {
+            if (!settled) return@useEffect
             setLoaded(null)
             try {
-                val chat = ShareApi.snapshot(shareId)
+                val chat = Server.sharing.getSharedChat(token)
                 setLoaded(Loaded.Ok(chat))
                 browser.document.title = "${ShareLogic.titleOf(chat.title)} · Atrium"
-            } catch (e: ApiError) {
-                setLoaded(Loaded.Failed(ShareLogic.problemOf(e, signedIn), e.detail))
+            } catch (e: ApiProblem) {
+                setLoaded(Loaded.Failed(ShareLogic.problemOf(e), e.text))
             }
         }
 
+        val ok = loaded as? Loaded.Ok
         div {
             className = cx("share-page")
+            asDynamic()["data-testid"] = "share-page"
             SharedHeader {
-                this.shareId = shareId
-                showContinue = loaded is Loaded.Ok
+                this.token = token
+                chat = ok?.chat
             }
             div {
                 className = cx("share-page-body")
@@ -90,7 +99,7 @@ val SharedChatPage =
                         ProblemCard {
                             problem = loaded.problem
                             detail = loaded.detail
-                            this.shareId = shareId
+                            this.token = token
                             onRetry = { setAttempt(attempt + 1) }
                         }
                     }
@@ -100,7 +109,8 @@ val SharedChatPage =
                         div {
                             className = cx("share-page-end")
                             ContinueButton {
-                                this.shareId = shareId
+                                this.token = token
+                                chat = loaded.chat
                                 placement = "end"
                             }
                         }
@@ -111,14 +121,15 @@ val SharedChatPage =
     }
 
 private external interface SharedHeaderProps : Props {
-    var shareId: String
-    var showContinue: Boolean
+    var token: String
+    var chat: SharedChat?
 }
 
 /** Atrium's header on the shared page: the brand, and the continue / sign-in action. */
 private val SharedHeader =
     FC<SharedHeaderProps>("SharedHeader") { props ->
-        val signedIn = useStore(Session).status == SessionStatus.SignedIn
+        val signedIn = useStore(Auth).status == AuthStatus.SignedIn
+        val chat = props.chat
         header {
             className = cx("share-page-head")
             Link {
@@ -129,14 +140,15 @@ private val SharedHeader =
                 span { +"Atrium" }
             }
             span { className = cx("spacer") }
-            if (props.showContinue) {
+            if (chat != null) {
                 ContinueButton {
-                    shareId = props.shareId
+                    token = props.token
+                    this.chat = chat
                     placement = "head"
                 }
             } else if (!signedIn) {
                 Link {
-                    to = signInPath(props.shareId)
+                    to = signInPath(props.token)
                     className = cx("ui-btn", "ui-btn--ghost", "ui-btn--sm")
                     testId = "share-sign-in"
                     +"Sign in"
@@ -145,23 +157,23 @@ private val SharedHeader =
         }
     }
 
-private fun signInPath(shareId: String) = "/auth?redirect=" + encodeURIComponent("/s/$shareId")
+private fun signInPath(token: String) = "/auth?redirect=" + encodeURIComponent("/s/$token")
 
 private external interface ContinueButtonProps : Props {
-    var shareId: String
+    var token: String
+    var chat: SharedChat
 
     /** `head` (compact, in the header) or `end` (under the conversation, with an explanation). */
     var placement: String
 }
 
-/** Copy the shared chat into your chats and open it; signed out, a link to sign in first. */
+/** "Continue this chat": copy it into your chats and open the copy; signed out, a link to sign in first. */
 private val ContinueButton =
     FC<ContinueButtonProps>("ShareContinueButton") { props ->
-        val session = useStore(Session)
-        val user = session.user
+        val auth = useStore(Auth)
         val (busy, setBusy) = useState(false)
         val end = props.placement == "end"
-        if (session.status != SessionStatus.SignedIn || user == null) {
+        if (auth.status != AuthStatus.SignedIn || auth.me == null) {
             if (end) {
                 p {
                     className = cx("share-meta")
@@ -169,14 +181,14 @@ private val ContinueButton =
                 }
             }
             Link {
-                to = signInPath(props.shareId)
+                to = signInPath(props.token)
                 className = cx("ui-btn", if (end) "ui-btn--primary" else "ui-btn--ghost", "ui-btn--sm".takeUnless { end })
                 testId = if (end) "share-sign-in-continue" else "share-sign-in"
                 +(if (end) "Sign in to continue" else "Sign in")
             }
             return@FC
         }
-        val allowed = user.can("chat", "import")
+        val allowed = props.chat.canContinue && !Auth.can("chat.temporary_enforced")
         if (end) {
             p {
                 className = cx("share-meta")
@@ -189,9 +201,10 @@ private val ContinueButton =
                 )
             }
         }
+        if (!allowed && !end) return@FC
         Button {
             variant = if (end) ButtonVariant.Primary else ButtonVariant.Secondary
-            size = if (end) null else atrium.core.ui.ButtonSize.Sm
+            size = if (end) null else ButtonSize.Sm
             icon = IconName.Prompt
             disabled = !allowed
             loading = busy
@@ -201,12 +214,21 @@ private val ContinueButton =
                     setBusy(true)
                     AppScope.launch {
                         try {
-                            val copy = ShareApi.cloneShared(props.shareId)
-                            ChatListSignal.bump()
+                            val copy = Server.sharing.continueSharedChat(props.token)
+                            ConversationSignals.bump()
                             Toasts.show("Copied to your chats", ToastKind.Ok)
                             Nav.go("/c/${copy.id}")
-                        } catch (e: ApiError) {
-                            Toasts.show(e.detail, ToastKind.Error)
+                        } catch (e: ApiProblem) {
+                            Toasts.show(
+                                if (e.permission ==
+                                    "chat.temporary_enforced"
+                                ) {
+                                    "Your chats are temporary, so this one can't be copied."
+                                } else {
+                                    e.text
+                                },
+                                ToastKind.Error,
+                            )
                             setBusy(false)
                         }
                     }
@@ -217,15 +239,14 @@ private val ContinueButton =
     }
 
 private external interface TranscriptProps : Props {
-    var chat: Chat
+    var chat: SharedChat
 }
 
-/** The conversation, read-only: user turns as bubbles, replies through the message renderer. */
+/** The conversation, read-only: user turns as bubbles, replies through the message view. */
 private val Transcript =
     FC<TranscriptProps>("ShareTranscript") { props ->
         val chat = props.chat
-        val messages = ShareLogic.transcript(chat)
-        val models = ShareLogic.modelsOf(messages)
+        val messages = chat.messages.filter { it.role != MessageRole.System }
         div {
             className = cx("share-page-intro")
             h1 {
@@ -235,11 +256,13 @@ private val Transcript =
             }
             p {
                 className = cx("share-meta")
+                asDynamic()["data-testid"] = "share-page-meta"
                 val parts =
                     listOfNotNull(
-                        "Shared ${Format.dateTime(chat.updatedAt)}".takeIf { chat.updatedAt > 0 },
-                        if (messages.size == 1) "1 message" else "${messages.size} messages",
-                        models.joinToString(", ").takeIf { it.isNotEmpty() },
+                        chat.owner?.let { "Shared by ${it.name}" },
+                        "Snapshot ${Format.dateTime(Format.epochSeconds(chat.snapshotAt))}",
+                        if (chat.messageCount == 1) "1 message" else "${chat.messageCount} messages",
+                        chat.models.joinToString(", ").takeIf { it.isNotEmpty() },
                     )
                 +parts.joinToString(" · ")
             }
@@ -265,19 +288,21 @@ private val Transcript =
                 SharedMessage {
                     key = react.Key(m.id)
                     message = m
+                    this.chat = chat
                 }
             }
         }
     }
 
 private external interface SharedMessageProps : Props {
-    var message: ChatMessage
+    var message: Message
+    var chat: SharedChat
 }
 
 private val SharedMessage =
     FC<SharedMessageProps>("ShareMessage") { props ->
         val m = props.message
-        if (m.isUser) {
+        if (m.role == MessageRole.User) {
             div {
                 className = cx("share-msg-user")
                 asDynamic()["data-testid"] = "share-message-user"
@@ -286,12 +311,46 @@ private val SharedMessage =
                     +"You asked: "
                 }
                 +m.content
+                if (m.attachments.isNotEmpty()) {
+                    div {
+                        className = cx("share-attachments")
+                        for ((i, a) in m.attachments.withIndex()) {
+                            val file = ShareLogic.readableFile(a, props.chat.files)
+                            if (file != null && file.mediaType.startsWith("image/")) {
+                                a {
+                                    key = react.Key("a$i")
+                                    href = file.contentUrl
+                                    asDynamic().target = "_blank"
+                                    rel = "noopener noreferrer"
+                                    className = cx("share-attachment-image")
+                                    img {
+                                        src = file.contentUrl
+                                        alt = file.name
+                                        asDynamic()["data-testid"] = "share-image"
+                                        asDynamic().loading = "lazy"
+                                    }
+                                }
+                            } else {
+                                span {
+                                    key = react.Key("a$i")
+                                    className = cx("share-attachment")
+                                    asDynamic()["data-testid"] = "share-attachment"
+                                    Icon {
+                                        name = IconName.Clip
+                                        size = 12
+                                    }
+                                    +ShareLogic.attachmentName(a)
+                                }
+                            }
+                        }
+                    }
+                }
             }
         } else {
             div {
                 className = cx("share-msg-ai")
                 asDynamic()["data-testid"] = "share-message-assistant"
-                Seams.messageRenderer {
+                Seams.messageView {
                     message = m
                     streaming = false
                     chatId = null
@@ -300,7 +359,7 @@ private val SharedMessage =
                     footer {
                         className = cx("share-msg-meta")
                         +name
-                        m.timestamp?.let { +" · ${Format.dateTime(it)}" }
+                        +" · ${Format.dateTime(Format.epochSeconds(m.createdAt))}"
                     }
                 }
             }
@@ -310,22 +369,26 @@ private val SharedMessage =
 private external interface ProblemCardProps : Props {
     var problem: ShareLogic.Problem
     var detail: String
-    var shareId: String
+    var token: String
     var onRetry: () -> Unit
 }
 
 /** Why the chat can't be shown, and what to do about it. */
 private val ProblemCard =
     FC<ProblemCardProps>("ShareProblemCard") { props ->
-        val signedIn = useStore(Session).status == SessionStatus.SignedIn
+        val signedIn = useStore(Auth).status == AuthStatus.SignedIn
         val (problemIcon, problemTitle, problemBody) =
             when (props.problem) {
                 ShareLogic.Problem.NotFound -> {
                     Triple(
                         IconName.Link,
                         "This link doesn't work",
-                        "The chat was unshared, or the link is wrong. Ask the person who sent it for a new one.",
+                        "The link was deleted, or it is wrong. Ask the person who sent it for a new one.",
                     )
+                }
+
+                ShareLogic.Problem.Expired -> {
+                    Triple(IconName.Clock, "This link has expired", "Ask the person who shared this chat to open it again.")
                 }
 
                 ShareLogic.Problem.SignInNeeded -> {
@@ -334,6 +397,14 @@ private val ProblemCard =
 
                 ShareLogic.Problem.NoAccess -> {
                     Triple(IconName.Lock, "You don't have access", "Ask the person who shared this chat to add you.")
+                }
+
+                ShareLogic.Problem.Pending -> {
+                    Triple(
+                        IconName.Lock,
+                        "Your account is waiting for approval",
+                        "You can read shared chats once an administrator approves it.",
+                    )
                 }
 
                 ShareLogic.Problem.Offline -> {
@@ -349,11 +420,11 @@ private val ProblemCard =
             role = atrium.core.ui.role(if (props.problem == ShareLogic.Problem.Failed) "alert" else "status")
             asDynamic()["data-testid"] = "share-problem"
             asDynamic()["data-problem"] = props.problem.name
-            if (props.problem == ShareLogic.Problem.NotFound) {
+            if (props.problem == ShareLogic.Problem.NotFound || props.problem == ShareLogic.Problem.Expired) {
                 span {
                     className = cx("share-problem-code")
                     ariaHidden = true
-                    +"404"
+                    +(if (props.problem == ShareLogic.Problem.Expired) "410" else "404")
                 }
             }
             Icon {
@@ -382,7 +453,7 @@ private val ProblemCard =
 
                     ShareLogic.Problem.SignInNeeded -> {
                         Link {
-                            to = signInPath(props.shareId)
+                            to = signInPath(props.token)
                             className = cx("ui-btn", "ui-btn--primary")
                             testId = "share-problem-sign-in"
                             +"Sign in"

@@ -1,13 +1,15 @@
 package atrium.features.sidebar
 
 import atrium.app.RouteProps
-import atrium.core.api.ApiError
-import atrium.core.api.ChatListItem
-import atrium.core.api.ChatsApi
 import atrium.core.format.Format
 import atrium.core.i18n.plural
 import atrium.core.i18n.t
 import atrium.core.nav.Link
+import atrium.core.server.ApiProblem
+import atrium.core.server.ChatSummary
+import atrium.core.server.ChatUpdate
+import atrium.core.server.Server
+import atrium.core.session.Auth
 import atrium.core.state.AppScope
 import atrium.core.ui.Button
 import atrium.core.ui.ButtonSize
@@ -31,55 +33,75 @@ import kotlinx.coroutines.launch
 import react.FC
 import react.dom.html.ReactHTML.div
 import react.dom.html.ReactHTML.h1
-import react.dom.html.ReactHTML.h2
 import react.dom.html.ReactHTML.li
 import react.dom.html.ReactHTML.span
 import react.dom.html.ReactHTML.ul
 import react.useEffect
 import react.useState
 
-/** `/archived`: archived chats, searchable, with restore and delete (one or all). */
+/** `/archived`: archived chats, searchable (titles and messages), with restore (one or all) and delete (one or all). */
 val ArchivedPage =
     FC<RouteProps>("SidebarArchivedPage") {
         val (query, setQuery) = useState("")
         val (sort, setSort) = useState(ChatSort.Updated)
-        val (rows, setRows) = useState<List<ChatListItem>?>(null)
-        val (page, setPage) = useState(1)
-        val (hasMore, setHasMore) = useState(false)
+        val (rows, setRows) = useState<List<ChatSummary>?>(null)
+        val (cursor, setCursor) = useState<String?>(null)
         val (loadingMore, setLoadingMore) = useState(false)
         val (error, setError) = useState<String?>(null)
         val (count, setCount) = useState<Int?>(null)
         val (version, setVersion) = useState(0)
         val (confirmAll, setConfirmAll) = useState(false)
-        val (deleting, setDeleting) = useState<ChatListItem?>(null)
+        val (confirmDeleteAll, setConfirmDeleteAll) = useState(false)
+        val (deleting, setDeleting) = useState<ChatSummary?>(null)
+        val q = query.trim().takeIf { SidebarLogic.searchable(it) }
+        val canDelete = Auth.can("chat.delete")
         val (busy, setBusy) = useState(false)
 
-        useEffect(query, sort, version) {
-            if (query.isNotBlank()) delay(250)
+        // Changes from elsewhere (another tab, "archive all") show up here too.
+        useEffect(Unit) {
+            val bump = { setVersion { it + 1 } }
+            val offs =
+                listOf(
+                    atrium.core.realtime.Realtime
+                        .on(atrium.core.realtime.RealtimeEvents.ChatsBulkChanged) { _, _ -> bump() },
+                    atrium.core.realtime.Realtime.on(atrium.core.realtime.RealtimeEvents.ChatUpdated) { d, _ ->
+                        if ("archived" in d.changes) bump()
+                    },
+                    atrium.core.realtime.Realtime
+                        .onReconnect { bump() },
+                )
             try {
-                val first = SidebarApi.archived(1, query, sort)
-                setRows(first)
-                setPage(1)
-                setHasMore(first.size >= PAGE_SIZE)
-                setCount(SidebarApi.archivedCount())
+                kotlinx.coroutines.awaitCancellation()
+            } finally {
+                offs.forEach { it() }
+            }
+        }
+
+        useEffect(q, sort, version) {
+            if (q != null) delay(250)
+            try {
+                val first = SidebarApi.page(null, sort, archived = "true", q = q)
+                setRows(first.items)
+                setCursor(first.nextCursor)
+                setCount(Server.chats.getChatStats().archived)
                 setError(null)
-            } catch (e: ApiError) {
-                setError(friendlyError(e))
+            } catch (e: ApiProblem) {
+                setError(friendly(e))
                 setRows(emptyList())
             }
         }
 
         fun loadMore() {
+            val c = cursor ?: return
             setLoadingMore(true)
             AppScope.launch {
                 try {
-                    val next = SidebarApi.archived(page + 1, query, sort)
-                    setRows { SidebarLogic.merge(it.orEmpty(), next) }
-                    setPage(page + 1)
-                    setHasMore(next.size >= PAGE_SIZE)
-                } catch (e: ApiError) {
-                    toast(friendlyError(e), ToastKind.Error)
-                    setHasMore(false)
+                    val next = SidebarApi.page(c, sort, archived = "true", q = q)
+                    setRows { SidebarLogic.merge(it.orEmpty(), next.items) }
+                    setCursor(next.nextCursor)
+                } catch (e: ApiProblem) {
+                    toast(friendly(e), ToastKind.Error)
+                    setCursor(null)
                 }
                 setLoadingMore(false)
             }
@@ -87,18 +109,18 @@ val ArchivedPage =
 
         fun removed(id: String) {
             setRows { it?.filterNot { c -> c.id == id } }
-            setCount { (it ?: 1) - 1 }
-            SidebarStore.archivedChanged()
+            setCount { ((it ?: 1) - 1).coerceAtLeast(0) }
+            SidebarStore.reload()
         }
 
-        fun restore(c: ChatListItem) {
+        fun restore(c: ChatSummary) {
             AppScope.launch {
                 try {
-                    ChatsApi.toggleArchive(c.id)
+                    Server.chats.updateChat(c.id, ChatUpdate(archived = false))
                     removed(c.id)
                     toast(t("sidebar.restored", "Chat restored"), ToastKind.Ok)
-                } catch (e: ApiError) {
-                    toast(friendlyError(e), ToastKind.Error)
+                } catch (e: ApiProblem) {
+                    toast(friendly(e), ToastKind.Error)
                 }
             }
         }
@@ -126,13 +148,27 @@ val ArchivedPage =
                 }
                 span { className = cx("spacer") }
                 if ((count ?: 0) > 0) {
-                    Button {
-                        variant = ButtonVariant.Secondary
-                        size = ButtonSize.Sm
-                        icon = IconName.Refresh
-                        testId = "archived-restore-all"
-                        onClick = { setConfirmAll(true) }
-                        +t("sidebar.restore-all", "Restore all")
+                    div {
+                        className = cx("sidebar-archived-actions")
+                        Button {
+                            variant = ButtonVariant.Secondary
+                            size = ButtonSize.Sm
+                            icon = IconName.Refresh
+                            testId = "archived-restore-all"
+                            onClick = { setConfirmAll(true) }
+                            +t("sidebar.restore-all", "Restore all")
+                        }
+                        if (canDelete) {
+                            Button {
+                                variant = ButtonVariant.Ghost
+                                size = ButtonSize.Sm
+                                icon = IconName.Trash
+                                extraClass = "sidebar-danger"
+                                testId = "archived-delete-all"
+                                onClick = { setConfirmDeleteAll(true) }
+                                +t("sidebar.delete-all-archived", "Delete all")
+                            }
+                        }
                     }
                 }
             }
@@ -144,7 +180,7 @@ val ArchivedPage =
                         label = t("sidebar.archived-search", "Search archived chats")
                         hideLabel = true
                         type = "search"
-                        placeholder = t("sidebar.archived-search-placeholder", "Search by title…")
+                        placeholder = t("sidebar.archived-search-placeholder", "Search titles and messages…")
                         value = query
                         onChange = { setQuery(it) }
                         autoComplete = "off"
@@ -175,7 +211,7 @@ val ArchivedPage =
                     EmptyState {
                         icon = IconName.Archive
                         title =
-                            if (query.isBlank()) {
+                            if (q == null) {
                                 t("sidebar.archived-empty", "No archived chats")
                             } else {
                                 t("sidebar.archived-nomatch", "No archived chats match “{q}”", "q" to query.trim())
@@ -184,7 +220,7 @@ val ArchivedPage =
                             t(
                                 "sidebar.archived-empty-body",
                                 "Archive a chat from its menu in the sidebar to put it away without deleting it.",
-                            ).takeIf { query.isBlank() }
+                            ).takeIf { q == null }
                     }
                 }
 
@@ -192,7 +228,8 @@ val ArchivedPage =
                     ul {
                         className = cx("sidebar-archived-list")
                         for (c in rows) {
-                            val title = c.title.ifBlank { t("sidebar.untitled", "New chat") }
+                            val title = SidebarLogic.titleOf(c.title)
+                            val snippet = c.snippet
                             li {
                                 key = react.Key(c.id)
                                 className = cx("sidebar-archived-row")
@@ -204,9 +241,20 @@ val ArchivedPage =
                                         className = cx("sidebar-archived-title")
                                         +title
                                     }
+                                    if (snippet?.messageId != null) {
+                                        Snippet {
+                                            text = snippet.text
+                                            highlights = snippet.highlights
+                                        }
+                                    }
                                     span {
                                         className = cx("sidebar-archived-date")
-                                        +t("sidebar.updated", "Updated {when}", "when" to Format.dateTime(c.updatedAt))
+                                        +t(
+                                            "sidebar.archived-when",
+                                            "Archived {when}",
+                                            "when" to Format.dateTime(Format.epochSeconds(c.archivedAt ?: c.updatedAt)),
+                                        )
+                                        if (c.tags.isNotEmpty()) +" · ${c.tags.joinToString(", ")}"
                                     }
                                 }
                                 Button {
@@ -218,16 +266,18 @@ val ArchivedPage =
                                     onClick = { restore(c) }
                                     +t("sidebar.restore", "Restore")
                                 }
-                                IconButton {
-                                    icon = IconName.Trash
-                                    label = t("sidebar.delete-one", "Delete {title}", "title" to title)
-                                    testId = "archived-delete"
-                                    onClick = { setDeleting(c) }
+                                if (canDelete) {
+                                    IconButton {
+                                        icon = IconName.Trash
+                                        label = t("sidebar.delete-one", "Delete {title}", "title" to title)
+                                        testId = "archived-delete"
+                                        onClick = { setDeleting(c) }
+                                    }
                                 }
                             }
                         }
                     }
-                    if (hasMore) {
+                    if (cursor != null) {
                         div {
                             className = cx("sidebar-archived-more")
                             Button {
@@ -251,14 +301,14 @@ val ArchivedPage =
                 setBusy(true)
                 AppScope.launch {
                     try {
-                        SidebarApi.unarchiveAll()
-                        toast(t("sidebar.restored-all", "All chats restored"), ToastKind.Ok)
-                    } catch (e: ApiError) {
-                        toast(friendlyError(e), ToastKind.Error)
+                        val r = Server.chats.unarchiveAllChats()
+                        toast(t("sidebar.restored-all", "Restored {n}", "n" to plural(r.count, "chat", "chats")), ToastKind.Ok)
+                    } catch (e: ApiProblem) {
+                        toast(friendly(e), ToastKind.Error)
                     }
                     setBusy(false)
                     setConfirmAll(false)
-                    SidebarStore.archivedChanged()
+                    SidebarStore.reload()
                     setVersion { it + 1 }
                 }
             }
@@ -272,7 +322,7 @@ val ArchivedPage =
                 t(
                     "sidebar.delete-body",
                     "“{title}” and all its messages will be deleted. This can't be undone.",
-                    "title" to (target?.title ?: ""),
+                    "title" to SidebarLogic.titleOf(target?.title),
                 )
             confirmLabel = t("sidebar.delete", "Delete")
             danger = true
@@ -282,15 +332,49 @@ val ArchivedPage =
                 if (c != null) {
                     AppScope.launch {
                         try {
-                            ChatsApi.delete(c.id)
+                            Server.chats.deleteChat(c.id)
                             removed(c.id)
                             toast(t("sidebar.deleted", "Chat deleted"), ToastKind.Ok)
-                        } catch (e: ApiError) {
-                            toast(friendlyError(e), ToastKind.Error)
+                        } catch (e: ApiProblem) {
+                            toast(friendly(e), ToastKind.Error)
                         }
                     }
                 }
             }
             onCancel = { setDeleting(null) }
+        }
+        ConfirmDialog {
+            open = confirmDeleteAll
+            title = t("sidebar.delete-all-archived-title", "Delete all archived chats?")
+            message = t("sidebar.delete-all-archived-body", "Every archived chat and its messages will be deleted. This can't be undone.")
+            confirmLabel = t("sidebar.delete-all-archived", "Delete all")
+            danger = true
+            this.busy = busy
+            onConfirm = {
+                setBusy(true)
+                AppScope.launch {
+                    try {
+                        val r = Server.chats.deleteAllChats(confirm = true, scope = "archived")
+                        val n = r.ok?.count
+                        toast(
+                            if (n !=
+                                null
+                            ) {
+                                t("sidebar.deleted-n", "Deleted {n}", "n" to plural(n, "chat", "chats"))
+                            } else {
+                                t("sidebar.deleting", "Deleting…")
+                            },
+                            ToastKind.Ok,
+                        )
+                    } catch (e: ApiProblem) {
+                        toast(friendly(e), ToastKind.Error)
+                    }
+                    setBusy(false)
+                    setConfirmDeleteAll(false)
+                    SidebarStore.reload()
+                    setVersion { it + 1 }
+                }
+            }
+            onCancel = { setConfirmDeleteAll(false) }
         }
     }

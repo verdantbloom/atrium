@@ -1,7 +1,7 @@
 package atrium.features.sidebar
 
 import atrium.app.PaletteItem
-import atrium.core.api.ChatListItem
+import atrium.core.server.ChatSearchSnippet
 import atrium.core.ui.IconName
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -16,7 +16,9 @@ class PaletteLogicTest {
         updated: Long,
         snippet: String? = null,
         archived: Boolean = false,
-    ) = ChatListItem(id = id, title = "Chat $id", updatedAt = updated, snippet = snippet, archived = archived)
+    ) = summary(id, updated = updated, title = "Chat $id", archived = archived).copy(
+        snippet = snippet?.let { ChatSearchSnippet(messageId = "m-$id", text = it, highlights = emptyList()) },
+    )
 
     private fun item(
         id: String,

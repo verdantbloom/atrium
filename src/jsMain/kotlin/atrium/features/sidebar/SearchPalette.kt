@@ -5,11 +5,11 @@ import atrium.app.ShellState
 import atrium.app.TopBarItemProps
 import atrium.app.paletteItems
 import atrium.app.paletteMatches
-import atrium.core.api.ApiError
-import atrium.core.api.ChatListItem
 import atrium.core.format.Format
 import atrium.core.i18n.t
 import atrium.core.nav.Nav
+import atrium.core.server.ApiProblem
+import atrium.core.server.ChatSummary
 import atrium.core.state.Store
 import atrium.core.state.useStore
 import atrium.core.ui.Icon
@@ -61,17 +61,15 @@ object PaletteLogic {
     /** Chats first (recent ones when [query] is blank, else [found]), then the matching features and pages. */
     fun rows(
         query: String,
-        recent: List<ChatListItem>,
-        found: List<ChatListItem>?,
+        recent: List<ChatSummary>,
+        found: List<ChatSummary>?,
         features: List<PaletteItem>,
         nowMs: Double = kotlin.js.Date.now(),
     ): List<PaletteRow> {
         val q = query.trim()
         val chats = (
             if (q.isEmpty()) {
-                recent.distinctBy { it.id }.sortedByDescending { it.updatedAt }.take(
-                    6,
-                )
+                recent.distinctBy { it.id }.sortedByDescending { Format.epochSeconds(it.updatedAt) }.take(6)
             } else {
                 found.orEmpty().take(MAX_CHATS)
             }
@@ -80,8 +78,13 @@ object PaletteLogic {
             chats.map { c ->
                 PaletteRow(
                     id = "chat:${c.id}",
-                    label = c.title.ifBlank { "New chat" },
-                    sub = c.snippet?.takeIf { it.isNotBlank() } ?: Format.age(c.updatedAt, nowMs),
+                    label = SidebarLogic.titleOf(c.title),
+                    sub =
+                        c.snippet
+                            ?.takeIf { it.messageId != null }
+                            ?.text
+                            ?.takeIf { it.isNotBlank() }
+                            ?: Format.age(Format.epochSeconds(c.updatedAt), nowMs),
                     icon = if (c.archived) IconName.Archive else IconName.Prompt,
                     group = "chats",
                     run = { Nav.go("/c/${c.id}") },
@@ -111,7 +114,9 @@ object PaletteLogic {
 val SearchPaletteHost =
     FC<TopBarItemProps>("SidebarSearchPaletteHost") {
         val open = useStore(SearchPalette)
+        val importing = useStore(ImportRequest)
         if (open) PaletteDialog()
+        if (importing) ImportDialog { onClose = { ImportRequest.set(false) } }
     }
 
 private val PaletteDialog =
@@ -119,11 +124,11 @@ private val PaletteDialog =
         val sidebar = useStore(SidebarStore)
         val (query, setQuery) = useState("")
         val (index, setIndex) = useState(0)
-        val (found, setFound) = useState<List<ChatListItem>?>(null)
+        val (found, setFound) = useState<List<ChatSummary>?>(null)
         val (searching, setSearching) = useState(false)
         useEffect(query) {
             val q = query.trim()
-            if (q.isEmpty()) {
+            if (!SidebarLogic.searchable(q)) {
                 setFound(null)
                 setSearching(false)
                 return@useEffect
@@ -132,14 +137,21 @@ private val PaletteDialog =
             delay(150)
             val result =
                 try {
-                    SidebarApi.search(q, 1)
-                } catch (_: ApiError) {
+                    SidebarApi
+                        .page(
+                            null,
+                            sidebar.sort,
+                            archived = SidebarLogic.archivedParam(q),
+                            q = q,
+                            limit = PaletteLogic.MAX_CHATS + 1,
+                        ).items
+                } catch (_: ApiProblem) {
                     emptyList()
                 }
             setFound(result)
             setSearching(false)
         }
-        val rows = PaletteLogic.rows(query, sidebar.pinned + sidebar.chats, found, paletteItems())
+        val rows = PaletteLogic.rows(query, sidebar.pinned.items + sidebar.chats.items, found, paletteItems())
         val selected = index.coerceIn(0, (rows.size - 1).coerceAtLeast(0))
 
         fun run(row: PaletteRow) {

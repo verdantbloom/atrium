@@ -1,7 +1,7 @@
 package atrium.features.sidebar
 
-import atrium.core.api.ApiError
-import atrium.core.api.ChatListItem
+import atrium.core.server.ApiProblem
+import atrium.core.server.ChatSummary
 import atrium.core.state.AppScope
 import atrium.core.state.Store
 import kotlinx.coroutines.Job
@@ -10,15 +10,22 @@ import kotlinx.coroutines.launch
 
 data class SearchState(
     val query: String = "",
-    /** Null while the first page is loading. */
-    val results: List<ChatListItem>? = null,
-    val page: Int = 0,
-    val hasMore: Boolean = false,
+    /** Null while the first page is loading (or the query is too short to send). */
+    val results: List<ChatSummary>? = null,
+    val cursor: String? = null,
     val loading: Boolean = false,
     val error: String? = null,
-)
+) {
+    val hasMore: Boolean get() = cursor != null
 
-/** The sidebar's search box: server search over titles and messages, debounced, paged. */
+    /** Text typed but not enough to search (`q` needs 2 characters). */
+    val tooShort: Boolean get() = query.isNotBlank() && !SidebarLogic.searchable(query)
+}
+
+/**
+ * The sidebar's search box: `GET /chats?q=` over titles and messages (with `tag:`, `project:`, `pinned:`,
+ * `archived:` operators), debounced, paged by cursor, in the sidebar's sort.
+ */
 object SidebarSearch : Store<SearchState>(SearchState()) {
     private const val DEBOUNCE_MS = 250L
     private var job: Job? = null
@@ -26,7 +33,7 @@ object SidebarSearch : Store<SearchState>(SearchState()) {
     fun setQuery(query: String) {
         job?.cancel()
         val q = query.trim()
-        if (q.isEmpty()) {
+        if (!SidebarLogic.searchable(q)) {
             set(SearchState(query = query))
             return
         }
@@ -35,10 +42,10 @@ object SidebarSearch : Store<SearchState>(SearchState()) {
             AppScope.launch {
                 delay(DEBOUNCE_MS)
                 try {
-                    val rows = SidebarApi.search(q, 1)
-                    update { it.copy(results = rows, page = 1, hasMore = rows.size >= PAGE_SIZE, loading = false) }
-                } catch (e: ApiError) {
-                    update { it.copy(loading = false, error = friendlyError(e)) }
+                    val page = SidebarApi.page(null, SidebarStore.value.sort, archived = SidebarLogic.archivedParam(q), q = q)
+                    update { it.copy(results = page.items, cursor = page.nextCursor, loading = false) }
+                } catch (e: ApiProblem) {
+                    update { it.copy(results = emptyList(), cursor = null, loading = false, error = friendly(e)) }
                 }
             }
     }
@@ -46,22 +53,22 @@ object SidebarSearch : Store<SearchState>(SearchState()) {
     fun loadMore() {
         val s = value
         val q = s.query.trim()
-        if (q.isEmpty() || !s.hasMore || s.loading) return
+        val cursor = s.cursor
+        if (!SidebarLogic.searchable(q) || cursor == null || s.loading) return
         update { it.copy(loading = true) }
         job =
             AppScope.launch {
                 try {
-                    val rows = SidebarApi.search(q, s.page + 1)
+                    val page = SidebarApi.page(cursor, SidebarStore.value.sort, archived = SidebarLogic.archivedParam(q), q = q)
                     update {
                         it.copy(
-                            results = SidebarLogic.merge(it.results.orEmpty(), rows),
-                            page = s.page + 1,
-                            hasMore = rows.size >= PAGE_SIZE,
+                            results = SidebarLogic.merge(it.results.orEmpty(), page.items),
+                            cursor = page.nextCursor,
                             loading = false,
                         )
                     }
-                } catch (e: ApiError) {
-                    update { it.copy(loading = false, hasMore = false, error = friendlyError(e)) }
+                } catch (e: ApiProblem) {
+                    update { it.copy(loading = false, cursor = null, error = friendly(e)) }
                 }
             }
     }

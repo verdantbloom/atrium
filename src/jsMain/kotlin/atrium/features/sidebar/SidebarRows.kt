@@ -1,10 +1,11 @@
 package atrium.features.sidebar
 
-import atrium.core.api.ChatListItem
 import atrium.core.format.Format
 import atrium.core.i18n.t
 import atrium.core.js.browser
 import atrium.core.nav.Nav
+import atrium.core.server.ChatSummary
+import atrium.core.session.Auth
 import atrium.core.state.AppScope
 import atrium.core.state.useStore
 import atrium.core.state.useStoreSelect
@@ -13,6 +14,7 @@ import atrium.core.ui.ConfirmDialog
 import atrium.core.ui.Icon
 import atrium.core.ui.IconName
 import atrium.core.ui.MenuButton
+import atrium.core.ui.MenuGroup
 import atrium.core.ui.MenuItem
 import atrium.core.ui.MenuSeparator
 import atrium.core.ui.Modal
@@ -40,11 +42,11 @@ import web.html.HTMLDivElement
 /** What is being dragged inside the sidebar (HTML drag and drop can't read its data during `dragover`). */
 sealed interface DragItem {
     data class Chat(
-        val chat: ChatListItem,
+        val chat: ChatSummary,
         val from: String?,
     ) : DragItem
 
-    data class Folder(
+    data class Project(
         val id: String,
     ) : DragItem
 }
@@ -71,17 +73,16 @@ internal object RowFocus {
 }
 
 external interface ChatRowProps : Props {
-    var chat: ChatListItem
+    var chat: ChatSummary
 
-    /** The project the row is listed in (null: none, or unknown for pinned rows). */
-    var folderId: String?
-    var pinned: Boolean
+    /** The list the row is in: `pinned`, `chats`, or a project id. */
+    var list: String
     var depth: Int
 }
 
 /**
- * One chat: a link (Shift-click pins or unpins), its age, and an actions menu (pin, rename, move, archive, delete).
- * Draggable onto projects. F2 renames, Delete asks to delete.
+ * One chat: a link (Shift-click pins or unpins), its unread / writing dot, its age, and an actions menu (pin, rename,
+ * tags, move, copy, download, archive, delete). Draggable onto projects. F2 renames, Delete asks to delete.
  */
 val ChatRow =
     FC<ChatRowProps>("SidebarChatRow") { props ->
@@ -91,6 +92,8 @@ val ChatRow =
         val (renaming, setRenaming) = useState(false)
         val (deleting, setDeleting) = useState(false)
         val (moving, setMoving) = useState(false)
+        val (tagging, setTagging) = useState(false)
+        val projectsOn = useStoreSelect(SidebarStore) { it.projectsEnabled }
         val link = useRef<HTMLAnchorElement>(null)
         val refocus = useRef(false)
         // The focus goes back to the row when renaming ends, and to the row in its new list after Pin (the old row,
@@ -106,7 +109,8 @@ val ChatRow =
         }
         val href = "/c/${c.id}"
         val current = location.path == href
-        val title = c.title.ifBlank { t("sidebar.untitled", "New chat") }
+        val title = c.title?.trim()?.ifEmpty { null } ?: t("sidebar.untitled", "New chat")
+        val canDelete = Auth.can("chat.delete")
         li {
             className = cx("sidebar-row", "sidebar-row--current".takeIf { current })
             asDynamic().style = depthStyle(props.depth)
@@ -115,10 +119,7 @@ val ChatRow =
                     label = t("sidebar.chat-title", "Chat title")
                     initial = c.title
                     testId = "sidebar-rename-input"
-                    onSubmit = { name ->
-                        SidebarStore.rename(c, name)
-                        null
-                    }
+                    onSubmit = { name -> SidebarStore.rename(c, name) }
                     onDone = {
                         refocus.current = true
                         setRenaming(false)
@@ -138,7 +139,7 @@ val ChatRow =
                 onClick = { e ->
                     if (e.shiftKey && !e.ctrlKey && !e.metaKey) {
                         e.preventDefault()
-                        SidebarStore.togglePin(c, props.pinned)
+                        SidebarStore.togglePin(c)
                     } else if (!e.ctrlKey && !e.metaKey && !e.altKey && e.asDynamic().button == 0) {
                         e.preventDefault()
                         Nav.go(href)
@@ -152,13 +153,15 @@ val ChatRow =
                         }
 
                         "Delete" -> {
-                            e.preventDefault()
-                            setDeleting(true)
+                            if (canDelete) {
+                                e.preventDefault()
+                                setDeleting(true)
+                            }
                         }
                     }
                 }
                 onDragStart = { e ->
-                    Drag.current = DragItem.Chat(c, props.folderId)
+                    Drag.current = DragItem.Chat(c, c.projectId)
                     val dt = e.asDynamic().dataTransfer
                     dt.effectAllowed = "move"
                     dt.setData("text/plain", title)
@@ -168,7 +171,7 @@ val ChatRow =
                     className = cx("sidebar-dot")
                     asDynamic()["data-state"] =
                         when {
-                            c.id in active || c.active -> "active"
+                            c.id in active -> "active"
                             c.unread -> "unread"
                             else -> "idle"
                         }
@@ -179,7 +182,13 @@ val ChatRow =
                 }
                 span {
                     className = cx("sidebar-meta")
-                    +Format.age(c.updatedAt)
+                    +Format.age(Format.epochSeconds(c.updatedAt))
+                }
+                if (c.id in active || c.unread) {
+                    span {
+                        className = cx("sr-only")
+                        +(if (c.id in active) t("sidebar.writing", ", reply being written") else t("sidebar.unread", ", unread"))
+                    }
                 }
             }
             span {
@@ -192,10 +201,10 @@ val ChatRow =
                         buildList {
                             add(
                                 MenuItem(
-                                    if (props.pinned) t("sidebar.unpin", "Unpin") else t("sidebar.pin", "Pin"),
+                                    if (c.pinned) t("sidebar.unpin", "Unpin") else t("sidebar.pin", "Pin"),
                                     {
                                         RowFocus.pending = c.id
-                                        SidebarStore.togglePin(c, props.pinned)
+                                        SidebarStore.togglePin(c)
                                     },
                                     IconName.Pin,
                                     testId = "sidebar-action-pin",
@@ -210,7 +219,8 @@ val ChatRow =
                                     testId = "sidebar-action-rename",
                                 ),
                             )
-                            if (SidebarStore.value.foldersEnabled) {
+                            add(MenuItem(t("sidebar.tags", "Tags…"), { setTagging(true) }, IconName.Tag, testId = "sidebar-action-tags"))
+                            if (projectsOn) {
                                 add(
                                     MenuItem(
                                         t("sidebar.move", "Move to project…"),
@@ -222,22 +232,46 @@ val ChatRow =
                             }
                             add(
                                 MenuItem(
+                                    t("sidebar.copy", "Make a copy"),
+                                    { SidebarStore.duplicate(c) },
+                                    IconName.Copy,
+                                    testId = "sidebar-action-copy",
+                                ),
+                            )
+                            if (Auth.can("chat.export")) {
+                                add(MenuGroup(t("sidebar.download", "Download")))
+                                for (f in ExportFormat.entries) {
+                                    add(
+                                        MenuItem(
+                                            f.label,
+                                            { downloadChat(c.id, c.title, f) },
+                                            IconName.Download,
+                                            testId = "sidebar-action-export-${f.id}",
+                                        ),
+                                    )
+                                }
+                                add(MenuSeparator)
+                            }
+                            add(
+                                MenuItem(
                                     t("sidebar.archive", "Archive"),
                                     { SidebarStore.archive(c) },
                                     IconName.Archive,
                                     testId = "sidebar-action-archive",
                                 ),
                             )
-                            add(MenuSeparator)
-                            add(
-                                MenuItem(
-                                    t("sidebar.delete", "Delete"),
-                                    { setDeleting(true) },
-                                    IconName.Trash,
-                                    danger = true,
-                                    testId = "sidebar-action-delete",
-                                ),
-                            )
+                            if (canDelete) {
+                                add(MenuSeparator)
+                                add(
+                                    MenuItem(
+                                        t("sidebar.delete", "Delete"),
+                                        { setDeleting(true) },
+                                        IconName.Trash,
+                                        danger = true,
+                                        testId = "sidebar-action-delete",
+                                    ),
+                                )
+                            }
                         }
                 }
             }
@@ -254,14 +288,20 @@ val ChatRow =
             }
             onCancel = { setDeleting(false) }
         }
+        if (tagging) {
+            TagsDialog {
+                chat = c
+                onClose = { setTagging(false) }
+            }
+        }
         if (moving) {
-            val folders = SidebarStore.value.folders
+            val projects = SidebarStore.value.projects
             PickProjectDialog {
                 this.title = t("sidebar.move-title", "Move “{title}”", "title" to title)
                 options =
-                    listOf(PickOption(null, t("sidebar.no-project", "No project"), current = props.folderId == null && !props.pinned)) +
-                    folders
-                        .map { PickOption(it.id, SidebarLogic.path(folders, it.id), current = it.id == props.folderId) }
+                    listOf(PickOption(null, t("sidebar.no-project", "No project"), current = c.projectId == null)) +
+                    projects
+                        .map { PickOption(it.id, SidebarLogic.path(projects, it.id), current = it.id == c.projectId) }
                         .sortedBy { it.label.lowercase() }
                 onPick = { id ->
                     setMoving(false)

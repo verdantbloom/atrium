@@ -6,18 +6,21 @@ import atrium.app.RouteDef
 import atrium.app.ShellState
 import atrium.app.Shortcut
 import atrium.app.TopBarItem
-import atrium.core.api.SessionUser
 import atrium.core.seams.SidebarSlots
+import atrium.core.server.Me
 import atrium.core.state.Store
 import atrium.core.ui.IconName
 
 /**
- * Feature `sidebar`: the Chats panel of the sidebar (implements the `SidebarSlots` seam): search, pinned chats,
- * projects (folders, nested, drag and drop), chats grouped by time with infinite scroll, sort, row actions; the
- * Ctrl+K search palette over chats and features; the archived chats page.
+ * Feature `sidebar`: the Chats panel of the sidebar (implements the `SidebarSlots` seam) on Atrium API v1: search with
+ * snippets, pinned chats, projects (nested, drag and drop, instructions and knowledge), chats grouped by time with
+ * cursor paging, unread and "writing" dots, live over realtime; row actions (pin, rename, tags, move, copy, download,
+ * archive, delete); tags, import and export; the Ctrl+K search palette; the archived chats page.
  */
 object SidebarFeature : Feature {
     override val id = "sidebar"
+
+    override val usesServerApi = true
 
     override val sidebarSlots: SidebarSlots = SidebarPanels
 
@@ -32,7 +35,24 @@ object SidebarFeature : Feature {
                 { NewProjectRequest.ask() },
                 IconName.Folder,
                 listOf("folder", "create"),
-                visible = { SidebarStore.foldersAllowed() },
+                feature = "projects",
+                permission = "features.projects",
+            ),
+            Command(
+                "sidebar.import",
+                "Import chats",
+                { ImportRequest.set(true) },
+                IconName.Upload,
+                listOf("upload", "chatgpt"),
+                permission = "chat.import",
+            ),
+            Command(
+                "sidebar.export",
+                "Export all chats",
+                { exportAll() },
+                IconName.Download,
+                listOf("download", "backup"),
+                permission = "chat.export",
             ),
         )
 
@@ -40,13 +60,14 @@ object SidebarFeature : Feature {
 
     override val topBarItems = listOf(TopBarItem("sidebar.palette", SearchPaletteHost, order = 1000))
 
-    override fun onSessionStart(user: SessionUser) = SidebarStore.start()
+    override fun onSignedIn(me: Me) = SidebarStore.start()
 
-    override fun onSessionEnd() {
+    override fun onSignedOut() {
         SidebarStore.stop()
         SidebarSearch.clear()
         SearchPalette.close()
         NewProjectRequest.set(false)
+        ImportRequest.set(false)
     }
 }
 
@@ -58,3 +79,6 @@ object NewProjectRequest : Store<Boolean>(false) {
         set(true)
     }
 }
+
+/** "Import chats" from the command palette: the import dialog is open. */
+object ImportRequest : Store<Boolean>(false)
