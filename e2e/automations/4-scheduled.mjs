@@ -2,7 +2,7 @@
 // into a new chat in the chosen project; the open page follows it live; afterwards it has no next run.
 // Criteria: AUTO-16 (new chat each run, in the project, titled "<name> · <date>"), AUTO-18, AUTO-31.
 import { launch, signIn, shots, axe, finish, seeder, waitFor, waitPath } from '../lib.mjs';
-import { SHOTS, fill, choose, localIn, automations, runRowStatuses } from './helpers.mjs';
+import { SHOTS, fill, choose, localIn, automations, runRowStatuses } from './helpers.js';
 
 const s = await launch(process.argv[2], { tag: 'automations-scheduled', out: SHOTS });
 const { page } = s;

@@ -3,7 +3,7 @@
 // Criteria: AUTO-14, AUTO-15, AUTO-16, AUTO-17, AUTO-25, AUTO-27, AUTO-28, AUTO-29, AUTO-30.
 // The mock answers slowly here (2-runs.env), so a run stays "running" long enough to watch and to cancel.
 import { launch, signIn, shots, axe, noSidewaysScroll, finish, seeder, waitFor, waitPath } from '../lib.mjs';
-import { SHOTS, toast, localIn, runRowStatuses, seedAutomation, waitRunStatus } from './helpers.mjs';
+import { SHOTS, toast, localIn, runRowStatuses, seedAutomation, waitRunStatus } from './helpers.js';
 
 const s = await launch(process.argv[2], { tag: 'automations-runs', out: SHOTS });
 const { page } = s;

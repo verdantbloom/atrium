@@ -1,4 +1,4 @@
-// Shared steps of the automations suites.
+// Shared helpers of the automations e2e files (a .js module, so scripts/e2e.sh, which runs *.mjs, does not run it).
 import { waitFor, sleep } from '../lib.mjs';
 
 export const SHOTS = 'reports/ar-automations';

@@ -2,7 +2,7 @@
 // saving, the automation page, editing (schedule replaced as a whole, conflicts), turning on and off.
 // Criteria: AUTO-1, AUTO-3, AUTO-4, AUTO-5, AUTO-7, AUTO-9, AUTO-12, AUTO-13.
 import { launch, signIn, shots, axe, noSidewaysScroll, finish, seeder, waitFor, waitPath, retype, clickText } from '../lib.mjs';
-import { SHOTS, fill, choose, texts, toast, localIn, weekdayIn, whenOf, automations, seedAutomation } from './helpers.mjs';
+import { SHOTS, fill, choose, texts, toast, localIn, weekdayIn, whenOf, automations, seedAutomation } from './helpers.js';
 
 const s = await launch(process.argv[2], { tag: 'automations-editor', out: SHOTS });
 const { page } = s;

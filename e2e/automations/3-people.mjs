@@ -3,7 +3,7 @@
 // paused after three, notified), other users (404), the permission and the instance feature.
 // Criteria: AUTO-6, AUTO-8, AUTO-10, AUTO-11, AUTO-21, AUTO-23, AUTO-24.
 import { launch, signIn, signOut, shots, axe, noSidewaysScroll, finish, seeder, waitFor, waitPath } from '../lib.mjs';
-import { SHOTS, fill, toast, automations, runRowStatuses } from './helpers.mjs';
+import { SHOTS, fill, toast, automations, runRowStatuses } from './helpers.js';
 
 const s = await launch(process.argv[2], { tag: 'automations-people', out: SHOTS });
 const { page } = s;
