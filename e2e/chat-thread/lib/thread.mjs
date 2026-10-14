@@ -52,13 +52,18 @@ export const questions = (page) => page.$$eval('[data-testid="message-user-text"
 
 /** Wait until there are `n` replies and none is being written (and Send is back). */
 export async function waitReplies(s, n, { timeout = 30000, page = s.page } = {}) {
-  await waitFor(
-    async () => {
-      const r = await replies(page);
-      return r.length === n && r.every((x) => !x.streaming && x.status !== 'streaming' && x.status !== 'pending');
-    },
-    { timeout, what: `${n} finished repl${n === 1 ? 'y' : 'ies'}` },
-  );
+  try {
+    await waitFor(
+      async () => {
+        const r = await replies(page);
+        return r.length === n && r.every((x) => !x.streaming && x.status !== 'streaming' && x.status !== 'pending');
+      },
+      { timeout, what: `${n} finished repl${n === 1 ? 'y' : 'ies'}` },
+    );
+  } catch (err) {
+    const r = await replies(page).catch(() => []);
+    throw new Error(`${err.message}; on screen: ${JSON.stringify(r.map((x) => ({ id: x.id?.slice(-6), status: x.status, streaming: x.streaming })))}`);
+  }
   await page.waitForSelector(sel.send, { visible: true, timeout });
 }
 
