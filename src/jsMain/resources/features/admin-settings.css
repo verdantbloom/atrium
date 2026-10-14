@@ -193,3 +193,5 @@
   .admin-settings-filters { grid-template-columns: 1fr 1fr; }
   .admin-settings-price { flex-direction: column; }
 }
+/* links inside text are underlined (not told apart by colour alone) */
+.admin-settings-text a, .admin-settings-section-desc a { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }

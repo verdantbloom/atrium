@@ -219,7 +219,12 @@ val AudioSection =
                     options = TTS_ENGINES
                     inputId = form.fieldId(tts("engine"))
                     disabled = form.locked(tts("engine"))
-                    hint = form.lockedHint(tts("engine")) ?: t("admin-settings.audio.engine-hint", "Voices belong to an engine: changing it clears the default voice and the allowed voices.")
+                    hint =
+                        form.lockedHint(tts("engine"))
+                            ?: t(
+                                "admin-settings.audio.engine-hint",
+                                "Voices belong to an engine: changing it clears the default voice and the allowed voices.",
+                            )
                     error = form.error(tts("engine"))
                     onChange = { v ->
                         if (v != ttsEngine) {

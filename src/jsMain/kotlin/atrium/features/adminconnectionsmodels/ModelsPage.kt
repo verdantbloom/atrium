@@ -169,7 +169,7 @@ val ModelsPage =
 
                 else -> {
                     val s = loaded.settings
-                    val locked = s.lockedFields.toSet()
+                    val locked = lockedOf(s)
                     val usable = loaded.models.filter { it.enabled && it.available }
                     val names = (loaded.models + loaded.arenas).associate { it.id to it.name }
                     DefaultsSection {

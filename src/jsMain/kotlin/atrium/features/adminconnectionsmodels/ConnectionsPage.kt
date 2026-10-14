@@ -277,7 +277,7 @@ val ConnectionsPage =
                         div {
                             className = cx("$P-card", "$P-options")
                             for (k in Kinds.all) {
-                                val locked = Kinds.settingKey(k) in settings.lockedFields
+                                val locked = Kinds.settingKey(k) in lockedOf(settings)
                                 SwitchRow {
                                     key = react.Key(k.value)
                                     label = Kinds.label(k)
@@ -546,7 +546,7 @@ private external interface OptionsSectionProps : Props {
 private val OptionsSection =
     FC<OptionsSectionProps>("AdminConnectionsOptions") { props ->
         val s = props.settings
-        val locked = s.lockedFields.toSet()
+        val locked = lockedOf(s)
         val (draft, setDraft) = useState { LimitsDraft.of(s) }
         val (base, setBase) = useState(s)
         val (saving, setSaving) = useState(false)

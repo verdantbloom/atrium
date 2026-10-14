@@ -356,7 +356,7 @@ private external interface ScimSettingsFormProps : Props {
 private val ScimSettingsForm =
     FC<ScimSettingsFormProps>("AdminScimSettings") { props ->
         val saved = Scim.Form.of(props.value)
-        val locked = props.value.lockedFields.toSet()
+        val locked = props.value.lockedFields.mapTo(LinkedHashSet()) { it.removePrefix("scim.") }
         val (draft, setDraft) = useState(saved)
         val (saving, setSaving) = useState(false)
         val dirty = draft != saved

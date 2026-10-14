@@ -63,7 +63,15 @@ class ConfigForm(
     fun error(p: Path): String? = state.errors[pathKey(p)]
 
     /** Fields the server environment pins (rule S3): shown, not editable. */
-    val lockedFields: Set<String> get() = state.original?.lockedFields().orEmpty()
+    val lockedFields: Set<String>
+        get() {
+            // the server may name them with the section in front (`general.channelsEnabled`)
+            val prefix = section?.let { sectionCamel(it) + "." }
+            return state.original
+                ?.lockedFields()
+                .orEmpty()
+                .mapTo(LinkedHashSet()) { if (prefix != null) it.removePrefix(prefix) else it }
+        }
 
     fun locked(p: Path): Boolean = lockedFields.locks(p)
 

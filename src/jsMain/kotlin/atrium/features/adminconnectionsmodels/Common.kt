@@ -24,6 +24,10 @@ internal const val P = "admin-connections-models"
 /** What the server shows instead of a stored secret (an API key); sending it back keeps the stored value. */
 internal const val MASK = "********"
 
+/** Fields of the models settings the environment pins, without the section name the server may put in front. */
+internal fun lockedOf(settings: atrium.core.server.ModelsSettings): Set<String> =
+    settings.lockedFields.mapTo(LinkedHashSet()) { it.removePrefix("models.") }
+
 /** The server refuses non-admins on every endpoint of these pages (403), or the item is gone (404). */
 internal fun isDenied(e: ApiProblem) = e.status == 401 || e.status == 403
 
