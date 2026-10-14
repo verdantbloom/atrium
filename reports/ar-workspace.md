@@ -111,7 +111,7 @@ overflow from 320 to 1440 px (`noSidewaysScroll` on every main screen).
 
 - `./gradlew build`: green (warnings as errors, ktlint, unit tests in Chrome headless, production bundle).
 - Unit tests in my packages: workspacemodels 25, promptstools 29, knowledge 28, images 19, skills 11 (112), all
-  passing; the whole suite passes.
+  passing; the whole suite (459 tests) passes.
 - E2E (13 files, 124 steps; each file on a fresh server with `owc mock-llm`; fakes on ephemeral ports: an OpenAPI
   service, an MCP server and an OAuth 2.1 authorization server, a Qdrant-like store, an image engine):
   - `workspace-models`: `1-models` 15 steps, `2-access` 8.
