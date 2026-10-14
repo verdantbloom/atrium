@@ -790,6 +790,8 @@ private val DeliveriesPanel =
                 }
                 pre {
                     className = cx("admin-settings-pre")
+                    tabIndex = 0
+                    ariaLabel = t("admin-settings.webhooks.payload", "What was sent")
                     asDynamic()["data-testid"] = "as-delivery-payload"
                     +PrettyJson.encodeToString(
                         JsonElement.serializer(),
@@ -806,6 +808,8 @@ private val DeliveriesPanel =
                 }
                 pre {
                     className = cx("admin-settings-pre")
+                    tabIndex = 0
+                    ariaLabel = t("admin-settings.webhooks.response", "The receiver's answer (first 2 KB)")
                     asDynamic()["data-testid"] = "as-delivery-response"
                     +(d.responseExcerpt ?: "(empty)")
                 }
