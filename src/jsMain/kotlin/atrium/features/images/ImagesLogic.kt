@@ -179,7 +179,11 @@ object ImagesLogic {
         return ImageJobCreate(
             mode = form.mode,
             prompt = form.prompt.trim(),
-            negativePrompt = form.negativePrompt.trim().ifEmpty { null }.takeIf { !edit },
+            negativePrompt =
+                form.negativePrompt
+                    .trim()
+                    .ifEmpty { null }
+                    .takeIf { !edit },
             size = resolveSize(form),
             n = form.n,
             sourceImageIds = form.sourceImageIds.takeIf { edit && it.isNotEmpty() },
@@ -249,7 +253,10 @@ object ImagesLogic {
     fun withoutImage(
         jobs: List<ImageJob>,
         imageId: String,
-    ): List<ImageJob> = jobs.map { j -> if (j.images.any { it.id == imageId }) j.copy(images = j.images.filterNot { it.id == imageId }) else j }
+    ): List<ImageJob> =
+        jobs.map { j ->
+            if (j.images.any { it.id == imageId }) j.copy(images = j.images.filterNot { it.id == imageId }) else j
+        }
 
     // ------------------------------------------------------------------------------------------- words
 

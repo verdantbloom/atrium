@@ -94,7 +94,14 @@ val ImagesPage =
                         +"Describe a picture and get it drawn, or change one you already have."
                     }
                 }
-                val summary = config?.let { ImagesLogic.engineSummary(it.generation.engine, it.generation.model, it.generation.defaultSize) }
+                val summary =
+                    config?.let {
+                        ImagesLogic.engineSummary(
+                            it.generation.engine,
+                            it.generation.model,
+                            it.generation.defaultSize,
+                        )
+                    }
                 if (isAdmin && !summary.isNullOrEmpty() && (generate != Availability.Off || edit != Availability.Off)) {
                     div {
                         className = cx("images-engine")
@@ -223,9 +230,24 @@ private val Workbench =
             AppScope.launch {
                 try {
                     ImageJobs.start(ImagesLogic.request(form))
-                    toast(if (isEdit) "Changing the image…" else if (form.n > 1) "Creating ${form.n} images…" else "Creating the image…", ToastKind.Info)
+                    toast(
+                        if (isEdit) {
+                            "Changing the image…"
+                        } else if (form.n >
+                            1
+                        ) {
+                            "Creating ${form.n} images…"
+                        } else {
+                            "Creating the image…"
+                        },
+                        ToastKind.Info,
+                    )
                 } catch (e: ApiProblem) {
-                    val fieldErrs = e.errors.associate { it.field to it.message }.filterKeys { it in setOf("prompt", "size", "n", "negativePrompt") }
+                    val fieldErrs =
+                        e.errors.associate { it.field to it.message }.filterKeys {
+                            it in
+                                setOf("prompt", "size", "n", "negativePrompt")
+                        }
                     setErrors(fieldErrs)
                     setProblem(ImagesLogic.errorText(e, isEdit))
                 } finally {
@@ -353,7 +375,12 @@ private val Workbench =
                                 val file = el.files?.item(0)
                                 el.value = ""
                                 if (file != null) {
-                                    val why = ImagesLogic.sourceFileError(file.type as String, (file.size as Number).toDouble(), config.maxSourceBytes.toLong())
+                                    val why =
+                                        ImagesLogic.sourceFileError(
+                                            file.type as String,
+                                            (file.size as Number).toDouble(),
+                                            config.maxSourceBytes.toLong(),
+                                        )
                                     if (why != null) {
                                         setErrors(mapOf("source" to why))
                                         setProblem(why)
@@ -371,7 +398,8 @@ private val Workbench =
                     label = if (isEdit) "What should change?" else "Describe the image"
                     value = f.prompt
                     onChange = { v -> change { it.copy(prompt = v) } }
-                    placeholder = if (isEdit) "Make the sky stormy and add a small boat" else "A lighthouse on a cliff at dusk, painted in oils"
+                    placeholder =
+                        if (isEdit) "Make the sky stormy and add a small boat" else "A lighthouse on a cliff at dusk, painted in oils"
                     rows = 3
                     error = errors["prompt"]
                     inputId = if (isEdit) "images-edit-prompt" else "images-prompt"

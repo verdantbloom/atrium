@@ -73,7 +73,13 @@ object ImagesDraftStore : Store<ImagesDraft>(ImagesDraft()) {
                             update { d -> d.copy(source = d.source?.takeIf { it.uploading }?.copy(progress = p.fraction) ?: d.source) }
                         })
                     update { d ->
-                        if (d.source?.previewUrl != preview) d else d.copy(source = d.source.copy(fileId = result.id, uploading = false, progress = 1.0))
+                        if (d.source?.previewUrl !=
+                            preview
+                        ) {
+                            d
+                        } else {
+                            d.copy(source = d.source.copy(fileId = result.id, uploading = false, progress = 1.0))
+                        }
                     }
                 } catch (e: ApiProblem) {
                     update { d -> if (d.source?.previewUrl == preview) d.copy(source = null) else d }

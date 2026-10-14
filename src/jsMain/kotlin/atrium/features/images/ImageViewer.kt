@@ -126,7 +126,12 @@ val ImageTile =
                         size = ButtonSize.Sm
                         testId = "images-download"
                         onClick = {
-                            AppScope.launch { ImageActions.download(item.url, ImagesLogic.downloadName(item.prompt, props.index, item.mediaType)) }
+                            AppScope.launch {
+                                ImageActions.download(
+                                    item.url,
+                                    ImagesLogic.downloadName(item.prompt, props.index, item.mediaType),
+                                )
+                            }
                         }
                     }
                     IconButton {
@@ -277,7 +282,12 @@ val ImageViewer =
                         icon = IconName.Download
                         testId = "images-viewer-download"
                         onClick = {
-                            AppScope.launch { ImageActions.download(item.url, ImagesLogic.downloadName(item.prompt, index, item.mediaType)) }
+                            AppScope.launch {
+                                ImageActions.download(
+                                    item.url,
+                                    ImagesLogic.downloadName(item.prompt, index, item.mediaType),
+                                )
+                            }
                         }
                         +"Download"
                     }
