@@ -91,21 +91,10 @@ private val InboxPanelBody =
     FC<Props>("InboxPanelBody") {
         val inbox = useStore(Inbox)
         val (unreadOnly, setUnreadOnly) = useState(false)
-        val feed = if (unreadOnly) unreadPanel else Inbox.panel
-        val st = useStore(feed)
         val root = useRef<HTMLDivElement>(null)
         useEffect(Unit) {
             // Move focus into the panel so the keyboard continues there (Escape returns it to the bell).
             browser.setTimeout({ focusables(root.current).firstOrNull()?.focus() }, 0)
-        }
-        useEffect(unreadOnly) {
-            val off = if (unreadOnly) Inbox.attach(unreadPanel) else null
-            if (unreadOnly || !st.loaded) feed.reload()
-            try {
-                awaitCancellation()
-            } finally {
-                off?.invoke()
-            }
         }
         div {
             ref = root
@@ -152,49 +141,10 @@ private val InboxPanelBody =
                     onClick = { setUnreadOnly(true) }
                 }
             }
-            when {
-                st.error != null && st.items.isEmpty() -> {
-                    div {
-                        className = cx("notifications-panel-pad")
-                        LoadFailed {
-                            message = st.error.text
-                            onRetry = { feed.reload() }
-                        }
-                    }
-                }
-
-                !st.loaded -> {
-                    div {
-                        className = cx("notifications-panel-pad")
-                        Skeleton { lines = 3 }
-                    }
-                }
-
-                st.items.isEmpty() -> {
-                    p {
-                        className = cx("notifications-empty")
-                        asDynamic()["data-testid"] = "notifications-empty"
-                        +if (unreadOnly) {
-                            t("notifications.none-unread", "You're all caught up.")
-                        } else {
-                            t("notifications.none", "No notifications yet.")
-                        }
-                    }
-                }
-
-                else -> {
-                    ul {
-                        className = cx("notifications-list")
-                        ariaLabel = t("notifications.title", "Notifications")
-                        for (n in st.items) {
-                            NotificationRow {
-                                key = react.Key(n.id)
-                                notification = n
-                                onOpened = { InboxPanel.close() }
-                            }
-                        }
-                    }
-                }
+            // One component per list: each reads its own store, so switching never shows the other list's rows.
+            PanelFeed {
+                key = react.Key(if (unreadOnly) "unread" else "all")
+                this.unreadOnly = unreadOnly
             }
             div {
                 className = cx("notifications-panel-foot")
@@ -213,6 +163,73 @@ private val InboxPanelBody =
                     onClick = {
                         InboxPanel.close()
                         Nav.go("/settings/notifications")
+                    }
+                }
+            }
+        }
+    }
+
+private external interface PanelFeedProps : Props {
+    var unreadOnly: Boolean
+}
+
+/** The panel's list: the latest notifications, or the unread ones (attached to the live events while shown). */
+private val PanelFeed =
+    FC<PanelFeedProps>("PanelFeed") { props ->
+        val unreadOnly = props.unreadOnly
+        val feed = if (unreadOnly) unreadPanel else Inbox.panel
+        val st = useStore(feed)
+        useEffect(Unit) {
+            val off = if (unreadOnly) Inbox.attach(unreadPanel) else null
+            // The unread list is fetched fresh each time (what it held last time may be read by now).
+            if (unreadOnly) unreadPanel.set(FeedState())
+            if (unreadOnly || !feed.value.loaded) feed.reload()
+            try {
+                awaitCancellation()
+            } finally {
+                off?.invoke()
+            }
+        }
+        when {
+            st.error != null && st.items.isEmpty() -> {
+                div {
+                    className = cx("notifications-panel-pad")
+                    LoadFailed {
+                        message = st.error.text
+                        onRetry = { feed.reload() }
+                    }
+                }
+            }
+
+            !st.loaded -> {
+                div {
+                    className = cx("notifications-panel-pad")
+                    Skeleton { lines = 3 }
+                }
+            }
+
+            st.items.isEmpty() -> {
+                p {
+                    className = cx("notifications-empty")
+                    asDynamic()["data-testid"] = "notifications-empty"
+                    +if (unreadOnly) {
+                        t("notifications.none-unread", "You're all caught up.")
+                    } else {
+                        t("notifications.none", "No notifications yet.")
+                    }
+                }
+            }
+
+            else -> {
+                ul {
+                    className = cx("notifications-list")
+                    ariaLabel = t("notifications.title", "Notifications")
+                    for (n in st.items) {
+                        NotificationRow {
+                            key = react.Key(n.id)
+                            notification = n
+                            onOpened = { InboxPanel.close() }
+                        }
                     }
                 }
             }
