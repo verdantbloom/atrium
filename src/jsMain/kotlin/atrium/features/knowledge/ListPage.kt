@@ -112,7 +112,14 @@ val KnowledgeListPage =
             setLoadingMore(true)
             AppScope.launch {
                 try {
-                    val next = Server.knowledge.listKnowledgeBases(cursor = c, limit = PAGE, q = q, ownership = ownership.id, sort = sort.id)
+                    val next =
+                        Server.knowledge.listKnowledgeBases(
+                            cursor = c,
+                            limit = PAGE,
+                            q = q,
+                            ownership = ownership.id,
+                            sort = sort.id,
+                        )
                     setRows { old -> (old.orEmpty() + next.items).distinctBy { it.id } }
                     setTotal(next.total)
                     setCursor(next.nextCursor)
@@ -137,7 +144,23 @@ val KnowledgeListPage =
                     span {
                         className = cx("ui-page-sub")
                         asDynamic()["data-testid"] = "knowledge-count"
-                        +(if (rows == null) "" else if (total == 1) t("knowledge.count-one", "1 knowledge base") else t("knowledge.count", "{n} knowledge bases", "n" to total))
+                        +(
+                            if (rows ==
+                                null
+                            ) {
+                                ""
+                            } else if (total ==
+                                1
+                            ) {
+                                t("knowledge.count-one", "1 knowledge base")
+                            } else {
+                                t(
+                                    "knowledge.count",
+                                    "{n} knowledge bases",
+                                    "n" to total,
+                                )
+                            }
+                        )
                     }
                 }
                 div {
@@ -166,14 +189,20 @@ val KnowledgeListPage =
             }
             p {
                 className = cx("knowledge-lede")
-                +t("knowledge.lede", "Collections of documents a model can search. Attach one to a chat with # in the composer, or open it and choose “Chat with it”.")
+                +t(
+                    "knowledge.lede",
+                    "Collections of documents a model can search. Attach one to a chat with # in the composer, or open it and choose “Chat with it”.",
+                )
             }
             if (me != null && !canCreate) {
                 Notice {
                     kind = NoticeKind.Info
                     span {
                         asDynamic()["data-testid"] = "knowledge-no-create"
-                        +t("knowledge.no-create", "You can use the knowledge bases others share with you. Creating your own needs permission from an admin.")
+                        +t(
+                            "knowledge.no-create",
+                            "You can use the knowledge bases others share with you. Creating your own needs permission from an admin.",
+                        )
                     }
                 }
             }
@@ -242,9 +271,20 @@ val KnowledgeListPage =
                             }
                         body =
                             when {
-                                q != null -> null
-                                canCreate -> t("knowledge.empty-body", "Create one, add documents to it, and attach it to a chat to answer from them.")
-                                else -> t("knowledge.empty-body-user", "When someone shares a knowledge base with you, it shows up here.")
+                                q != null -> {
+                                    null
+                                }
+
+                                canCreate -> {
+                                    t(
+                                        "knowledge.empty-body",
+                                        "Create one, add documents to it, and attach it to a chat to answer from them.",
+                                    )
+                                }
+
+                                else -> {
+                                    t("knowledge.empty-body-user", "When someone shares a knowledge base with you, it shows up here.")
+                                }
                             }
                         if (canCreate && q == null && ownership != Ownership.Shared) {
                             Button {

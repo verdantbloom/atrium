@@ -112,7 +112,19 @@ val KnowledgeDetailPage =
                     },
                     Realtime.onTopicEnded { ended ->
                         if (ended.topic == topic) {
-                            setGone(if (ended.reason == "deleted") Unavailable.Deleted else if (ended.reason == "access_revoked") Unavailable.Revoked else Unavailable.Missing)
+                            setGone(
+                                if (ended.reason ==
+                                    "deleted"
+                                ) {
+                                    Unavailable.Deleted
+                                } else if (ended.reason ==
+                                    "access_revoked"
+                                ) {
+                                    Unavailable.Revoked
+                                } else {
+                                    Unavailable.Missing
+                                },
+                            )
                         }
                     },
                     Realtime.onReconnect { AppScope.launch { load() } },
@@ -145,7 +157,14 @@ val KnowledgeDetailPage =
             AppScope.launch {
                 try {
                     Server.knowledge.reindexKnowledgeBase(target.id)
-                    toast(t("knowledge.reindex-started", "Reindexing “{name}”. Files show their progress as they are read again.", "name" to target.name), ToastKind.Ok)
+                    toast(
+                        t(
+                            "knowledge.reindex-started",
+                            "Reindexing “{name}”. Files show their progress as they are read again.",
+                            "name" to target.name,
+                        ),
+                        ToastKind.Ok,
+                    )
                 } catch (e: ApiProblem) {
                     toast(KnowledgeLogic.message(e), if (e.code == "knowledge.reindex_running") ToastKind.Info else ToastKind.Error)
                 }
@@ -182,9 +201,20 @@ val KnowledgeDetailPage =
                             }
                         body =
                             when (gone) {
-                                Unavailable.Deleted -> t("knowledge.was-deleted-body", "Its owner deleted it while you had it open.")
-                                Unavailable.Revoked -> t("knowledge.revoked-body", "Its owner changed who can read it. Ask them to share it with you again.")
-                                else -> t("knowledge.missing-body", "It doesn't exist, or it isn't shared with you.")
+                                Unavailable.Deleted -> {
+                                    t("knowledge.was-deleted-body", "Its owner deleted it while you had it open.")
+                                }
+
+                                Unavailable.Revoked -> {
+                                    t(
+                                        "knowledge.revoked-body",
+                                        "Its owner changed who can read it. Ask them to share it with you again.",
+                                    )
+                                }
+
+                                else -> {
+                                    t("knowledge.missing-body", "It doesn't exist, or it isn't shared with you.")
+                                }
                             }
                         Button {
                             variant = ButtonVariant.Secondary
@@ -260,7 +290,14 @@ val KnowledgeDetailPage =
                                         testId = "knowledge-menu"
                                         items =
                                             buildList<MenuEntry> {
-                                                add(MenuItem(t("knowledge.edit", "Edit details"), { setEditing(true) }, IconName.Pencil, testId = "knowledge-edit"))
+                                                add(
+                                                    MenuItem(
+                                                        t("knowledge.edit", "Edit details"),
+                                                        { setEditing(true) },
+                                                        IconName.Pencil,
+                                                        testId = "knowledge-edit",
+                                                    ),
+                                                )
                                                 if (!external) {
                                                     add(
                                                         MenuItem(
@@ -341,7 +378,10 @@ val KnowledgeDetailPage =
                             kind = NoticeKind.Plain
                             span {
                                 asDynamic()["data-testid"] = "knowledge-read-only"
-                                +t("knowledge.read-only-body", "You can read this knowledge base and use it in chats. Only people with edit access can change it.")
+                                +t(
+                                    "knowledge.read-only-body",
+                                    "You can read this knowledge base and use it in chats. Only people with edit access can change it.",
+                                )
                             }
                         }
                     }
@@ -352,9 +392,15 @@ val KnowledgeDetailPage =
                                 asDynamic()["data-testid"] = "knowledge-needs-reindex"
                                 +(
                                     if (external) {
-                                        t("knowledge.needs-reindex-external", "The embedding model changed and this collection's vectors no longer match. Recreate it after re-embedding the collection.")
+                                        t(
+                                            "knowledge.needs-reindex-external",
+                                            "The embedding model changed and this collection's vectors no longer match. Recreate it after re-embedding the collection.",
+                                        )
                                     } else {
-                                        t("knowledge.needs-reindex", "The embedding model changed. Reindex this knowledge base before it can be searched.")
+                                        t(
+                                            "knowledge.needs-reindex",
+                                            "The embedding model changed. Reindex this knowledge base before it can be searched.",
+                                        )
                                     }
                                 )
                             }

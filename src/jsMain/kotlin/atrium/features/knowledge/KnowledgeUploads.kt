@@ -80,7 +80,16 @@ open class UploadQueue(
                 val key = "u${++seq}"
                 requests[key] = f
                 outcomes[key] = CompletableDeferred()
-                UploadItem(key, kbId, f.folderId, f.name, f.blob.asDynamic().size.unsafeCast<Double?>() ?: 0.0)
+                UploadItem(
+                    key,
+                    kbId,
+                    f.folderId,
+                    f.name,
+                    f.blob
+                        .asDynamic()
+                        .size
+                        .unsafeCast<Double?>() ?: 0.0,
+                )
             }
         update { it + items }
         pump()

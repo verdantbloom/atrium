@@ -285,7 +285,13 @@ val AccessEditor =
 
         val general =
             buildList {
-                add(Triple(EveryoneAccess.None, t("knowledge.private", "Private"), t("knowledge.private-hint", "Only you, admins and the people and groups below.")))
+                add(
+                    Triple(
+                        EveryoneAccess.None,
+                        t("knowledge.private", "Private"),
+                        t("knowledge.private-hint", "Only you, admins and the people and groups below."),
+                    ),
+                )
                 add(
                     Triple(
                         EveryoneAccess.Read,
@@ -298,7 +304,13 @@ val AccessEditor =
                     ),
                 )
                 if (props.everyoneWrite || draft.everyone == EveryoneAccess.Write) {
-                    add(Triple(EveryoneAccess.Write, t("knowledge.everyone-edit", "Everyone can edit"), t("knowledge.everyone-edit-hint", "Anyone signed in can add and change files.")))
+                    add(
+                        Triple(
+                            EveryoneAccess.Write,
+                            t("knowledge.everyone-edit", "Everyone can edit"),
+                            t("knowledge.everyone-edit-hint", "Anyone signed in can add and change files."),
+                        ),
+                    )
                 }
             }
 
@@ -464,7 +476,10 @@ val AccessEditor =
                                             SelectOption(AccessLevel.Read.value, t("knowledge.can-read", "Can read")),
                                             SelectOption(AccessLevel.Write.value, t("knowledge.can-edit", "Can edit")),
                                         )
-                                    onChange = { v -> props.onChange(KnowledgeLogic.setGrant(draft, g.copy(level = KnowledgeLogic.grantLevel(v)))) }
+                                    onChange =
+                                        { v ->
+                                            props.onChange(KnowledgeLogic.setGrant(draft, g.copy(level = KnowledgeLogic.grantLevel(v))))
+                                        }
                                 }
                                 IconButton {
                                     icon = IconName.Close
@@ -514,7 +529,11 @@ val AccessDialog =
             AppScope.launch {
                 try {
                     props.onSaved(
-                        Server.knowledge.updateKnowledgeBase(props.kb.id, KnowledgeBaseUpdate(access = draft.toAccess()), ifMatch = props.kb.version),
+                        Server.knowledge.updateKnowledgeBase(
+                            props.kb.id,
+                            KnowledgeBaseUpdate(access = draft.toAccess()),
+                            ifMatch = props.kb.version,
+                        ),
                     )
                 } catch (e: ApiProblem) {
                     if (e.code == ApiProblem.VERSION_MISMATCH) setStale(true)

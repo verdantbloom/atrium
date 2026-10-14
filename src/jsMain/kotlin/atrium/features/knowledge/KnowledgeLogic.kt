@@ -259,6 +259,12 @@ object KnowledgeLogic {
         return (if (dropTop) dirs.drop(1) else dirs).joinToString("/")
     }
 
+    /** `base` + `rel` as a path (`""` is the top). */
+    fun joinPath(
+        base: String,
+        rel: String,
+    ): String = listOf(base, rel).filter { it.isNotEmpty() }.joinToString("/")
+
     /** Every folder path the given folder paths need, parents first (`a/b` → `a`, `a/b`). */
     fun foldersNeeded(dirs: Collection<String>): List<String> {
         val out = LinkedHashSet<String>()
