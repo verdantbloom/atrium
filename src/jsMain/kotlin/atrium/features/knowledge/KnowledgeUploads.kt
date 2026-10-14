@@ -1,96 +1,122 @@
 package atrium.features.knowledge
 
-import atrium.core.api.ApiError
-import atrium.core.api.FilesApi
+import atrium.core.server.ApiProblem
+import atrium.core.server.FilePurpose
+import atrium.core.server.FileUploadResult
+import atrium.core.server.Server
 import atrium.core.state.AppScope
 import atrium.core.state.Store
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import web.blob.Blob
 
-enum class UploadState { Queued, Uploading, Processing, Failed }
+enum class UploadState { Queued, Uploading, Failed }
 
-/** A file on its way into a knowledge base. */
+/** A file on its way into a knowledge base. Finished uploads leave the queue; failed ones stay until dismissed. */
 data class UploadItem(
     val key: String,
     val kbId: String,
-    val dirId: String?,
+    val folderId: String?,
     val name: String,
-    val size: Long,
+    val sizeBytes: Double,
     val state: UploadState = UploadState.Queued,
-    /** 0..1 while uploading. */
-    val progress: Double = 0.0,
-    val fileId: String? = null,
+    /** 0..1 while uploading (null when the browser does not know the total). */
+    val progress: Double? = 0.0,
     val error: String? = null,
+    val errorCode: String? = null,
+    /** A stored file that did not end up in the base (an orphan "Dismiss" deletes). */
+    val orphanFileId: String? = null,
 )
 
-/** Bumped whenever the files of a base change from here (an upload landed): pages reload their file list. */
-object KnowledgeChanges : Store<Int>(0) {
-    fun bump() = update { it + 1 }
+/** How an upload ended: linked into the base (with the server's answer), or failed. */
+sealed interface UploadOutcome {
+    data class Linked(
+        val result: FileUploadResult,
+    ) : UploadOutcome
+
+    data class Failed(
+        val code: String?,
+    ) : UploadOutcome
 }
 
+/** What to upload: the browser file, its name and the folder of the base it goes to. */
+class UploadRequest(
+    val blob: Blob,
+    val name: String,
+    val folderId: String?,
+)
+
 /**
- * The upload queue. Files upload three at a time with `metadata.knowledge_id`, so the server processes them and links
- * them to the base itself; the queue then polls `/process/status` until each is linked or failed. Items stay here
- * only while they are in flight or failed (so a failure can be retried or dismissed); finished ones leave.
+ * Upload queue for knowledge bases (Rule 12): at most [limit] uploads at a time through
+ * `POST /files` with `knowledgeBaseId` and `folderId` (store, link and queue indexing in one request). A file counts as
+ * done once the answer carries its `knowledgeLink`; a duplicate (`409 knowledge.duplicate_file`) or any other problem
+ * stays in the queue with its message until retried or dismissed. "Dismiss" deletes a stored file that was not linked.
  */
-object KnowledgeUploads : Store<List<UploadItem>>(emptyList()) {
-    private const val PARALLEL = 3
-
-    /** Polls of a `completed` file that isn't in the base yet before giving up (about 20 s). */
-    private const val LINK_TRIES = 8
-    private val blobs = HashMap<String, dynamic>()
-
-    /** One outcome per queued file (true = linked), created at enqueue so a late [await] still sees it. */
-    private val outcomes = HashMap<String, CompletableDeferred<Boolean>>()
+open class UploadQueue(
+    private val upload: suspend (kbId: String, req: UploadRequest, onProgress: (Double?) -> Unit) -> FileUploadResult,
+    private val deleteFile: suspend (fileId: String) -> Unit,
+    private val limit: Int = KnowledgeLogic.PARALLEL_UPLOADS,
+) : Store<List<UploadItem>>(emptyList()) {
+    private val requests = HashMap<String, UploadRequest>()
+    private val outcomes = HashMap<String, CompletableDeferred<UploadOutcome>>()
     private val jobs = HashMap<String, Job>()
     private var seq = 0
 
+    /** Bumped when an upload lands (a file was linked): file lists of that base refetch. */
+    val landed = Store(0)
+
     fun of(kbId: String): List<UploadItem> = value.filter { it.kbId == kbId }
 
-    /** Queue files for [kbId] ([dirId] null = the root). Returns their keys. */
+    /** Uploads of [kbId] still queued or running. */
+    fun inFlight(kbId: String): Int = value.count { it.kbId == kbId && it.state != UploadState.Failed }
+
     fun enqueue(
         kbId: String,
-        dirId: String?,
-        files: List<PickedFile>,
+        files: List<UploadRequest>,
     ): List<String> {
         val items =
             files.map { f ->
                 val key = "u${++seq}"
-                blobs[key] = f.file
+                requests[key] = f
                 outcomes[key] = CompletableDeferred()
-                UploadItem(key, kbId, dirId, f.name, f.size)
+                UploadItem(key, kbId, f.folderId, f.name, f.blob.asDynamic().size.unsafeCast<Double?>() ?: 0.0)
             }
         update { it + items }
         pump()
         return items.map { it.key }
     }
 
-    /** Wait until every key has landed (true) or failed (false). */
-    suspend fun await(keys: List<String>): Map<String, Boolean> = keys.associateWith { key -> outcomes[key]?.await() ?: false }
+    /** Wait until every key has landed or failed. */
+    suspend fun await(keys: List<String>): Map<String, UploadOutcome> =
+        keys.associateWith { key -> outcomes[key]?.await() ?: UploadOutcome.Failed(null) }
 
     fun retry(key: String) {
         val item = value.firstOrNull { it.key == key && it.state == UploadState.Failed } ?: return
-        discardServerFile(item)
+        if (requests[key] == null) return
+        discardOrphan(item)
         outcomes[key] = CompletableDeferred()
-        patch(key) { it.copy(state = UploadState.Queued, progress = 0.0, error = null, fileId = null) }
+        patch(key) { it.copy(state = UploadState.Queued, progress = 0.0, error = null, errorCode = null, orphanFileId = null) }
         pump()
     }
 
+    /** Drop an item (cancelling its upload); a stored but unlinked file is deleted. */
     fun dismiss(key: String) {
         val item = value.firstOrNull { it.key == key } ?: return
         jobs.remove(key)?.cancel()
-        discardServerFile(item)
-        finish(key, ok = false)
+        discardOrphan(item)
+        outcomes.remove(key)?.complete(UploadOutcome.Failed(item.errorCode))
+        requests.remove(key)
+        update { list -> list.filterNot { it.key == key } }
+        pump()
     }
 
     /** Signed out: forget everything. */
     fun clear() {
         jobs.values.forEach { it.cancel() }
         jobs.clear()
-        blobs.clear()
-        outcomes.values.forEach { it.complete(false) }
+        requests.clear()
+        outcomes.values.forEach { it.complete(UploadOutcome.Failed(null)) }
         outcomes.clear()
         set(emptyList())
     }
@@ -102,148 +128,74 @@ object KnowledgeUploads : Store<List<UploadItem>>(emptyList()) {
 
     private fun pump() {
         val running = value.count { it.state == UploadState.Uploading }
-        val next = value.filter { it.state == UploadState.Queued }.take((PARALLEL - running).coerceAtLeast(0))
+        val next = value.filter { it.state == UploadState.Queued }.take((limit - running).coerceAtLeast(0))
         for (item in next) {
-            patch(item.key) { it.copy(state = UploadState.Uploading) }
+            patch(item.key) { it.copy(state = UploadState.Uploading, progress = 0.0) }
             jobs[item.key] = AppScope.launch { run(item) }
         }
     }
 
     private suspend fun run(item: UploadItem) {
-        val blob = blobs[item.key]
+        val req = requests[item.key] ?: return
         try {
-            val stored =
-                KnowledgeApi.upload(blob, item.name, item.kbId, item.dirId) { p ->
-                    patch(item.key) { it.copy(progress = p) }
-                }
-            patch(item.key) { it.copy(state = UploadState.Processing, progress = 1.0, fileId = stored.id) }
-            pump()
-            watch(item.key, stored.id)
-        } catch (e: ApiError) {
-            fail(item.key, KnowledgeLogic.message(e))
-            pump()
-        }
-    }
-
-    /**
-     * Poll the processing status until the file is linked to the base or has failed. The server reads the file, marks
-     * it `completed`, then processes it again for the base (where it can still fail, e.g. as a duplicate) and links
-     * it: so `completed` only counts once the file shows up in the base.
-     */
-    private suspend fun watch(
-        key: String,
-        fileId: String,
-    ) {
-        val item = value.firstOrNull { it.key == key } ?: return
-        var wait = 400L
-        var errors = 0
-        var unlinked = 0
-        while (true) {
-            delay(wait)
-            wait = (wait * 3 / 2).coerceAtMost(3000)
-            val status =
-                try {
-                    KnowledgeApi.fileStatus(fileId).status.also { errors = 0 }
-                } catch (e: ApiError) {
-                    if (++errors >= 5) {
-                        fail(key, KnowledgeLogic.message(e))
-                        return
-                    }
-                    continue
-                }
-            when (status) {
-                "completed" -> {
-                    val linked =
-                        try {
-                            KnowledgeApi.files(item.kbId, null, item.name, KbSort.Updated, 1).items.any { it.id == fileId }
-                        } catch (_: ApiError) {
-                            false
-                        }
-                    if (linked) {
-                        finish(key, ok = true)
-                        KnowledgeChanges.bump()
-                        return
-                    }
-                    if (++unlinked >= LINK_TRIES) {
-                        fail(key, "Uploaded, but it wasn't added to this knowledge base.")
-                        return
-                    }
-                }
-
-                "failed" -> {
-                    val reason =
-                        try {
-                            KnowledgeApi.file(fileId).error
-                        } catch (_: ApiError) {
-                            null
-                        }
-                    fail(key, reason?.let { KnowledgeLogic.stripStatus(it) } ?: "Couldn't read this file.")
-                    return
-                }
+            val result = upload(item.kbId, req) { p -> patch(item.key) { it.copy(progress = p) } }
+            if (result.knowledgeLink != null) {
+                finish(item.key, UploadOutcome.Linked(result))
+            } else {
+                fail(item.key, "Uploaded, but it wasn't added to this knowledge base.", null, result.id)
             }
+        } catch (e: ApiProblem) {
+            fail(item.key, KnowledgeLogic.message(e), e.code, null)
         }
     }
 
     private fun fail(
         key: String,
         error: String,
+        code: String?,
+        orphan: String?,
     ) {
         jobs.remove(key)
-        patch(key) { it.copy(state = UploadState.Failed, error = error) }
-        outcomes[key]?.complete(false)
+        patch(key) { it.copy(state = UploadState.Failed, error = error, errorCode = code, orphanFileId = orphan, progress = null) }
+        outcomes[key]?.complete(UploadOutcome.Failed(code))
+        pump()
     }
 
     private fun finish(
         key: String,
-        ok: Boolean,
+        outcome: UploadOutcome,
     ) {
         jobs.remove(key)
-        blobs.remove(key)
+        requests.remove(key)
         update { list -> list.filterNot { it.key == key } }
-        outcomes[key]?.complete(ok)
+        outcomes[key]?.complete(outcome)
+        landed.update { it + 1 }
+        pump()
     }
 
-    /** A failed upload left a stored file behind that no base uses: delete it (best effort). */
-    private fun discardServerFile(item: UploadItem) {
-        val id = item.fileId ?: return
-        if (item.state != UploadState.Failed) return
+    private fun discardOrphan(item: UploadItem) {
+        val id = item.orphanFileId ?: return
         AppScope.launch {
             try {
-                FilesApi.delete(id)
-            } catch (_: ApiError) {
+                deleteFile(id)
+            } catch (_: ApiProblem) {
+                // Already gone, or not ours to delete: nothing left to clean up.
             }
         }
     }
 }
 
-/**
- * Turns folder paths (`docs/api`, relative to a starting folder) into directory ids of a base, creating the
- * directories that don't exist yet. One resolver per batch: it caches what it has seen.
- */
-class FolderResolver(
-    private val kbId: String,
-    baseId: String?,
-    known: Map<String, String> = emptyMap(),
-) {
-    private val ids =
-        HashMap<String, String?>().apply {
-            put("", baseId)
-            putAll(known)
-        }
-    private val children = HashMap<String?, List<KbDirectory>>()
-
-    suspend fun resolve(path: String): String? {
-        if (ids.containsKey(path)) return ids[path]
-        val (parentPath, name) = KnowledgeLogic.splitLast(path)
-        val parentId = resolve(parentPath)
-        val siblings =
-            children.getOrPut(parentId) {
-                KnowledgeApi.files(kbId, parentId ?: "", "", KbSort.Name, 1).directories
-            }
-        val dir =
-            siblings.firstOrNull { it.name == name }
-                ?: KnowledgeApi.createDir(kbId, name, parentId).also { children[parentId] = siblings + it }
-        ids[path] = dir.id
-        return dir.id
-    }
-}
+/** The app's upload queue (Atrium API v1). */
+object KnowledgeUploads : UploadQueue(
+    upload = { kbId, req, onProgress ->
+        Server.files.uploadFile(
+            req.blob,
+            fileName = req.name,
+            purpose = FilePurpose.Knowledge,
+            knowledgeBaseId = kbId,
+            folderId = req.folderId,
+            onProgress = { p -> onProgress(p.fraction) },
+        )
+    },
+    deleteFile = { id -> Server.files.deleteFile(id) },
+)
