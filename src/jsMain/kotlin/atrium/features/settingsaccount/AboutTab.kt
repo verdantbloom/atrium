@@ -1,7 +1,6 @@
 package atrium.features.settingsaccount
 
 import atrium.app.ATRIUM_VERSION
-import atrium.app.pages.LicenceData
 import atrium.core.i18n.t
 import atrium.core.nav.Link
 import atrium.core.session.Auth
@@ -16,9 +15,6 @@ import react.dom.html.ReactHTML.dd
 import react.dom.html.ReactHTML.div
 import react.dom.html.ReactHTML.dl
 import react.dom.html.ReactHTML.dt
-import react.dom.html.ReactHTML.li
-import react.dom.html.ReactHTML.span
-import react.dom.html.ReactHTML.ul
 
 /** Settings › About: versions and the third-party notices. */
 val AboutTab =
@@ -70,24 +66,13 @@ val AboutTab =
             }
             Section {
                 title = t("settings-account.about.licences", "Licences")
-                description = t("settings-account.about.licences-desc", "Atrium is built on these open-source components.")
+                description =
+                    t(
+                        "settings-account.about.licences-desc",
+                        "Atrium is built on open-source components: React and Kotlin, markdown-it, DOMPurify, highlight.js, KaTeX, " +
+                            "Yjs, CodeMirror, Pyodide and the JetBrains Mono typeface, among others.",
+                    )
                 testId = "settings-licences"
-                ul {
-                    className = cx("settings-account-licences")
-                    for (n in LicenceData.frontend) {
-                        li {
-                            key = react.Key(n.name)
-                            span {
-                                className = cx("settings-account-licence-name")
-                                +n.name
-                            }
-                            span {
-                                className = cx("settings-account-licence-meta")
-                                +n.licence
-                            }
-                        }
-                    }
-                }
                 div {
                     className = cx("settings-account-links")
                     Link {
