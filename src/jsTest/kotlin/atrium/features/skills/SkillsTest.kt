@@ -121,7 +121,10 @@ class SkillsFormTest {
         assertEquals("release-notes", SkillsLogic.slugFrom("Release notes"))
         assertEquals("q3-report-v2", SkillsLogic.slugFrom("  Q3 report — v2! "))
         assertEquals("", SkillsLogic.slugFrom("!!!"))
-        assertEquals(64, SkillsLogic.slugFrom("a ".repeat(80)).length.coerceAtMost(64))
+        // cut to 64 characters, then a trailing hyphen is dropped
+        val long = SkillsLogic.slugFrom("a ".repeat(80))
+        assertTrue(long.length in 63..64, long)
+        assertNull(SkillsLogic.slugError(long))
         assertNull(SkillsLogic.slugError(SkillsLogic.slugFrom("word ".repeat(30))))
         assertEquals("Release notes", SkillsLogic.nameFromSlug("release-notes"))
     }

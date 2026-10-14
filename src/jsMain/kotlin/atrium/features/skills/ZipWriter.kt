@@ -87,12 +87,13 @@ object ZipWriter {
             out.u32(offsets[i])
             out.bytes(names[i])
         }
+        val centralLength = out.pos - centralStart
         out.u32(END)
         out.u16(0)
         out.u16(0)
         out.u16(entries.size)
         out.u16(entries.size)
-        out.u32(out.pos - centralStart)
+        out.u32(centralLength)
         out.u32(centralStart)
         out.u16(0)
         return out.data

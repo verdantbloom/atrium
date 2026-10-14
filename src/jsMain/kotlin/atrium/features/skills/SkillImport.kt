@@ -194,7 +194,10 @@ val SkillImportDialog =
                 className = cx("skills-import")
                 p {
                     className = cx("skills-hint")
-                    +"A skill is a folder with a SKILL.md file (a name and description at the top, then the instructions) and any files it needs. Pick the folder, or a zip of it."
+                    +(
+                        "A skill is a folder with a SKILL.md file (a name and description at the top, then the " +
+                            "instructions) and any files it needs. Pick the folder, or a zip of it."
+                    )
                 }
                 div {
                     className = cx("skills-import-pick")
