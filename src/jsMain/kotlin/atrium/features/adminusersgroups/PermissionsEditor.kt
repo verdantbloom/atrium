@@ -1,12 +1,13 @@
 package atrium.features.adminusersgroups
 
 import atrium.core.i18n.t
+import atrium.core.server.PermissionCatalog
+import atrium.core.server.PermissionSet
 import atrium.core.ui.Button
 import atrium.core.ui.ButtonSize
 import atrium.core.ui.ButtonVariant
 import atrium.core.ui.Toggle
 import atrium.core.ui.cx
-import kotlinx.serialization.json.JsonObject
 import react.FC
 import react.Props
 import react.dom.html.ReactHTML.div
@@ -16,61 +17,69 @@ import react.dom.html.ReactHTML.p
 import react.dom.html.ReactHTML.span
 
 external interface PermissionsEditorProps : Props {
-    /** The tree being edited. */
-    var value: JsonObject
+    /** The set being edited. */
+    var value: PermissionSet
 
-    /** The complete default tree: which sections and switches exist. */
-    var template: JsonObject
+    /** Which sections and switches exist (`GET /permissions/catalog`). */
+    var catalog: PermissionCatalog
 
-    /** For a group: the defaults, to mark switches everyone already has. Null when editing the defaults. */
-    var everyone: JsonObject?
-    var onChange: (JsonObject) -> Unit
+    /** For a group: the default permissions, to mark switches everyone already has. Null when editing the defaults. */
+    var everyone: PermissionSet?
+    var onChange: (PermissionSet) -> Unit
+
+    /** Read-only (while saving). */
+    var disabled: Boolean?
     var testId: String?
 }
 
-/** Sections of on/off switches over a permission tree, with "all on / all off" per section. */
+/** One switch per catalog key, by section, with "N of M on" and "All on" / "All off" per section. */
 val PermissionsEditor =
     FC<PermissionsEditorProps>("AdminPermissionsEditor") { props ->
-        val sections = PermissionTree.sections(props.template)
+        val sections = Perms.sections(props.catalog)
+        val off = props.disabled == true
         div {
             className = cx("admin-users-groups-perms")
             props.testId?.let { asDynamic()["data-testid"] = it }
             for (s in sections) {
-                val on = s.items.count { PermissionTree.value(props.value, s.key, it.key) }
+                val keys = s.keys
+                val on = Perms.countOn(props.value, keys)
                 fieldset {
-                    key = react.Key(s.key)
+                    key = react.Key(s.id)
                     className = cx("admin-users-groups-perm-section", "ui-card")
-                    asDynamic()["data-section"] = s.key
+                    asDynamic()["data-section"] = s.id
                     legend {
                         className = cx("sr-only")
-                        +s.title
+                        +s.label
                     }
                     div {
                         className = cx("admin-users-groups-perm-head")
                         div {
                             className = cx("admin-users-groups-perm-title")
                             ariaHidden = true
-                            +s.title
+                            +s.label
                         }
                         span {
                             className = cx("admin-users-groups-perm-count")
-                            +t("admin-users-groups.perm-count", "{on} of {n} on", "on" to on, "n" to s.items.size)
+                            asDynamic()["data-testid"] = "aug-perm-count"
+                            +t("admin-users-groups.perm-count", "{on} of {n} on", "on" to on, "n" to keys.size)
                         }
                         span { className = cx("spacer") }
                         Button {
                             variant = ButtonVariant.Ghost
                             size = ButtonSize.Sm
-                            disabled = on == s.items.size
-                            ariaLabel = t("admin-users-groups.all-on-label", "All on: {section}", "section" to s.title)
-                            onClick = { props.onChange(PermissionTree.setAll(props.value, props.template, s.key, true)) }
+                            disabled = off || on == keys.size
+                            testId = "aug-all-on"
+                            ariaLabel = t("admin-users-groups.all-on-label", "All on: {section}", "section" to s.label)
+                            onClick = { props.onChange(Perms.withAll(props.value, keys, true)) }
                             +t("admin-users-groups.all-on", "All on")
                         }
                         Button {
                             variant = ButtonVariant.Ghost
                             size = ButtonSize.Sm
-                            disabled = on == 0
-                            ariaLabel = t("admin-users-groups.all-off-label", "All off: {section}", "section" to s.title)
-                            onClick = { props.onChange(PermissionTree.setAll(props.value, props.template, s.key, false)) }
+                            disabled = off || on == 0
+                            testId = "aug-all-off"
+                            ariaLabel = t("admin-users-groups.all-off-label", "All off: {section}", "section" to s.label)
+                            onClick = { props.onChange(Perms.withAll(props.value, keys, false)) }
                             +t("admin-users-groups.all-off", "All off")
                         }
                     }
@@ -83,16 +92,23 @@ val PermissionsEditor =
                     div {
                         className = cx("admin-users-groups-perm-grid")
                         for (item in s.items) {
-                            val checked = PermissionTree.value(props.value, s.key, item.key)
-                            val forEveryone = props.everyone?.let { PermissionTree.value(it, s.key, item.key) } == true
+                            val checked = Perms.on(props.value, item.key)
+                            val forEveryone = props.everyone?.let { Perms.on(it, item.key) } == true
+                            val needs = Perms.requiresText(item, props.catalog)
                             div {
                                 key = react.Key(item.key)
                                 className = cx("admin-users-groups-perm-item")
-                                asDynamic()["data-perm"] = "${s.key}.${item.key}"
+                                asDynamic()["data-perm"] = item.key
                                 Toggle {
                                     label = item.label
                                     this.checked = checked
-                                    onChange = { v -> props.onChange(PermissionTree.set(props.value, s.key, item.key, v)) }
+                                    disabled = off
+                                    onChange = { v -> props.onChange(Perms.with(props.value, item.key, v)) }
+                                }
+                                span {
+                                    className = cx("admin-users-groups-perm-help")
+                                    +item.description
+                                    needs?.let { +" $it." }
                                 }
                                 if (forEveryone) {
                                     span {

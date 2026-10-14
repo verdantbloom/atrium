@@ -1,10 +1,13 @@
 package atrium.features.adminusersgroups
 
-import atrium.core.api.ApiJson
-import atrium.core.api.jsonObject
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.jsonObject
+import atrium.core.server.ApiProblem
+import atrium.core.server.FieldError
+import atrium.core.server.GroupSource
+import atrium.core.server.PermissionCatalog
+import atrium.core.server.ScimSettings
+import atrium.core.server.ServerJson
+import atrium.core.server.User
+import atrium.core.server.UserRole
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -12,248 +15,156 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-class AdminModelsTest {
+class AdminUsersGroupsTest {
+    private val catalog =
+        ServerJson.decodeFromString(
+            PermissionCatalog.serializer(),
+            """
+            {"sections": [{"id": "workspace", "label": "Workspace", "description": "Build things"},
+                          {"id": "chat", "label": "Chat", "description": ""}],
+             "items": [
+               {"key": "workspace.models", "section": "workspace", "label": "Build models", "description": "d", "builtInDefault": false, "requires": []},
+               {"key": "workspace.prompts", "section": "workspace", "label": "Prompts", "description": "d", "builtInDefault": true, "requires": []},
+               {"key": "chat.controls", "section": "chat", "label": "Chat controls", "description": "d", "builtInDefault": true, "requires": []},
+               {"key": "chat.system_prompt", "section": "chat", "label": "System prompt", "description": "d", "builtInDefault": true, "requires": ["chat.controls", "feature:api_keys"]},
+               {"key": "future.thing", "section": "future_stuff", "label": "Later", "description": "", "builtInDefault": false, "requires": []}
+             ]}
+            """.trimIndent(),
+        )
+
+    private fun user(
+        role: String = "user",
+        locale: String? = null,
+    ) = ServerJson.decodeFromString(
+        User.serializer(),
+        """{"id":"u1","email":"dana@example.com","name":"Dana Reyes","avatarUrl":null,"role":"$role","active":true,"source":"local","hasPassword":true,
+           "locale":${locale?.let { "\"$it\"" } ?: "null"},"groups":[],"groupCount":0,"lastActiveAt":null,"createdAt":"2026-10-01T00:00:00Z","updatedAt":"2026-10-01T00:00:00Z"}""",
+    )
+
     @Test
-    fun decodesTheUserListPage() {
-        // contract/fixtures/users/list.json, "admin: default (created_at desc)" (one row)
-        val page =
-            ApiJson.decodeFromString(
-                AdminUserPage.serializer(),
-                """
-                {"users": [{"id": "00000000-0000-0000-0000-000000000003", "email": "other@example.com", "username": null,
-                  "role": "user", "name": "Other", "profile_image_url": "/user.png", "profile_banner_image_url": null,
-                  "bio": null, "gender": null, "date_of_birth": null, "timezone": null, "presence_state": null,
-                  "status_emoji": null, "status_message": null, "status_expires_at": null, "info": null, "settings": null,
-                  "oauth": null, "scim": null, "last_active_at": 1700000200, "updated_at": 1700000200,
-                  "created_at": 1700000200, "group_ids": ["a1000000-0000-0000-0000-000000000001"]}], "total": 4}
-                """.trimIndent(),
-            )
-        assertEquals(4, page.total)
-        val u = page.users.single()
-        assertEquals("Other", u.name)
-        assertEquals("user", u.role)
-        assertEquals(1700000200L, u.createdAt)
-        assertEquals(listOf("a1000000-0000-0000-0000-000000000001"), u.groupIds)
+    fun sortParamsRoundTripAndToggle() {
+        assertEquals("-createdAt", UserSort().param)
+        val byName = UserSort().toggle(UserSortColumn.Name)
+        assertEquals("name", byName.param)
+        assertEquals("-name", byName.toggle(UserSortColumn.Name).param)
+        assertEquals("-lastActiveAt", byName.toggle(UserSortColumn.LastActive).param, "dates start newest first")
+        assertEquals(byName, UserSort.parse("name"))
+        assertEquals(UserSort(), UserSort.parse("bogus"))
+        assertEquals("ascending", byName.ariaSort(UserSortColumn.Name))
+        assertEquals("none", byName.ariaSort(UserSortColumn.Email))
+        assertEquals(10, UserSort.options.size)
     }
 
     @Test
-    fun decodesGroupsAndUserInfo() {
-        // contract/fixtures/access/list.json (admin) and users/all.json
-        val groups =
-            ApiJson.decodeFromString(
-                kotlinx.serialization.builtins.ListSerializer(Group.serializer()),
-                """
-                [{"id": "e1", "user_id": "u1", "name": "Engineering", "description": "Builders",
-                  "data": {"config": {"share": "members"}}, "meta": null, "permissions": {"workspace": {"models": true}},
-                  "created_at": 1700003000, "updated_at": 1700003000, "member_count": 2},
-                 {"id": "e3", "user_id": "u1", "name": "Empty", "description": "", "data": null, "meta": null,
-                  "permissions": null, "created_at": 1700003200, "updated_at": 1700003200, "member_count": 0}]
-                """.trimIndent(),
-            )
-        assertEquals(2, groups[0].memberCount)
-        assertTrue(PermissionTree.value(groups[0].permissions, "workspace", "models"))
-        assertNull(groups[1].permissions)
-        val all =
-            ApiJson.decodeFromString(
-                UserInfoPage.serializer(),
-                """
-                {"users": [{"status_emoji": null, "id": "p", "name": "Pending", "email": "p@x.com", "role": "pending",
-                  "bio": null, "groups": [], "is_active": false}], "total": 1}
-                """.trimIndent(),
-            )
-        assertEquals("pending", all.users.single().role)
-    }
-
-    @Test
-    fun decodesAUsersChatList() {
-        // contract/fixtures/chats-rest/list_user.json
-        val rows =
-            ApiJson.decodeFromString(
-                kotlinx.serialization.builtins.ListSerializer(UserChat.serializer()),
-                """
-                [{"id": "c3", "title": "Gamma", "updated_at": 1700003000, "created_at": 1700003000, "last_read_at": null,
-                  "snippet": null, "active": false, "archived": true}]
-                """.trimIndent(),
-            )
-        assertEquals("Gamma", rows.single().title)
-        assertTrue(rows.single().archived)
-    }
-
-    @Test
-    fun encodesTheAddUserForm() {
-        val body = ApiJson.encodeToJsonElement(AddUserForm.serializer(), AddUserForm("Ann", "a@b.co", "pw", "user")).jsonObject
-        assertEquals(setOf("name", "email", "password", "role"), body.keys)
-    }
-}
-
-class UserSortTest {
-    @Test
-    fun headersFlipTheirOwnColumnAndStartOthersNaturally() {
-        val start = UserSort()
-        assertEquals("created_at:desc", start.key())
-        val byName = start.toggle(UserSortColumn.Name)
-        assertEquals(UserSort(UserSortColumn.Name, ascending = true), byName)
-        assertEquals(UserSort(UserSortColumn.Name, ascending = false), byName.toggle(UserSortColumn.Name))
-        val byActive = byName.toggle(UserSortColumn.LastActive)
-        assertEquals("last_active_at:desc", byActive.key())
-    }
-
-    @Test
-    fun ariaSortFollowsTheColumn() {
-        val s = UserSort(UserSortColumn.Email, ascending = true)
-        assertEquals("ascending", s.ariaSort(UserSortColumn.Email))
-        assertEquals("none", s.ariaSort(UserSortColumn.Name))
-        assertEquals("descending", s.copy(ascending = false).ariaSort(UserSortColumn.Email))
-    }
-
-    @Test
-    fun selectOptionsRoundTrip() {
-        assertEquals(UserSortColumn.entries.size * 2, UserSort.options.size)
-        for ((value, _) in UserSort.options) assertEquals(value, UserSort.parse(value).key())
-        assertEquals("Name, A to Z", UserSort.options.first { it.first == "name:asc" }.second)
-        assertEquals("Joined, newest first", UserSort.options.first { it.first == "created_at:desc" }.second)
-        assertEquals(UserSort(), UserSort.parse("nonsense"))
-    }
-}
-
-class UserPagingTest {
-    @Test
-    fun pagesOfThirty() {
+    fun offsetPaging() {
+        assertEquals(3, UserPaging.pageCount(75))
         assertEquals(1, UserPaging.pageCount(0))
-        assertEquals(1, UserPaging.pageCount(30))
-        assertEquals(2, UserPaging.pageCount(31))
-        val rows = (1..65).toList()
-        assertEquals((31..60).toList(), UserPaging.slice(rows, 2))
-        assertEquals(listOf(61, 62, 63, 64, 65), UserPaging.slice(rows, 3))
-        assertEquals(emptyList(), UserPaging.slice(rows, 9))
-        assertEquals((1..30).toList(), UserPaging.slice(rows, 0))
-    }
-
-    @Test
-    fun rangeLabels() {
-        assertEquals("1–30 of 75", UserPaging.rangeLabel(1, 30, 75))
-        assertEquals("61–75 of 75", UserPaging.rangeLabel(3, 15, 75))
+        assertEquals(60, UserPaging.offset(3))
+        assertEquals("31–60 of 75", UserPaging.rangeLabel(2, 30, 75))
         assertEquals("", UserPaging.rangeLabel(1, 0, 0))
+        assertNull(UserPaging.query("d"), "one letter is not a search (q needs 2 characters)")
+        assertEquals("da", UserPaging.query(" da "))
     }
 
     @Test
-    fun roleCountsListEveryRole() {
-        val counts =
-            UserPaging.roleCounts(
-                listOf(UserInfo("a", role = "admin"), UserInfo("b", role = "pending"), UserInfo("c", role = "pending")),
+    fun activeNowIsThreeMinutes() {
+        assertTrue(activeNow("2027-01-15T08:00:00Z", kotlin.js.Date.parse("2027-01-15T08:02:00Z")))
+        assertFalse(activeNow("2027-01-15T08:00:00Z", kotlin.js.Date.parse("2027-01-15T08:04:00Z")))
+        assertFalse(activeNow(null, kotlin.js.Date.parse("2027-01-15T08:04:00Z")))
+    }
+
+    @Test
+    fun formsValidateAndOnlySendChanges() {
+        assertEquals(setOf("name", "email", "password"), UserForms.addErrors("", "nope", "").keys)
+        assertTrue(UserForms.editErrors("Dana", "dana@example.com", "").isEmpty())
+        val c = UserForms.changes(user(), "Dana Reyes", "DANA@example.com", UserRole.Admin, "", "")
+        assertNull(c.update.name)
+        assertNull(c.update.email, "a change of letter case only is not a change")
+        assertEquals(UserRole.Admin, c.update.role)
+        assertNull(c.update.password)
+        assertTrue(c.clear.isEmpty())
+        val clearLocale = UserForms.changes(user(locale = "de"), "Dana Reyes", "dana@example.com", UserRole.User, "", "")
+        assertEquals(setOf("locale"), clearLocale.clear)
+        assertTrue(UserForms.changes(user(), "Dana Reyes", "dana@example.com", UserRole.User, "", "").isEmpty)
+        assertEquals("de", UserForms.create("Dana", "d@x.io", "secret-password", UserRole.User, "de").locale)
+    }
+
+    @Test
+    fun problemsInOurWords() {
+        val self = ApiProblem(409, UserProblems.SELF_CHANGE, "Conflict")
+        assertTrue(UserProblems.text(self).contains("your own"))
+        assertEquals("email" to "Another account already uses this email address.", UserProblems.field(ApiProblem(409, UserProblems.EMAIL_TAKEN, "Conflict")))
+        val transfer = ApiProblem(422, ApiProblem.VALIDATION_FAILED, "Invalid", errors = listOf(FieldError("transferTo", "not_allowed", "Pick an active user")))
+        assertEquals("transferTo" to "Pick an active user", UserProblems.field(transfer))
+        assertTrue(groupProblemText(ApiProblem(409, GroupProblems.MANAGED_EXTERNALLY, "Conflict")).contains("source"))
+    }
+
+    @Test
+    fun catalogSectionsAndCounts() {
+        val sections = Perms.sections(catalog)
+        assertEquals(listOf("workspace", "chat", "future_stuff"), sections.map { it.id })
+        assertEquals("Future stuff", sections.last().label)
+        val set = mapOf("workspace.models" to true, "workspace.prompts" to false)
+        assertEquals(1, Perms.countOn(set, Perms.allKeys(catalog)))
+        assertEquals(mapOf("workspace.models" to true, "workspace.prompts" to true), Perms.withAll(set, sections[0].keys, true))
+        assertEquals("Also needs “Chat controls” and the api keys feature", Perms.requiresText(catalog.items[3], catalog))
+        assertNull(Perms.requiresText(catalog.items[0], catalog))
+    }
+
+    @Test
+    fun permissionPatchesOnlyChangedKeys() {
+        val keys = Perms.allKeys(catalog)
+        val saved = mapOf("workspace.models" to true, "chat.controls" to false)
+        val draft = mapOf("workspace.models" to false, "chat.controls" to false, "workspace.prompts" to true)
+        assertEquals(mapOf("workspace.models" to false, "workspace.prompts" to true), Perms.patch(saved, draft, keys))
+        assertTrue(Perms.same(saved, saved + ("chat.controls" to false), keys))
+        assertFalse(Perms.same(saved, draft, keys))
+    }
+
+    @Test
+    fun groupsAndMembers() {
+        assertFalse(managedExternally(GroupSource.Manual))
+        assertTrue(managedExternally(GroupSource.Scim))
+        assertEquals("Single sign-on", groupSourceLabel(GroupSource.Oidc))
+        val sel =
+            MemberSelection()
+                .toggle("a", true)
+                .toggle("b", true)
+                .toggle("c", true)
+                .toggle("b", false)
+        val (add, remove) = sel.split { it == "c" }
+        assertEquals(listOf("a"), add)
+        assertEquals(listOf("c"), remove)
+    }
+
+    @Test
+    fun scimHelpers() {
+        assertEquals("https://chat.example.com/scim/v2", Scim.baseUrl("https://chat.example.com/", "http://x"))
+        assertEquals("http://127.0.0.1:22460/scim/v2", Scim.baseUrl(null, "http://127.0.0.1:22460"))
+        assertTrue(Scim.looksLikeSecret("atscim_" + "a".repeat(43)))
+        assertFalse(Scim.looksLikeSecret("atscim_short"))
+        assertNull(Scim.expiresAt(0))
+        assertNotNull(Scim.expiresAt(30))
+        assertTrue(Scim.expired("2020-01-01T00:00:00Z"))
+        assertFalse(Scim.expired(null))
+        val s =
+            ServerJson.decodeFromString(
+                ScimSettings.serializer(),
+                """{"enabled":false,"deleteMode":"deactivate","defaultRole":"user","adoptAdmins":false,"version":0,"updatedAt":null,"updatedBy":null,"lockedFields":[]}""",
             )
-        assertEquals(mapOf("admin" to 1, "user" to 0, "pending" to 2), counts)
-        assertEquals(listOf("admin", "user", "pending"), counts.keys.toList())
-    }
-}
-
-class UserFormsTest {
-    private val original = AdminUser("u1", name = "Ann", email = "ann@example.com", role = "user")
-
-    @Test
-    fun addFormNeedsEverything() {
-        assertEquals(setOf("name", "email", "password"), UserForms.addErrors(" ", "", "").keys)
-        assertEquals(setOf("email"), UserForms.addErrors("Ann", "ann@", "pw").keys)
-        assertTrue(UserForms.addErrors("Ann", " ann@example.com ", "pw").isEmpty())
+        val form = Scim.Form.of(s)
+        assertNull(Scim.patch(form, form))
+        val p = Scim.patch(form, form.copy(enabled = true, deleteMode = "delete"))
+        assertEquals(true, p?.enabled)
+        assertEquals("delete", p?.deleteMode)
+        assertNull(p?.defaultRole)
     }
 
     @Test
-    fun passwordsOverSeventyTwoBytesAreRefused() {
-        assertNotNull(UserForms.passwordError("x".repeat(73), required = false))
-        // multi-byte characters count as bytes
-        assertNotNull(UserForms.passwordError("é".repeat(37), required = false))
-        assertNull(UserForms.passwordError("x".repeat(72), required = true))
-        assertNull(UserForms.passwordError("", required = false))
-    }
-
-    @Test
-    fun editSendsOnlyWhatChanged() {
-        assertEquals(JsonObject(emptyMap()), UserForms.changes(original, "Ann", "ANN@example.com", "user", ""))
-        assertEquals(
-            jsonObject("name" to "Anna", "role" to "admin", "password" to "secret"),
-            UserForms.changes(original, " Anna ", "ann@example.com", "admin", "secret"),
-        )
-        assertEquals(jsonObject("email" to "new@example.com"), UserForms.changes(original, "Ann", "new@example.com ", "user", ""))
-    }
-
-    @Test
-    fun rolesHaveLabels() {
-        assertEquals("Admin", Roles.label("admin"))
-        assertEquals("Pending", Roles.plural("pending"))
-        assertEquals("Moderator", Roles.label("moderator"))
-    }
-}
-
-class PermissionTreeTest {
-    // contract/fixtures/users/permissions.json shape, trimmed, plus a section and a key a newer server might add
-    private val template =
-        ApiJson
-            .parseToJsonElement(
-                """
-                {"workspace": {"models": false, "knowledge": false, "prompts": true},
-                 "chat": {"controls": true, "delete": true, "temporary_enforced": false},
-                 "features": {"notes": true, "brand_new": false},
-                 "labs": {"teleport": false, "limit": 5},
-                 "settings": {"interface": true}}
-                """.trimIndent(),
-            ).jsonObject
-
-    @Test
-    fun sectionsInOurOrderWithLabels() {
-        val sections = PermissionTree.sections(template)
-        assertEquals(listOf("workspace", "chat", "features", "settings", "labs"), sections.map { it.key })
-        val workspace = sections.first()
-        assertEquals("Workspace", workspace.title)
-        assertEquals(listOf("Build models", "Build knowledge bases", "Write prompts"), workspace.items.map { it.label })
-        // unknown keys and sections get readable labels; non-boolean leaves are not switches
-        assertEquals(
-            "Brand new",
-            sections
-                .first { it.key == "features" }
-                .items
-                .last()
-                .label,
-        )
-        val labs = sections.first { it.key == "labs" }
-        assertEquals("Labs", labs.title)
-        assertEquals(listOf("teleport"), labs.items.map { it.key })
-    }
-
-    @Test
-    fun setAndCount() {
-        var tree = PermissionTree.set(template, "workspace", "models", true)
-        assertTrue(PermissionTree.value(tree, "workspace", "models"))
-        assertFalse(PermissionTree.value(template, "workspace", "models"))
-        assertEquals(5, PermissionTree.countOn(template, template))
-        tree = PermissionTree.setAll(tree, template, "chat", false)
-        assertFalse(PermissionTree.value(tree, "chat", "controls"))
-        assertFalse(PermissionTree.value(tree, "chat", "delete"))
-        // the non-boolean leaf is untouched
-        tree = PermissionTree.setAll(tree, template, "labs", true)
-        assertEquals(JsonPrimitive(5), (tree["labs"] as JsonObject)["limit"])
-        assertTrue(PermissionTree.value(tree, "labs", "teleport"))
-        assertFalse(PermissionTree.value(tree, "nope", "missing"))
-    }
-
-    @Test
-    fun groupsAreCompletedWithSwitchesOff() {
-        val group = jsonObject("workspace" to mapOf("models" to true), "custom" to mapOf("x" to 1))
-        val full = PermissionTree.completeForGroup(group, template)
-        assertTrue(PermissionTree.value(full, "workspace", "models"))
-        // a default that is on is still off for the group: groups only add
-        assertFalse(PermissionTree.value(full, "workspace", "prompts"))
-        assertFalse(PermissionTree.value(full, "chat", "delete"))
-        assertEquals(JsonPrimitive(5), (full["labs"] as JsonObject)["limit"])
-        // the group's own extra keys survive
-        assertEquals(JsonPrimitive(1), (full["custom"] as JsonObject)["x"])
-        assertEquals(PermissionTree.completeForGroup(null, template), PermissionTree.completeForGroup(PermissionTree.empty(), template))
-        assertEquals(1, PermissionTree.countOn(full, template))
-    }
-
-    @Test
-    fun sameSwitchesIgnoresMissingVersusOff() {
-        val a = PermissionTree.completeForGroup(null, template)
-        assertTrue(PermissionTree.sameSwitches(a, PermissionTree.empty(), template))
-        assertFalse(PermissionTree.sameSwitches(PermissionTree.set(a, "chat", "delete", true), a, template))
+    fun rolesAndLocales() {
+        assertEquals("Admins", Roles.plural(UserRole.Admin))
+        assertEquals(listOf(UserRole.Admin, UserRole.User, UserRole.Pending), Roles.all)
+        assertEquals("xx-YY", Locales.options("xx-YY").last().first)
+        assertEquals(Locales.known, Locales.options("de"))
     }
 }

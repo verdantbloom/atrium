@@ -1,59 +1,38 @@
-// A regular user can't reach the admin settings: no sidebar entry, no palette commands, and a direct link explains
-// that the page is for admins.
-import { launch, signIn, shots, axe, noSidewaysScroll, apiToken, finish } from '../lib.mjs';
-import { SHOTS, expectText, apiOf } from './helpers.js';
+// Server settings are for admins (ADMIN-1, ADMIN-14, PLAT-16): a user sees "Admins only" and the API refuses them.
+//
+//   node e2e/admin-settings/6-access.mjs http://127.0.0.1:22460
+import { finish, launch, seeder, signIn } from '../lib.mjs';
+import { SHOTS, expectText } from './helpers.js';
 
-const base = process.argv[2];
-const s = await launch(base, { tag: 'admin-settings:access', out: SHOTS });
+const s = await launch(process.argv[2], { tag: 'admin-settings-access', out: SHOTS });
 const { page } = s;
-const ROBIN = { name: 'Robin', email: `robin-as-${Date.now()}@atrium.test`, password: 'robin-pass-1' };
 
-let err;
-let call;
-let robinId;
 try {
-  call = apiOf(base, await apiToken(base));
-  robinId = (await call('POST', '/api/v1/auths/add', { ...ROBIN, role: 'user' })).id;
+  const seed = await seeder(s.BASE);
+  const user = await seed.user({ name: 'Una User' });
 
-  await s.step('sign in as a regular user', () => signIn(s, ROBIN));
-
-  await s.step('no admin settings in the sidebar or the command palette', async () => {
-    const hrefs = await page.$$eval('a[href]', (as) => as.map((a) => a.getAttribute('href')));
-    if (hrefs.some((h) => h.startsWith('/admin'))) throw new Error(`admin links: ${hrefs.filter((h) => h.startsWith('/admin'))}`);
-    await page.keyboard.down('Control');
-    await page.keyboard.press('/');
-    await page.keyboard.up('Control');
-    await page.waitForSelector('[data-testid="command-palette"]', { visible: true });
-    await page.keyboard.type('Admin settings');
-    await new Promise((r) => setTimeout(r, 300));
-    const text = await page.$eval('[data-testid="command-palette"]', (d) => d.innerText);
-    if (/Admin settings:/.test(text)) throw new Error('palette offers admin settings to a regular user');
-    await page.keyboard.press('Escape');
+  await s.step('ADMIN-1 every section at once, each with its version and locks, for admins only', async () => {
+    const all = await seed.call('GET', '/api/v1/admin/settings');
+    for (const k of ['general', 'interface']) {
+      const sec = all.sections[k];
+      if (!sec || !('version' in sec) || !('updatedAt' in sec) || !('updatedBy' in sec) || !Array.isArray(sec.lockedFields)) throw new Error(`${k}: ${JSON.stringify(sec)}`);
+    }
+    for (const p of ['/api/v1/admin/settings', '/api/v1/admin/settings/general', '/api/v1/banners?scope=all', '/api/v1/admin/audit-log', '/api/v1/admin/webhooks']) {
+      const status = await seed.call('GET', p, undefined, user).then(() => 200, (e) => e.status);
+      if (status !== 403) throw new Error(`${p}: ${status}`);
+    }
   });
 
-  await s.step('a direct link says the page is for admins, and loads no settings', async () => {
-    const seen = [];
-    const onReq = (r) => {
-      if (/\/api\/v1\/(auths\/admin|retrieval\/config|configs\/export)/.test(r.url())) seen.push(r.url());
-    };
-    page.on('request', onReq);
-    await s.goto('/admin/settings?section=documents', { waitFor: '[data-testid="sidebar"]' });
-    await expectText(s, /Admins only/);
-    page.off('request', onReq);
-    if (seen.length) throw new Error(`admin endpoints called: ${seen}`);
-    await shots(s, SHOTS, 'denied');
-    await s.goto('/admin/settings', { waitFor: '[data-testid="sidebar"]' });
-    await expectText(s, /Admins only/);
-    await axe(s, 'denied');
-    await noSidewaysScroll(s, 'denied', [320, 390, 1440]);
+  await signIn(s, user);
+
+  await s.step('a user gets "Admins only" on the settings page', async () => {
+    for (const p of ['/admin/settings', '/admin/settings?section=webhooks', '/admin/settings?section=audit']) {
+      await s.goto(p, { waitFor: '[data-testid="sidebar"]' });
+      await expectText(s, /Admins only/);
+      if (await page.$('[data-testid="admin-settings"]')) throw new Error(`${p} rendered for a user`);
+    }
   });
 } catch (e) {
-  err = e;
-} finally {
-  try {
-    if (robinId) await call('DELETE', `/api/v1/users/${robinId}`);
-  } catch (e) {
-    console.error(`[admin-settings:access] cleanup failed: ${e}`);
-  }
+  await finish(s, e);
 }
-await finish(s, err);
+await finish(s);

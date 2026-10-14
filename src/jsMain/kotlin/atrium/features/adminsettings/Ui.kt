@@ -1,6 +1,7 @@
 package atrium.features.adminsettings
 
 import atrium.core.i18n.t
+import atrium.core.server.ApiProblem
 import atrium.core.ui.Button
 import atrium.core.ui.ButtonVariant
 import atrium.core.ui.EmptyState
@@ -16,6 +17,7 @@ import atrium.core.ui.Toggle
 import atrium.core.ui.cx
 import atrium.core.ui.id
 import atrium.core.ui.role
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import react.ChildrenBuilder
 import react.FC
@@ -109,6 +111,10 @@ fun ChildrenBuilder.note(text: String) {
 
 // ---- fields bound to a form ---------------------------------------------------------------------------------------
 
+/**
+ * A text field. [nullable]: an emptied field is stored as `null` (the server's "not set"), so clearing a field that
+ * was null is not a change.
+ */
 fun ChildrenBuilder.textInput(
     form: ConfigForm,
     p: Path,
@@ -117,27 +123,41 @@ fun ChildrenBuilder.textInput(
     type: String? = null,
     placeholder: String? = null,
     error: String? = null,
+    nullable: Boolean = false,
 ) {
     TextField {
         this.label = label
         value = form.text(p)
         inputId = form.fieldId(p)
-        this.hint = hint
+        this.hint = form.lockedHint(p) ?: hint
         this.type = type
         this.placeholder = placeholder
+        disabled = form.locked(p)
         autoComplete = if (type == "password") "new-password" else "off"
         this.error = error ?: form.error(p)
-        onChange = { form.setText(p, it) }
+        onChange = { if (nullable && it.isEmpty()) form.set(p, JsonNull) else form.setText(p, it) }
     }
 }
 
-/** A secret (API key, password): hidden while typing. */
+/**
+ * A secret (API key, password): hidden while typing. A stored secret reads as [SECRET_MASK] (rule S6); leaving it
+ * untouched keeps it, typing replaces it, and emptying the field removes it (`null`).
+ */
 fun ChildrenBuilder.secretInput(
     form: ConfigForm,
     p: Path,
     label: String,
     hint: String? = null,
-) = textInput(form, p, label, hint, type = "password")
+) {
+    val stored =
+        form.state.original
+            ?.at(p)
+            .str == SECRET_MASK
+    val kept = stored && form.text(p) == SECRET_MASK
+    val keptHint =
+        t("admin-settings.secret-kept", "Saved. It is never shown; type a new one to replace it, or empty the field to remove it.")
+    textInput(form, p, label, if (kept) listOfNotNull(hint, keptHint).joinToString(" ") else hint, type = "password", nullable = true)
+}
 
 fun ChildrenBuilder.numberInput(
     form: ConfigForm,
@@ -150,8 +170,9 @@ fun ChildrenBuilder.numberInput(
         this.label = label
         value = form.text(p)
         inputId = form.fieldId(p)
-        this.hint = hint
+        this.hint = form.lockedHint(p) ?: hint
         this.placeholder = placeholder
+        disabled = form.locked(p)
         autoComplete = "off"
         asDynamic().inputMode = "decimal"
         error = form.error(p)
@@ -165,15 +186,17 @@ fun ChildrenBuilder.textAreaInput(
     label: String,
     hint: String? = null,
     rows: Int = 4,
+    nullable: Boolean = false,
 ) {
     TextArea {
         this.label = label
         value = form.text(p)
         inputId = form.fieldId(p)
-        this.hint = hint
+        this.hint = form.lockedHint(p) ?: hint
         this.rows = rows
+        disabled = form.locked(p)
         error = form.error(p)
-        onChange = { form.setText(p, it) }
+        onChange = { if (nullable && it.isEmpty()) form.set(p, JsonNull) else form.setText(p, it) }
     }
 }
 
@@ -191,7 +214,8 @@ fun ChildrenBuilder.selectInput(
         this.label = label
         this.value = value
         this.options = all
-        this.hint = hint
+        this.hint = form.lockedHint(p) ?: hint
+        disabled = form.locked(p)
         inputId = form.fieldId(p)
         error = form.error(p)
         onChange = { form.setText(p, it) }
@@ -205,19 +229,25 @@ fun ChildrenBuilder.listInput(
     label: String,
     hint: String? = null,
     placeholder: String? = null,
+    nullable: Boolean = false,
 ) {
     val current = form.draft?.at(p)
     TextField {
         this.label = label
         value = if (current is JsonPrimitive && current.isString) current.content else form.draft?.listText(p).orEmpty()
         inputId = form.fieldId(p)
-        this.hint = hint
+        this.hint = form.lockedHint(p) ?: hint
         this.placeholder = placeholder
+        disabled = form.locked(p)
         autoComplete = "off"
         error = form.error(p)
-        onChange = { form.setText(p, it) }
+        onChange = { if (nullable && it.isBlank()) form.set(p, JsonNull) else form.setText(p, it) }
     }
 }
+
+/** The hint of a field the server environment pins (rule S3), or null. */
+fun ConfigForm.lockedHint(p: Path): String? =
+    if (locked(p)) t("admin-settings.locked", "Set by the server's environment; change it there.") else null
 
 /** An on/off setting row. */
 fun ChildrenBuilder.toggleRow(
@@ -228,11 +258,12 @@ fun ChildrenBuilder.toggleRow(
 ) {
     SettingRow {
         this.label = label
-        this.description = description
+        this.description = listOfNotNull(description, form.lockedHint(p)).joinToString(" ").ifEmpty { null }
         Toggle {
             this.label = label
             hideLabel = true
             checked = form.flag(p)
+            disabled = form.locked(p)
             onChange = { form.setFlag(p, it) }
         }
     }
@@ -278,7 +309,40 @@ val FormFrame =
                 e.preventDefault()
                 if (!f.state.saving) props.onSave()
             }
+            if (f.lockedFields.isNotEmpty()) {
+                div {
+                    asDynamic()["data-testid"] = "as-${f.id}-locked"
+                    Notice {
+                        kind = NoticeKind.Info
+                        +t(
+                            "admin-settings.locked-notice",
+                            "Some of these settings are set by the server's environment and can't be changed here.",
+                        )
+                    }
+                }
+            }
             +props.children
+            if (f.state.stale) {
+                div {
+                    className = cx("admin-settings-error")
+                    asDynamic()["data-testid"] = "as-${f.id}-stale"
+                    Notice {
+                        kind = NoticeKind.Warn
+                        +t(
+                            "admin-settings.stale",
+                            "Someone else changed these settings since you opened them. Reload to see their changes.",
+                        )
+                        +" "
+                        Button {
+                            variant = ButtonVariant.Secondary
+                            icon = IconName.Refresh
+                            testId = "as-${f.id}-reload"
+                            onClick = { f.reload() }
+                            +t("admin-settings.reload", "Reload")
+                        }
+                    }
+                }
+            }
             f.state.savedNote?.let {
                 Notice {
                     kind = NoticeKind.Warn
@@ -302,6 +366,15 @@ val FormFrame =
                     role = role("status")
                     +if (f.dirty) t("admin-settings.unsaved", "Unsaved changes") else t("admin-settings.clean", "All changes saved")
                 }
+                if (!f.dirty) {
+                    savedBy(f.state.original)?.let { meta ->
+                        span {
+                            className = cx("admin-settings-savebar-meta")
+                            asDynamic()["data-testid"] = "as-${f.id}-meta"
+                            +meta
+                        }
+                    }
+                }
                 Button {
                     variant = ButtonVariant.Ghost
                     disabled = !f.dirty || f.state.saving
@@ -322,7 +395,7 @@ val FormFrame =
     }
 
 external interface LoadProblemProps : react.Props {
-    var error: atrium.core.api.ApiError
+    var error: ApiProblem
     var onRetry: () -> Unit
 }
 
@@ -334,20 +407,20 @@ val LoadProblem =
             className = cx("admin-settings-section")
             asDynamic()["data-testid"] = "as-load-error"
             EmptyState {
-                icon = if (e.isDenied()) IconName.Lock else IconName.Alert
+                icon = if (e.denied()) IconName.Lock else IconName.Alert
                 title =
-                    if (e.isDenied()) {
+                    if (e.denied()) {
                         t("admin-settings.denied", "Admins only")
                     } else {
                         t("admin-settings.load-failed", "These settings didn't load")
                     }
                 body =
-                    if (e.isDenied()) {
+                    if (e.denied()) {
                         t("admin-settings.denied-body", "Your account can't change server settings.")
                     } else {
-                        e.detail
+                        e.text
                     }
-                if (!e.isDenied()) {
+                if (!e.denied()) {
                     Button {
                         variant = ButtonVariant.Secondary
                         icon = IconName.Refresh
@@ -358,3 +431,19 @@ val LoadProblem =
             }
         }
     }
+
+/** "Last saved Today 14:05 by Ada" for a section that was saved before (null otherwise). */
+fun savedBy(section: kotlinx.serialization.json.JsonObject?): String? {
+    val at = section?.sectionUpdatedAt() ?: return null
+    val who = section.sectionUpdatedBy()
+    val time =
+        atrium.core.format.Format
+            .dateTime(
+                atrium.core.format.Format
+                    .epochSeconds(at),
+            )
+    return if (who != null) "Last saved $time by $who" else "Last saved $time"
+}
+
+/** The request was refused (signed out, not an admin, or the feature is off). */
+fun ApiProblem.denied(): Boolean = status == 401 || status == 403

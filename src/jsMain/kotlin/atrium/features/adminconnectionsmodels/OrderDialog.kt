@@ -1,7 +1,7 @@
 package atrium.features.adminconnectionsmodels
 
-import atrium.core.api.Model
 import atrium.core.i18n.t
+import atrium.core.server.Model
 import atrium.core.state.AppScope
 import atrium.core.ui.Button
 import atrium.core.ui.ButtonSize
@@ -47,7 +47,7 @@ internal val OrderDialog =
                 try {
                     props.onSave(order)
                 } catch (e: Throwable) {
-                    setError(ConnectionsLogic.errorText(e))
+                    setError(problemText(e))
                     setSaving(false)
                 }
             }

@@ -1,56 +1,66 @@
 package atrium.features.adminusersgroups
 
-import atrium.core.api.jsonObject
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
+import atrium.core.format.Format
+import atrium.core.server.ApiProblem
+import atrium.core.server.User
+import atrium.core.server.UserCreate
+import atrium.core.server.UserRole
+import atrium.core.server.UserSource
+import atrium.core.server.UserUpdate
 
 /** Account roles, in the order the UI lists them. */
 object Roles {
-    const val ADMIN = "admin"
-    const val USER = "user"
-    const val PENDING = "pending"
+    val all = listOf(UserRole.Admin, UserRole.User, UserRole.Pending)
 
-    val all = listOf(ADMIN, USER, PENDING)
-
-    fun label(role: String): String =
+    fun label(role: UserRole): String =
         when (role) {
-            ADMIN -> "Admin"
-            USER -> "User"
-            PENDING -> "Pending"
-            else -> role.replaceFirstChar { it.uppercase() }
+            UserRole.Admin -> "Admin"
+            UserRole.User -> "User"
+            UserRole.Pending -> "Pending"
+            else -> role.value.replaceFirstChar { it.uppercase() }
         }
 
-    /** Plural label for filters ("Admins"). */
-    fun plural(role: String): String =
+    /** Plural label for the filter chips ("Admins"). */
+    fun plural(role: UserRole): String =
         when (role) {
-            ADMIN -> "Admins"
-            USER -> "Users"
-            PENDING -> "Pending"
+            UserRole.Admin -> "Admins"
+            UserRole.User -> "Users"
+            UserRole.Pending -> "Pending"
             else -> label(role)
         }
 }
 
-/** The columns the server can sort users by (`order_by`). */
+/** How an account came to exist (`users.source`), as a short label. */
+fun sourceLabel(source: UserSource): String =
+    when (source) {
+        UserSource.Local -> "Local"
+        UserSource.Ldap -> "LDAP"
+        UserSource.Oauth -> "Single sign-on"
+        UserSource.TrustedHeader -> "Trusted header"
+        UserSource.Scim -> "SCIM"
+        else -> source.value
+    }
+
+/** The keys the server can sort users by (`sort`, `-` for descending). */
 enum class UserSortColumn(
     val param: String,
     val label: String,
-    /** Dates sort newest first when picked; text sorts A→Z. */
+    /** Dates start newest first when picked; text starts A→Z. */
     val startsDescending: Boolean,
 ) {
     Name("name", "Name", false),
     Email("email", "Email", false),
     Role("role", "Role", false),
-    LastActive("last_active_at", "Last active", true),
-    Created("created_at", "Joined", true),
+    LastActive("lastActiveAt", "Last active", true),
+    Created("createdAt", "Joined", true),
 }
 
 data class UserSort(
     val column: UserSortColumn = UserSortColumn.Created,
     val ascending: Boolean = false,
 ) {
-    val direction: String get() = if (ascending) "asc" else "desc"
+    /** The `sort` query value: `name`, `-createdAt`. */
+    val param: String get() = if (ascending) column.param else "-${column.param}"
 
     /** Clicking a header: the same column flips the direction, another column starts in its natural direction. */
     fun toggle(next: UserSortColumn): UserSort =
@@ -71,11 +81,11 @@ data class UserSort(
         }
 
     companion object {
-        /** The select on phones: one entry per column and direction (`name:asc`). */
+        /** The select on phones: one entry per column and direction (value = the `sort` parameter). */
         val options: List<Pair<String, String>> =
             UserSortColumn.entries.flatMap { c ->
-                val (first, second) = if (c.startsDescending) false to true else true to false
-                listOf(first, second).map { asc ->
+                val order = if (c.startsDescending) listOf(false, true) else listOf(true, false)
+                order.map { asc ->
                     val way =
                         when {
                             c.startsDescending && !asc -> "newest first"
@@ -83,35 +93,29 @@ data class UserSort(
                             asc -> "A to Z"
                             else -> "Z to A"
                         }
-                    "${c.param}:${if (asc) "asc" else "desc"}" to "${c.label}, $way"
+                    UserSort(c, asc).param to "${c.label}, $way"
                 }
             }
 
+        /** The inverse of [param] (unknown values give the default). */
         fun parse(value: String): UserSort {
-            val (param, dir) = value.split(':', limit = 2).let { it[0] to it.getOrElse(1) { "desc" } }
-            val column = UserSortColumn.entries.firstOrNull { it.param == param } ?: UserSortColumn.Created
-            return UserSort(column, dir == "asc")
+            val asc = !value.startsWith("-")
+            val key = value.removePrefix("-")
+            val column = UserSortColumn.entries.firstOrNull { it.param == key } ?: return UserSort()
+            return UserSort(column, asc)
         }
     }
-
-    fun key(): String = "${column.param}:$direction"
 }
 
-/** Paging and filtering of the users table. */
+/** Offset paging of the users table (the documented exception to cursor paging). */
 object UserPaging {
-    /** Rows per page: the server's page size. */
+    /** Rows per page. */
     const val PAGE_SIZE = 30
 
     fun pageCount(total: Int): Int = if (total <= 0) 1 else (total + PAGE_SIZE - 1) / PAGE_SIZE
 
-    /** Page [page] (1-based) of [rows]. */
-    fun <T> slice(
-        rows: List<T>,
-        page: Int,
-    ): List<T> {
-        val from = ((page.coerceAtLeast(1) - 1) * PAGE_SIZE).coerceAtMost(rows.size)
-        return rows.subList(from, (from + PAGE_SIZE).coerceAtMost(rows.size))
-    }
+    /** `offset` of page [page] (1-based). */
+    fun offset(page: Int): Int = (page.coerceAtLeast(1) - 1) * PAGE_SIZE
 
     /** "31–60 of 75" (empty for no rows). */
     fun rangeLabel(
@@ -120,42 +124,91 @@ object UserPaging {
         total: Int,
     ): String {
         if (total == 0 || shown == 0) return ""
-        val from = (page - 1) * PAGE_SIZE + 1
+        val from = offset(page) + 1
         return "$from–${from + shown - 1} of $total"
     }
 
-    /** Users per role from `/users/all`, in [Roles.all] order. */
-    fun roleCounts(users: List<UserInfo>): Map<String, Int> {
-        val counts = users.groupingBy { it.role }.eachCount()
-        return Roles.all.associateWith { counts[it] ?: 0 }
-    }
+    /** `q` must have 2–200 characters; shorter searches list everyone. */
+    fun query(text: String): String? = text.trim().takeIf { it.length >= 2 }?.take(200)
 }
+
+/** "Active now": a request within the last three minutes. */
+fun activeNow(
+    lastActiveAt: String?,
+    nowMs: Double = kotlin.js.Date.now(),
+): Boolean {
+    val at = Format.epochSeconds(lastActiveAt)
+    return at > 0 && (nowMs / 1000 - at) < 180
+}
+
+/** The language choices of the add and edit forms ("" = the browser's language). */
+object Locales {
+    val known: List<Pair<String, String>> =
+        listOf(
+            "" to "Browser language",
+            "en" to "English",
+            "en-GB" to "English (UK)",
+            "de" to "Deutsch",
+            "fr" to "Français",
+            "es" to "Español",
+            "it" to "Italiano",
+            "nl" to "Nederlands",
+            "pt-BR" to "Português (Brasil)",
+            "pl" to "Polski",
+            "sv" to "Svenska",
+            "ja" to "日本語",
+            "zh-CN" to "中文（简体）",
+        )
+
+    /** [known], plus [current] when it is something else (so editing never drops it). */
+    fun options(current: String?): List<Pair<String, String>> =
+        if (current.isNullOrEmpty() || known.any { it.first == current }) known else known + (current to current)
+}
+
+/** The fields the identity provider owns while a user is linked to SCIM (rule 6, `users.managed_externally`). */
+val MANAGED_FIELDS = setOf("name", "email", "active")
 
 /** Validation and request bodies of the add and edit dialogs. */
 object UserForms {
-    private val emailPattern = Regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$")
+    private val emailPattern = Regex("^[^@\\s]+@[^@\\s]+$")
 
-    fun emailError(email: String): String? =
+    fun emailError(email: String): String? {
+        val e = email.trim()
+        return when {
+            e.isEmpty() -> "Enter an email address."
+            e.length !in 3..254 || !emailPattern.matches(e) -> "That doesn't look like an email address."
+            else -> null
+        }
+    }
+
+    fun nameError(name: String): String? =
         when {
-            email.isBlank() -> "Enter an email address."
-            !emailPattern.matches(email.trim()) -> "That doesn't look like an email address."
+            name.isBlank() -> "Enter a name."
+            name.trim().length > 200 -> "Use at most 200 characters."
             else -> null
         }
 
-    fun nameError(name: String): String? = if (name.isBlank()) "Enter a name." else null
-
-    /** bcrypt only uses 72 bytes; the server refuses longer passwords. */
+    /** The minimum length is a server setting: the server answers a field error for a short one. */
     fun passwordError(
         password: String,
         required: Boolean,
     ): String? =
         when {
             password.isEmpty() && required -> "Enter a password."
-            password.isNotEmpty() && password.encodeToByteArray().size > 72 -> "Use at most 72 bytes."
+            codePoints(password) > 256 -> "Use at most 256 characters."
             else -> null
         }
 
-    /** Field errors of the add-user form (empty when it can be sent). */
+    private fun codePoints(s: String): Int {
+        var n = 0
+        var i = 0
+        while (i < s.length) {
+            i += if (s[i].isHighSurrogate() && i + 1 < s.length && s[i + 1].isLowSurrogate()) 2 else 1
+            n++
+        }
+        return n
+    }
+
     fun addErrors(
         name: String,
         email: String,
@@ -178,245 +231,72 @@ object UserForms {
             passwordError(password, required = false)?.let { put("password", it) }
         }
 
-    /** The update body: only what changed (an empty password keeps the current one). */
-    fun changes(
-        original: AdminUser,
+    fun create(
         name: String,
         email: String,
-        role: String,
         password: String,
-    ): JsonObject {
-        val out = LinkedHashMap<String, JsonElement>()
-        if (name.trim() != original.name) out["name"] = JsonPrimitive(name.trim())
-        if (!email.trim().equals(original.email, ignoreCase = true)) out["email"] = JsonPrimitive(email.trim())
-        if (role != original.role) out["role"] = JsonPrimitive(role)
-        if (password.isNotEmpty()) out["password"] = JsonPrimitive(password)
-        return JsonObject(out)
+        role: UserRole,
+        locale: String,
+    ): UserCreate =
+        UserCreate(
+            name = name.trim(),
+            email = email.trim(),
+            password = password,
+            role = role,
+            locale = locale.ifEmpty { null },
+        )
+
+    /** A `PATCH /users/{id}` body with only what changed; `clear` names fields to set to null (the locale). */
+    data class Changes(
+        val update: UserUpdate,
+        val clear: Set<String>,
+    ) {
+        val isEmpty: Boolean get() = update == UserUpdate() && clear.isEmpty()
+    }
+
+    fun changes(
+        original: User,
+        name: String,
+        email: String,
+        role: UserRole,
+        password: String,
+        locale: String,
+    ): Changes {
+        val newLocale = locale.ifEmpty { null }
+        val clearLocale = newLocale == null && original.locale != null
+        return Changes(
+            UserUpdate(
+                name = name.trim().takeIf { it != original.name },
+                email = email.trim().takeIf { !it.equals(original.email, ignoreCase = true) },
+                role = role.takeIf { it != original.role },
+                password = password.takeIf { it.isNotEmpty() },
+                locale = newLocale?.takeIf { it != original.locale },
+            ),
+            if (clearLocale) setOf("locale") else emptySet(),
+        )
     }
 }
 
-/** The permission tree (`workspace.models`, `chat.delete`, ...): labels, reading and editing. */
-object PermissionTree {
-    data class Item(
-        val key: String,
-        val label: String,
-    )
+/** What the users screens say for the server's refusals (`ApiProblem.code`). */
+object UserProblems {
+    const val SELF_CHANGE = "users.self_change"
+    const val LAST_ADMIN = "users.last_admin"
+    const val MANAGED_EXTERNALLY = "users.managed_externally"
+    const val EMAIL_TAKEN = "users.email_taken"
 
-    data class Section(
-        val key: String,
-        val title: String,
-        val description: String,
-        val items: List<Item>,
-    )
-
-    private data class SectionText(
-        val title: String,
-        val description: String,
-        val labels: Map<String, String>,
-    )
-
-    private val known: Map<String, SectionText> =
-        linkedMapOf(
-            "workspace" to
-                SectionText(
-                    "Workspace",
-                    "What people can build under Workspace.",
-                    mapOf(
-                        "models" to "Build models",
-                        "knowledge" to "Build knowledge bases",
-                        "prompts" to "Write prompts",
-                        "tools" to "Add tools",
-                        "skills" to "Write skills",
-                        "models_import" to "Import models",
-                        "models_export" to "Export models",
-                        "prompts_import" to "Import prompts",
-                        "prompts_export" to "Export prompts",
-                        "tools_import" to "Import tools",
-                        "tools_export" to "Export tools",
-                        "skills_import" to "Import skills",
-                        "skills_export" to "Export skills",
-                    ),
-                ),
-            "sharing" to
-                SectionText(
-                    "Sharing",
-                    "What people can share with others, and what they can make public.",
-                    mapOf(
-                        "models" to "Share models",
-                        "public_models" to "Make models public",
-                        "knowledge" to "Share knowledge bases",
-                        "public_knowledge" to "Make knowledge bases public",
-                        "prompts" to "Share prompts",
-                        "public_prompts" to "Make prompts public",
-                        "tools" to "Share tools",
-                        "public_tools" to "Make tools public",
-                        "skills" to "Share skills",
-                        "public_skills" to "Make skills public",
-                        "notes" to "Share notes",
-                        "public_notes" to "Make notes public",
-                        "folders" to "Share projects",
-                        "public_chats" to "Share chats with everyone",
-                        "open_chats" to "Share chats by open link",
-                        "public_calendars" to "Make calendars public",
-                    ),
-                ),
-            "access_grants" to
-                SectionText(
-                    "Sharing with",
-                    "Who people can pick when they share something.",
-                    mapOf(
-                        "allow_users" to "Individual people",
-                        "allow_groups" to "Groups",
-                    ),
-                ),
-            "chat" to
-                SectionText(
-                    "Chat",
-                    "What people can do in a chat.",
-                    mapOf(
-                        "controls" to "Open chat controls",
-                        "valves" to "Change tool and function settings",
-                        "system_prompt" to "Set a system prompt",
-                        "params" to "Change model parameters",
-                        "file_upload" to "Upload files",
-                        "web_upload" to "Attach web pages",
-                        "delete" to "Delete chats",
-                        "delete_message" to "Delete messages",
-                        "continue_response" to "Continue a reply",
-                        "regenerate_response" to "Regenerate replies",
-                        "rate_response" to "Rate replies",
-                        "edit" to "Edit messages",
-                        "share" to "Share chats",
-                        "export" to "Export chats",
-                        "import" to "Import chats",
-                        "stt" to "Dictate (speech to text)",
-                        "tts" to "Read aloud (text to speech)",
-                        "call" to "Voice calls",
-                        "multiple_models" to "Ask several models at once",
-                        "temporary" to "Temporary chats",
-                        "temporary_enforced" to "Always use temporary chats",
-                    ),
-                ),
-            "features" to
-                SectionText(
-                    "Features",
-                    "Parts of Atrium people can use.",
-                    mapOf(
-                        "api_keys" to "API keys",
-                        "notes" to "Notes",
-                        "channels" to "Channels",
-                        "folders" to "Projects",
-                        "direct_tool_servers" to "Their own tool servers",
-                        "web_search" to "Web search",
-                        "image_generation" to "Image creation",
-                        "code_interpreter" to "Code interpreter",
-                        "memories" to "Memories",
-                        "automations" to "Automations",
-                        "calendar" to "Calendar",
-                        "webhooks" to "Webhooks",
-                    ),
-                ),
-            "settings" to
-                SectionText(
-                    "Settings",
-                    "Which personal settings people can change.",
-                    mapOf("interface" to "Interface settings"),
-                ),
-        )
-
-    /** `public_models` → "Public models" (keys added by a newer server). */
-    fun humanize(key: String): String = key.replace('_', ' ').replaceFirstChar { it.uppercase() }
-
-    /**
-     * The sections and switches of [template] (the complete default tree), known sections first in their order,
-     * then any the server added. Only boolean leaves become switches.
-     */
-    fun sections(template: JsonObject): List<Section> {
-        val order = known.keys.filter { it in template } + template.keys.filter { it !in known }
-        return order.mapNotNull { key ->
-            val obj = template[key] as? JsonObject ?: return@mapNotNull null
-            val text = known[key]
-            val keys = obj.filterValues { it.isBoolean() }.keys
-            val ordered =
-                text
-                    ?.labels
-                    ?.keys
-                    ?.filter { it in keys }
-                    .orEmpty() + keys.filter { text?.labels?.containsKey(it) != true }
-            if (ordered.isEmpty()) return@mapNotNull null
-            Section(
-                key = key,
-                title = text?.title ?: humanize(key),
-                description = text?.description ?: "",
-                items = ordered.map { Item(it, text?.labels?.get(it) ?: humanize(it)) },
-            )
+    fun text(e: ApiProblem): String =
+        when (e.code) {
+            SELF_CHANGE -> "You can't change your own role, active state or password here, or delete your own account."
+            LAST_ADMIN -> "This is the last active admin. Make someone else an admin first."
+            MANAGED_EXTERNALLY -> "Name, email and active state of this account are managed by your identity provider (SCIM)."
+            EMAIL_TAKEN -> "Another account already uses this email address."
+            else -> e.text
         }
+
+    /** The form field a problem belongs to, if any. */
+    fun field(e: ApiProblem): Pair<String, String>? {
+        if (e.code == EMAIL_TAKEN) return "email" to text(e)
+        val f = e.errors.firstOrNull { it.field in setOf("name", "email", "password", "role", "locale", "transferTo") } ?: return null
+        return f.field to f.message
     }
-
-    fun value(
-        tree: JsonObject?,
-        section: String,
-        key: String,
-    ): Boolean = ((tree?.get(section) as? JsonObject)?.get(key) as? JsonPrimitive)?.booleanOrNull == true
-
-    fun set(
-        tree: JsonObject,
-        section: String,
-        key: String,
-        on: Boolean,
-    ): JsonObject {
-        val inner = (tree[section] as? JsonObject) ?: JsonObject(emptyMap())
-        return JsonObject(tree + (section to JsonObject(inner + (key to JsonPrimitive(on)))))
-    }
-
-    /** Every switch of [section] in [template] set to [on]. */
-    fun setAll(
-        tree: JsonObject,
-        template: JsonObject,
-        section: String,
-        on: Boolean,
-    ): JsonObject {
-        val keys = (template[section] as? JsonObject)?.filterValues { it.isBoolean() }?.keys.orEmpty()
-        var out = tree
-        for (k in keys) out = set(out, section, k, on)
-        return out
-    }
-
-    /**
-     * A group's stored permissions completed against [template]: every switch present, missing ones off (a group only
-     * adds permissions, so "off" means "whatever the defaults say"). Keys the group has beyond the template are kept.
-     */
-    fun completeForGroup(
-        group: JsonObject?,
-        template: JsonObject,
-    ): JsonObject {
-        val out = LinkedHashMap<String, JsonElement>(group ?: JsonObject(emptyMap()))
-        for ((section, tpl) in template) {
-            val tplObj = tpl as? JsonObject ?: continue
-            val mine = LinkedHashMap<String, JsonElement>((group?.get(section) as? JsonObject) ?: JsonObject(emptyMap()))
-            for ((k, v) in tplObj) {
-                if (k !in mine) mine[k] = if (v.isBoolean()) JsonPrimitive(false) else v
-            }
-            out[section] = JsonObject(mine)
-        }
-        return JsonObject(out)
-    }
-
-    /** How many switches of [template] are on in [tree]. */
-    fun countOn(
-        tree: JsonObject?,
-        template: JsonObject,
-    ): Int = sections(template).sumOf { s -> s.items.count { value(tree, s.key, it.key) } }
-
-    /** True when both trees have the same switch values under [template]. */
-    fun sameSwitches(
-        a: JsonObject?,
-        b: JsonObject?,
-        template: JsonObject,
-    ): Boolean = sections(template).all { s -> s.items.all { value(a, s.key, it.key) == value(b, s.key, it.key) } }
-
-    private fun JsonElement.isBoolean(): Boolean = this is JsonPrimitive && !isString && booleanOrNull != null
-
-    /** An empty tree. */
-    fun empty(): JsonObject = jsonObject()
 }

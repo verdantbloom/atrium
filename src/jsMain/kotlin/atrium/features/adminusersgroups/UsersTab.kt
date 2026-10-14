@@ -1,12 +1,18 @@
 package atrium.features.adminusersgroups
 
-import atrium.core.api.ApiError
-import atrium.core.api.jsonObject
-import atrium.core.auth.Session
-import atrium.core.config.Config
 import atrium.core.format.Format
 import atrium.core.i18n.plural
 import atrium.core.i18n.t
+import atrium.core.nav.Nav
+import atrium.core.server.ApiProblem
+import atrium.core.server.Server
+import atrium.core.server.User
+import atrium.core.server.UserList
+import atrium.core.server.UserRole
+import atrium.core.server.UserRoleCounts
+import atrium.core.server.UserSource
+import atrium.core.server.UserUpdate
+import atrium.core.session.Auth
 import atrium.core.state.AppScope
 import atrium.core.state.useStore
 import atrium.core.ui.Avatar
@@ -17,6 +23,7 @@ import atrium.core.ui.Chip
 import atrium.core.ui.ConfirmDialog
 import atrium.core.ui.EmptyState
 import atrium.core.ui.IconName
+import atrium.core.ui.LoadFailed
 import atrium.core.ui.MenuButton
 import atrium.core.ui.MenuEntry
 import atrium.core.ui.MenuItem
@@ -31,9 +38,7 @@ import atrium.core.ui.Tag
 import atrium.core.ui.TagTone
 import atrium.core.ui.TextField
 import atrium.core.ui.ToastKind
-import atrium.core.ui.avatarImage
 import atrium.core.ui.cx
-import atrium.core.ui.listenDocument
 import atrium.core.ui.role
 import atrium.core.ui.toast
 import kotlinx.coroutines.delay
@@ -56,123 +61,117 @@ import react.useEffect
 import react.useState
 import web.html.ButtonType
 
-/** What the table shows: one page, plus the total for the pager. */
-private data class UsersView(
-    val rows: List<AdminUser>,
-    val total: Int,
-)
-
-/**
- * Users matching [query] in [sort] order, one page. Without a role filter that is one server page; with one, every
- * page is read and filtered here (the list endpoint has no role filter), then sliced.
- */
-private suspend fun loadUsers(
-    query: String,
-    sort: UserSort,
-    roleFilter: String?,
-    page: Int,
-): UsersView {
-    if (roleFilter == null) {
-        val p = AdminApi.users(query, sort.column.param, sort.direction, page)
-        return UsersView(p.users, p.total)
-    }
-    val all = LinkedHashMap<String, AdminUser>()
-    var n = 1
-    while (true) {
-        val p = AdminApi.users(query, sort.column.param, sort.direction, n)
-        p.users.forEach { all[it.id] = it }
-        if (p.users.isEmpty() || all.size >= p.total || n >= UserPaging.pageCount(p.total)) break
-        n++
-    }
-    val matching = all.values.filter { it.role == roleFilter }
-    return UsersView(UserPaging.slice(matching, page), matching.size)
+/** Show only active or only deactivated accounts. */
+private enum class StatusFilter(
+    val active: Boolean?,
+) {
+    Any(null),
+    Deactivated(false),
 }
 
-/** `/admin/users`: every account, with search, role filter, sorting, paging and the row actions. */
+/** What a row action asks to confirm. */
+private enum class Confirm { Reject, Deactivate }
+
+/**
+ * `/admin/users`: every account (`GET /users`, 30 per page with `total` and `roleCounts`), with search, role filter,
+ * sorting and the row actions. Live: `user.created`, `user.changed`, `user.deleted` (and group changes, which rename
+ * the group chips) refetch the page and the pending count; so does a reconnect.
+ */
 val UsersTab =
     FC<Props>("AdminUsersTab") {
-        val me = useStore(Session).user
-        val config = useStore(Config)
-        val chatAccess = config?.features?.enableAdminChatAccess != false
-        val (query, setQuery) = useState("")
-        val (roleFilter, setRoleFilter) = useState<String?>(null)
+        val auth = useStore(Auth)
+        val meId = auth.me?.id
+        val chatAccess = Auth.feature("admin_chat_access")
+        val (text, setText) = useState("")
+        val (roleFilter, setRoleFilter) = useState(Nav.value.query("role")?.let { r -> Roles.all.firstOrNull { it.value == r } })
+        val (status, setStatus) = useState(StatusFilter.Any)
         val (sort, setSort) = useState(UserSort())
         val (page, setPage) = useState(1)
-        val (view, setView) = useState<UsersView?>(null)
+        val (view, setView) = useState<UserList?>(null)
         val (error, setError) = useState<String?>(null)
-        val (counts, setCounts) = useState<Map<String, Int>>(emptyMap())
-        val (groupNames, setGroupNames) = useState<Map<String, String>>(emptyMap())
+        val (totals, setTotals) = useState<UserRoleCounts?>(null)
         val (version, setVersion) = useState(0)
         val (adding, setAdding) = useState(false)
-        val (editing, setEditing) = useState<AdminUser?>(null)
-        val (deleting, setDeleting) = useState<Pair<AdminUser, Boolean>?>(null)
-        val (chatsOf, setChatsOf) = useState<AdminUser?>(null)
+        val (editing, setEditing) = useState<User?>(null)
+        val (deleting, setDeleting) = useState<User?>(null)
+        val (confirming, setConfirming) = useState<Pair<User, Confirm>?>(null)
+        val (chatsOf, setChatsOf) = useState<User?>(null)
         val (busy, setBusy) = useState(false)
+        val tick = useLiveTick(AdminEvents.users + AdminEvents.groups)
+        val q = UserPaging.query(text)
 
         fun reload() = setVersion { it + 1 }
 
-        useEffect(query, roleFilter, sort, page, version) {
-            if (query.isNotBlank()) delay(250)
+        useEffect(q, roleFilter, status, sort, page, version, tick) {
+            if (q != null) delay(250)
             try {
-                val v = loadUsers(query, sort, roleFilter, page)
+                val list =
+                    Server.usersGroups.listUsers(
+                        q = q,
+                        role = roleFilter?.let { listOf(it) },
+                        active = status.active,
+                        sort = sort.param,
+                        offset = UserPaging.offset(page),
+                        limit = UserPaging.PAGE_SIZE,
+                    )
                 // A page past the end (rows deleted elsewhere): step back.
-                if (v.rows.isEmpty() && page > 1) {
-                    setPage(UserPaging.pageCount(v.total))
+                if (list.items.isEmpty() && page > 1) {
+                    setPage(UserPaging.pageCount(list.total))
                 } else {
-                    setView(v)
+                    setView(list)
                     setError(null)
                 }
-            } catch (e: ApiError) {
-                setError(e.detail)
-                setView(UsersView(emptyList(), 0))
+            } catch (e: ApiProblem) {
+                setError(e.text)
             }
         }
-        useEffect(version) {
+        // Everyone, unfiltered: the header count and the "N people are waiting" notice.
+        useEffect(version, tick) {
             try {
-                setCounts(UserPaging.roleCounts(AdminApi.allUsers().users))
-            } catch (_: ApiError) {
-                setCounts(emptyMap())
-            }
-            try {
-                setGroupNames(AdminApi.groups().associate { it.id to it.name })
-            } catch (_: ApiError) {
-                setGroupNames(emptyMap())
-            }
-        }
-        // No socket events exist for accounts: refresh when the admin comes back to the tab (new sign-ups).
-        useEffect(Unit) {
-            listenDocument("visibilitychange") {
-                if (atrium.core.js.browser.document.visibilityState == "visible") reload()
+                setTotals(Server.usersGroups.listUsers(limit = 1).roleCounts)
+            } catch (_: ApiProblem) {
+                // the table shows the error
             }
         }
 
-        fun changeFilter(role: String?) {
-            setRoleFilter(role)
+        fun changeRole(r: UserRole?) {
+            setRoleFilter(r)
             setPage(1)
         }
 
-        fun approve(u: AdminUser) {
+        fun patch(
+            u: User,
+            body: UserUpdate,
+            done: String,
+        ) {
             AppScope.launch {
                 try {
-                    AdminApi.updateUser(u.id, jsonObject("role" to Roles.USER))
-                    toast(t("admin-users-groups.approved", "{name} can sign in now", "name" to u.name), ToastKind.Ok)
+                    Server.usersGroups.updateUser(u.id, body)
+                    toast(done, ToastKind.Ok)
                     reload()
-                } catch (e: ApiError) {
-                    toast(e.detail, ToastKind.Error)
+                } catch (e: ApiProblem) {
+                    toast(UserProblems.text(e), ToastKind.Error)
                 }
             }
         }
 
-        val total = counts.values.sum()
-        val pending = counts[Roles.PENDING] ?: 0
         val actions =
             UserActions(
                 edit = { setEditing(it) },
                 chats = { setChatsOf(it) },
-                approve = { approve(it) },
-                reject = { setDeleting(it to true) },
-                delete = { setDeleting(it to false) },
+                approve = { u ->
+                    patch(u, UserUpdate(role = UserRole.User), t("admin-users-groups.approved", "{name} can sign in now", "name" to u.name))
+                },
+                reject = { setConfirming(it to Confirm.Reject) },
+                deactivate = { setConfirming(it to Confirm.Deactivate) },
+                reactivate = { u ->
+                    patch(u, UserUpdate(active = true), t("admin-users-groups.reactivated", "{name} can sign in again", "name" to u.name))
+                },
+                delete = { setDeleting(it) },
             )
+        val all = totals?.all ?: 0
+        val pending = totals?.pending ?: 0
+        val counts = view?.roleCounts
 
         div {
             className = cx("ui-page", "admin-users-groups-page")
@@ -187,8 +186,9 @@ val UsersTab =
                     }
                     p {
                         className = cx("ui-page-sub")
-                        +if (total > 0) {
-                            t("admin-users-groups.users-sub-n", "{n} on this server.", "n" to plural(total, "account", "accounts"))
+                        asDynamic()["data-testid"] = "aug-users-sub"
+                        +if (all > 0) {
+                            t("admin-users-groups.users-sub-n", "{n} on this server.", "n" to plural(all, "account", "accounts"))
                         } else {
                             t("admin-users-groups.users-sub", "Everyone who can sign in to this server.")
                         }
@@ -204,7 +204,7 @@ val UsersTab =
                     +t("admin-users-groups.add-user", "Add user")
                 }
             }
-            if (pending > 0 && roleFilter != Roles.PENDING) {
+            if (pending > 0 && roleFilter != UserRole.Pending) {
                 div {
                     className = cx("admin-users-groups-pending")
                     asDynamic()["data-testid"] = "aug-pending-notice"
@@ -222,7 +222,11 @@ val UsersTab =
                             type = "button".unsafeCast<ButtonType>()
                             className = cx("admin-users-groups-linkbtn")
                             asDynamic()["data-testid"] = "aug-show-pending"
-                            onClick = { changeFilter(Roles.PENDING) }
+                            onClick = {
+                                setText("")
+                                setStatus(StatusFilter.Any)
+                                changeRole(UserRole.Pending)
+                            }
                             +t("admin-users-groups.show-pending", "Review them")
                         }
                     }
@@ -237,9 +241,9 @@ val UsersTab =
                         hideLabel = true
                         type = "search"
                         placeholder = t("admin-users-groups.search-placeholder", "Search by name or email…")
-                        value = query
+                        value = text
                         onChange = {
-                            setQuery(it)
+                            setText(it)
                             setPage(1)
                         }
                         autoComplete = "off"
@@ -251,8 +255,9 @@ val UsersTab =
                     SelectField {
                         label = t("admin-users-groups.sort", "Sort by")
                         hideLabel = true
-                        value = sort.key()
+                        value = sort.param
                         options = UserSort.options.map { (v, l) -> SelectOption(v, l) }
+                        inputId = "aug-sort-select"
                         onChange = {
                             setSort(UserSort.parse(it))
                             setPage(1)
@@ -265,37 +270,44 @@ val UsersTab =
                 role = role("group")
                 ariaLabel = t("admin-users-groups.filter-role", "Filter by role")
                 Chip {
-                    label = if (total > 0) "All $total" else t("admin-users-groups.all", "All")
+                    label = counts?.let { "All ${it.all}" } ?: t("admin-users-groups.all", "All")
                     small = true
                     pressed = roleFilter == null
                     testId = "aug-filter-all"
-                    onClick = { changeFilter(null) }
+                    onClick = { changeRole(null) }
                 }
                 for (r in Roles.all) {
                     Chip {
-                        key = react.Key(r)
-                        val n = counts[r]
+                        key = react.Key(r.value)
+                        val n =
+                            when (r) {
+                                UserRole.Admin -> counts?.admin
+                                UserRole.User -> counts?.user
+                                else -> counts?.pending
+                            }
                         label = if (n != null) "${Roles.plural(r)} $n" else Roles.plural(r)
                         small = true
                         pressed = roleFilter == r
-                        testId = "aug-filter-$r"
-                        onClick = { changeFilter(if (roleFilter == r) null else r) }
+                        testId = "aug-filter-${r.value}"
+                        onClick = { changeRole(if (roleFilter == r) null else r) }
+                    }
+                }
+                Chip {
+                    label = t("admin-users-groups.deactivated-only", "Deactivated")
+                    small = true
+                    pressed = status == StatusFilter.Deactivated
+                    testId = "aug-filter-deactivated"
+                    onClick = {
+                        setStatus(if (status == StatusFilter.Deactivated) StatusFilter.Any else StatusFilter.Deactivated)
+                        setPage(1)
                     }
                 }
             }
             when {
-                error != null -> {
-                    Notice {
-                        kind = NoticeKind.Error
-                        +t("admin-users-groups.users-failed", "Couldn't load users: {error}", "error" to error)
-                    }
-                    Button {
-                        variant = ButtonVariant.Secondary
-                        size = ButtonSize.Sm
-                        icon = IconName.Refresh
-                        extraClass = "admin-users-groups-retry"
-                        onClick = { reload() }
-                        +t("admin-users-groups.retry", "Try again")
+                error != null && view == null -> {
+                    LoadFailed {
+                        message = t("admin-users-groups.users-failed", "Couldn't load users: {error}", "error" to error)
+                        onRetry = { reload() }
                     }
                 }
 
@@ -303,44 +315,47 @@ val UsersTab =
                     Skeleton { lines = 8 }
                 }
 
-                view.rows.isEmpty() -> {
+                view.items.isEmpty() -> {
+                    val nobodyWaiting = roleFilter == UserRole.Pending && q == null
                     EmptyState {
                         icon = IconName.Users
                         title =
-                            when {
-                                roleFilter == Roles.PENDING && query.isBlank() -> t("admin-users-groups.no-pending", "Nobody is waiting")
-                                else -> t("admin-users-groups.no-users-match", "No users match")
+                            if (nobodyWaiting) {
+                                t("admin-users-groups.no-pending", "Nobody is waiting")
+                            } else {
+                                t("admin-users-groups.no-users-match", "No users match")
                             }
                         body =
-                            when {
-                                roleFilter == Roles.PENDING && query.isBlank() -> {
-                                    t("admin-users-groups.no-pending-body", "New sign-ups that need approval show up here.")
-                                }
-
-                                else -> {
-                                    t("admin-users-groups.no-users-match-body", "Try another name, email or role.")
-                                }
+                            if (nobodyWaiting) {
+                                t("admin-users-groups.no-pending-body", "New sign-ups that need approval show up here.")
+                            } else {
+                                t("admin-users-groups.no-users-match-body", "Try another name, email or role.")
                             }
                     }
                 }
 
                 else -> {
+                    if (error != null) {
+                        Notice {
+                            kind = NoticeKind.Error
+                            +t("admin-users-groups.users-failed", "Couldn't load users: {error}", "error" to error)
+                        }
+                    }
                     UsersTable {
-                        rows = view.rows
+                        rows = view.items
                         this.sort = sort
                         onSort = {
                             setSort(sort.toggle(it))
                             setPage(1)
                         }
-                        meId = me?.id
-                        this.groupNames = groupNames
+                        this.meId = meId
                         this.chatAccess = chatAccess
                         this.actions = actions
                     }
                     Pager {
                         this.page = page
-                        shown = view.rows.size
-                        this.total = view.total
+                        shown = view.items.size
+                        total = view.total
                         onPage = { setPage(it) }
                     }
                 }
@@ -358,7 +373,7 @@ val UsersTab =
         }
         EditUserDialog {
             user = editing
-            self = editing != null && editing.id == me?.id
+            self = editing != null && editing.id == meId
             onClose = { setEditing(null) }
             onSaved = { u ->
                 setEditing(null)
@@ -366,15 +381,32 @@ val UsersTab =
                 reload()
             }
         }
+        DeleteUserDialog {
+            user = deleting
+            onClose = { setDeleting(null) }
+            onDeleted = { u ->
+                setDeleting(null)
+                toast(t("admin-users-groups.deleted", "Deleted {name}", "name" to u.name), ToastKind.Ok)
+                reload()
+            }
+        }
         UserChatsDialog {
             user = chatsOf
             onClose = { setChatsOf(null) }
         }
-        val target = deleting
+        val target = confirming
         ConfirmDialog {
             open = target != null
             val name = target?.first?.name ?: ""
-            if (target?.second == true) {
+            if (target?.second == Confirm.Deactivate) {
+                title = t("admin-users-groups.deactivate-title", "Deactivate {name}?", "name" to name)
+                message =
+                    t(
+                        "admin-users-groups.deactivate-body",
+                        "They are signed out everywhere at once and can't sign in until you reactivate them. Their chats and everything they made stay.",
+                    )
+                confirmLabel = t("admin-users-groups.deactivate", "Deactivate")
+            } else {
                 title = t("admin-users-groups.reject-title", "Reject {name}?", "name" to name)
                 message =
                     t(
@@ -382,36 +414,27 @@ val UsersTab =
                         "Their account request is removed. They can ask again if sign-ups are open.",
                     )
                 confirmLabel = t("admin-users-groups.reject", "Reject")
-            } else {
-                title = t("admin-users-groups.delete-title", "Delete {name}?", "name" to name)
-                message =
-                    t(
-                        "admin-users-groups.delete-body",
-                        "Their account, chats, notes and files are deleted for good. This can't be undone.",
-                    )
-                confirmLabel = t("admin-users-groups.delete", "Delete")
             }
             danger = true
             this.busy = busy
-            onCancel = { setDeleting(null) }
+            onCancel = { setConfirming(null) }
             onConfirm = {
                 if (target != null) {
                     setBusy(true)
                     AppScope.launch {
+                        val (u, what) = target
                         try {
-                            AdminApi.deleteUser(target.first.id)
-                            toast(
-                                if (target.second) {
-                                    t("admin-users-groups.rejected", "Rejected {name}", "name" to target.first.name)
-                                } else {
-                                    t("admin-users-groups.deleted", "Deleted {name}", "name" to target.first.name)
-                                },
-                                ToastKind.Ok,
-                            )
-                            setDeleting(null)
+                            if (what == Confirm.Deactivate) {
+                                Server.usersGroups.updateUser(u.id, UserUpdate(active = false))
+                                toast(t("admin-users-groups.deactivated", "Deactivated {name}", "name" to u.name), ToastKind.Ok)
+                            } else {
+                                Server.usersGroups.deleteUser(u.id)
+                                toast(t("admin-users-groups.rejected", "Rejected {name}", "name" to u.name), ToastKind.Ok)
+                            }
+                            setConfirming(null)
                             reload()
-                        } catch (e: ApiError) {
-                            toast(e.detail, ToastKind.Error)
+                        } catch (e: ApiProblem) {
+                            toast(UserProblems.text(e), ToastKind.Error)
                         }
                         setBusy(false)
                     }
@@ -421,19 +444,20 @@ val UsersTab =
     }
 
 class UserActions(
-    val edit: (AdminUser) -> Unit,
-    val chats: (AdminUser) -> Unit,
-    val approve: (AdminUser) -> Unit,
-    val reject: (AdminUser) -> Unit,
-    val delete: (AdminUser) -> Unit,
+    val edit: (User) -> Unit,
+    val chats: (User) -> Unit,
+    val approve: (User) -> Unit,
+    val reject: (User) -> Unit,
+    val deactivate: (User) -> Unit,
+    val reactivate: (User) -> Unit,
+    val delete: (User) -> Unit,
 )
 
 private external interface UsersTableProps : Props {
-    var rows: List<AdminUser>
+    var rows: List<User>
     var sort: UserSort
     var onSort: (UserSortColumn) -> Unit
     var meId: String?
-    var groupNames: Map<String, String>
     var chatAccess: Boolean
     var actions: UserActions
 }
@@ -483,13 +507,7 @@ private val UsersTable =
                         th {
                             asDynamic()["scope"] = "col"
                             asDynamic()["aria-sort"] =
-                                if (sort.column ==
-                                    UserSortColumn.Email
-                                ) {
-                                    sort.ariaSort(UserSortColumn.Email)
-                                } else {
-                                    sort.ariaSort(UserSortColumn.Name)
-                                }
+                                sort.ariaSort(if (sort.column == UserSortColumn.Email) UserSortColumn.Email else UserSortColumn.Name)
                             SortButton {
                                 column = UserSortColumn.Name
                                 this.sort = sort
@@ -506,16 +524,13 @@ private val UsersTable =
                                 onSort = props.onSort
                             }
                         }
-                        for (c in listOf(UserSortColumn.Role)) {
-                            th {
-                                key = react.Key(c.param)
-                                asDynamic()["scope"] = "col"
-                                asDynamic()["aria-sort"] = sort.ariaSort(c)
-                                SortButton {
-                                    column = c
-                                    this.sort = sort
-                                    onSort = props.onSort
-                                }
+                        th {
+                            asDynamic()["scope"] = "col"
+                            asDynamic()["aria-sort"] = sort.ariaSort(UserSortColumn.Role)
+                            SortButton {
+                                column = UserSortColumn.Role
+                                this.sort = sort
+                                onSort = props.onSort
                             }
                         }
                         th {
@@ -550,7 +565,6 @@ private val UsersTable =
                             key = react.Key(u.id)
                             user = u
                             self = u.id == props.meId
-                            groupNames = props.groupNames
                             chatAccess = props.chatAccess
                             actions = props.actions
                         }
@@ -561,31 +575,31 @@ private val UsersTable =
     }
 
 private external interface UserRowProps : Props {
-    var user: AdminUser
+    var user: User
     var self: Boolean
-    var groupNames: Map<String, String>
     var chatAccess: Boolean
     var actions: UserActions
 }
-
-/** Active in the last three minutes (the server's own "active" window). */
-private fun activeNow(lastActiveAt: Long?): Boolean =
-    lastActiveAt != null && lastActiveAt > 0 && (kotlin.js.Date.now() / 1000 - lastActiveAt) < 180
 
 private val UserRow =
     FC<UserRowProps>("AdminUsersRow") { props ->
         val u = props.user
         val a = props.actions
-        val pending = u.role == Roles.PENDING
+        val pending = u.role == UserRole.Pending
         tr {
-            className = cx("admin-users-groups-row", "admin-users-groups-row--pending".takeIf { pending })
+            className =
+                cx(
+                    "admin-users-groups-row",
+                    "admin-users-groups-row--pending".takeIf { pending },
+                    "admin-users-groups-row--off".takeIf { !u.active },
+                )
             asDynamic()["data-testid"] = "aug-user-row"
             asDynamic()["data-email"] = u.email
             td {
                 className = cx("admin-users-groups-cell-user")
                 Avatar {
                     name = u.name
-                    imageUrl = avatarImage(u.profileImageUrl)
+                    imageUrl = u.avatarUrl
                 }
                 div {
                     className = cx("admin-users-groups-who")
@@ -610,18 +624,30 @@ private val UserRow =
                 Tag {
                     tone =
                         when (u.role) {
-                            Roles.ADMIN -> TagTone.Accent
-                            Roles.PENDING -> TagTone.Warn
+                            UserRole.Admin -> TagTone.Accent
+                            UserRole.Pending -> TagTone.Warn
                             else -> TagTone.Muted
                         }
-                    if (u.role == Roles.ADMIN) icon = IconName.Shield
+                    if (u.role == UserRole.Admin) icon = IconName.Shield
                     +Roles.label(u.role)
+                }
+                if (!u.active) {
+                    Tag {
+                        tone = TagTone.Danger
+                        +t("admin-users-groups.deactivated-tag", "Deactivated")
+                    }
+                }
+                if (u.source != UserSource.Local) {
+                    Tag {
+                        tone = TagTone.Muted
+                        +sourceLabel(u.source)
+                    }
                 }
             }
             td {
                 className = cx("admin-users-groups-cell-groups", "admin-users-groups-col-groups")
-                val names = u.groupIds.mapNotNull { props.groupNames[it] }
-                if (names.isEmpty()) {
+                asDynamic()["data-testid"] = "aug-user-groups"
+                if (u.groupCount == 0) {
                     span {
                         className = cx("admin-users-groups-none")
                         +"—"
@@ -631,26 +657,26 @@ private val UserRow =
                         }
                     }
                 } else {
-                    for (n in names.take(2)) {
+                    for (g in u.groups.take(2)) {
                         Tag {
-                            key = react.Key(n)
+                            key = react.Key(g.id)
                             tone = TagTone.Muted
-                            +n
+                            +g.name
                         }
                     }
-                    if (names.size > 2) {
+                    if (u.groupCount > 2) {
                         span {
                             className = cx("admin-users-groups-more")
-                            title = names.drop(2).joinToString(", ")
-                            +"+${names.size - 2}"
+                            title = u.groups.drop(2).joinToString(", ") { it.name }
+                            +"+${u.groupCount - 2}"
                         }
                     }
                 }
             }
             td {
                 className = cx("admin-users-groups-cell-active")
-                val last = u.lastActiveAt
-                if (last == null || last <= 0) {
+                val last = Format.epochSeconds(u.lastActiveAt)
+                if (last <= 0) {
                     span {
                         className = cx("admin-users-groups-none")
                         +t("admin-users-groups.never", "Never")
@@ -658,7 +684,7 @@ private val UserRow =
                 } else {
                     span {
                         title = Format.dateTime(last)
-                        if (activeNow(last)) {
+                        if (activeNow(u.lastActiveAt)) {
                             span {
                                 className = cx("admin-users-groups-online")
                                 ariaHidden = true
@@ -676,15 +702,14 @@ private val UserRow =
             }
             td {
                 className = cx("admin-users-groups-cell-joined")
-                u.createdAt?.let {
+                val joined = Format.epochSeconds(u.createdAt)
+                span {
+                    title = Format.dateTime(joined)
                     span {
-                        title = Format.dateTime(it)
-                        span {
-                            className = cx("admin-users-groups-cell-label")
-                            +t("admin-users-groups.joined-label", "Joined ")
-                        }
-                        +Format.shortDate(it)
+                        className = cx("admin-users-groups-cell-label")
+                        +t("admin-users-groups.joined-label", "Joined ")
                     }
+                    +Format.shortDate(joined)
                 }
             }
             td {
@@ -712,7 +737,7 @@ private val UserRow =
     }
 
 private fun userMenu(
-    u: AdminUser,
+    u: User,
     self: Boolean,
     chatAccess: Boolean,
     a: UserActions,
@@ -722,8 +747,8 @@ private fun userMenu(
         if (chatAccess) {
             add(MenuItem(t("admin-users-groups.view-chats", "View chats"), { a.chats(u) }, IconName.Prompt, testId = "aug-action-chats"))
         }
-        if (u.role == Roles.PENDING) {
-            add(MenuSeparator)
+        add(MenuSeparator)
+        if (u.role == UserRole.Pending) {
             add(MenuItem(t("admin-users-groups.approve", "Approve"), { a.approve(u) }, IconName.Check, testId = "aug-action-approve"))
             add(
                 MenuItem(
@@ -734,18 +759,42 @@ private fun userMenu(
                     testId = "aug-action-reject",
                 ),
             )
-        } else if (!self) {
-            add(MenuSeparator)
+            return@buildList
+        }
+        // Your own account: these can't work (`users.self_change`), so they are shown disabled.
+        val selfNote = if (self) t("admin-users-groups.not-yourself", "not yourself") else null
+        if (u.active) {
             add(
                 MenuItem(
-                    t("admin-users-groups.delete", "Delete"),
-                    { a.delete(u) },
-                    IconName.Trash,
-                    danger = true,
-                    testId = "aug-action-delete",
+                    t("admin-users-groups.deactivate", "Deactivate"),
+                    { a.deactivate(u) },
+                    IconName.Lock,
+                    meta = selfNote,
+                    disabled = self,
+                    testId = "aug-action-deactivate",
+                ),
+            )
+        } else {
+            add(
+                MenuItem(
+                    t("admin-users-groups.reactivate", "Reactivate"),
+                    { a.reactivate(u) },
+                    IconName.Refresh,
+                    testId = "aug-action-reactivate",
                 ),
             )
         }
+        add(
+            MenuItem(
+                t("admin-users-groups.delete", "Delete"),
+                { a.delete(u) },
+                IconName.Trash,
+                meta = selfNote,
+                danger = true,
+                disabled = self,
+                testId = "aug-action-delete",
+            ),
+        )
     }
 
 private external interface PagerProps : Props {
