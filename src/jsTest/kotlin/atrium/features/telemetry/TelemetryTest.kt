@@ -46,6 +46,17 @@ class TelemetryTest {
     }
 
     @Test
+    fun filtersSurviveAReload() {
+        val f = UsageFilters(presetId = "7d", user = PickedFilter("u1", "Ann"), groupId = "g1", kind = "chat")
+        val back = ServerJson.decodeFromString(UsageFilters.serializer(), ServerJson.encodeToString(UsageFilters.serializer(), f))
+        assertEquals(f, back)
+        assertEquals(RangePreset.Week, back.preset)
+        assertEquals(listOf("chat"), back.kinds?.map { it.value })
+        assertNull(UsageFilters().group)
+        assertEquals(RangePreset.Month, UsageFilters(presetId = "later").preset)
+    }
+
+    @Test
     fun ticksAreRound() {
         assertEquals(listOf(0.0, 250.0, 500.0, 750.0, 1000.0), niceTicks(910.0))
         assertEquals(listOf(0.0, 1.0), niceTicks(0.0))

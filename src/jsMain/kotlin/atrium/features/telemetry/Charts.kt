@@ -116,6 +116,7 @@ private fun columnPath(
 val TimeChart =
     FC<TimeChartProps>("TimeChart") { props ->
         val wrap = useRef<HTMLDivElement>(null)
+        val plot = useRef<HTMLDivElement>(null)
         val width = useWidth(wrap)
         val (active, setActive) = useState<Int?>(null)
         val (asTable, setAsTable) = useState(false)
@@ -137,7 +138,9 @@ val TimeChart =
         fun xMid(i: Int): Double = PAD_LEFT + band * i + band / 2
         val labelEvery = max(1, kotlin.math.ceil(n / max(1.0, floor(plotW / 70.0))).toInt())
 
+        // Measured on the outer box: it stays mounted while the table view replaces the plot.
         div {
+            ref = wrap
             className = cx("telemetry-chart")
             props.testId?.let { asDynamic()["data-testid"] = it }
             if (series.size > 1) {
@@ -224,7 +227,7 @@ val TimeChart =
                 return@div
             }
             div {
-                ref = wrap
+                ref = plot
                 className = cx("telemetry-plot")
                 tabIndex = 0
                 role = atrium.core.ui.role("group")
@@ -256,7 +259,7 @@ val TimeChart =
                 onBlur = { setActive(null) }
                 onMouseLeave = { setActive(null) }
                 onMouseMove = { e ->
-                    val el = wrap.current.asDynamic()
+                    val el = plot.current.asDynamic()
                     val rect = el.getBoundingClientRect()
                     val x = e.clientX - rect.left.unsafeCast<Double>()
                     val i = floor((x - PAD_LEFT) / band).toInt()

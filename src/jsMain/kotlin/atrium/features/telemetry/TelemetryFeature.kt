@@ -43,6 +43,6 @@ object TelemetryFeature : Feature {
         )
 
     override fun onSignedOut() {
-        UsageFilterStore.set(UsageFilters())
+        UsageFilterStore.reset()
     }
 }

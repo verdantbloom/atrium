@@ -1,10 +1,12 @@
 package atrium.features.telemetry
 
 import atrium.core.i18n.t
+import atrium.core.js.browser
 import atrium.core.server.ApiProblem
 import atrium.core.server.Group
 import atrium.core.server.Paging
 import atrium.core.server.Server
+import atrium.core.server.ServerJson
 import atrium.core.server.UsageKind
 import atrium.core.server.UsageSource
 import atrium.core.session.ModelCatalog
@@ -15,6 +17,7 @@ import atrium.core.ui.SelectField
 import atrium.core.ui.SelectOption
 import atrium.core.ui.TextField
 import atrium.core.ui.cx
+import kotlinx.serialization.Serializable
 import react.FC
 import react.Props
 import react.dom.html.ReactHTML.div
@@ -23,14 +26,17 @@ import react.useEffect
 import react.useState
 
 /** A filter set by drilling into a row (a user or model), shown as a removable chip. */
+@Serializable
 data class PickedFilter(
     val id: String,
     val label: String,
 )
 
 /** The filters every admin usage view shares (rule 6): one row above the charts, scoping everything below it. */
+@Serializable
 data class UsageFilters(
-    val preset: RangePreset = RangePreset.Month,
+    /** A [RangePreset] id. */
+    val presetId: String = RangePreset.Month.id,
     val customFrom: String = "",
     val customTo: String = "",
     val model: PickedFilter? = null,
@@ -39,6 +45,8 @@ data class UsageFilters(
     val kind: String = "",
     val source: String = "",
 ) {
+    val preset: RangePreset get() = RangePreset.of(presetId)
+
     /** The range to ask for, or the problem with the custom dates. */
     fun range(nowMs: Double = kotlin.js.Date.now()): Pair<UsageRange?, String?> =
         if (preset == RangePreset.Custom) Ranges.custom(customFrom, customTo) else Ranges.preset(preset, nowMs) to null
@@ -49,7 +57,37 @@ data class UsageFilters(
     val group: String? get() = groupId.takeIf { it.isNotEmpty() }
 }
 
-object UsageFilterStore : Store<UsageFilters>(UsageFilters())
+private const val FILTERS_KEY = "atrium.telemetry.filters"
+
+private fun loadFilters(): UsageFilters =
+    try {
+        (browser.sessionStorage.getItem(FILTERS_KEY) as String?)?.let { ServerJson.decodeFromString(UsageFilters.serializer(), it) }
+            ?: UsageFilters()
+    } catch (_: Throwable) {
+        UsageFilters()
+    }
+
+/** The filters, kept for the browser tab (`sessionStorage`) so a reload shows the same slice. */
+object UsageFilterStore : Store<UsageFilters>(loadFilters()) {
+    init {
+        subscribe { f ->
+            try {
+                browser.sessionStorage.setItem(FILTERS_KEY, ServerJson.encodeToString(UsageFilters.serializer(), f))
+            } catch (_: Throwable) {
+                // Storage refused (private mode): the filters last until the reload.
+            }
+        }
+    }
+
+    fun reset() {
+        set(UsageFilters())
+        try {
+            browser.sessionStorage.removeItem(FILTERS_KEY)
+        } catch (_: Throwable) {
+            // nothing stored
+        }
+    }
+}
 
 /** Groups for the group filter (loaded once per visit). */
 private object UsageGroups : Store<List<Group>?>(null)
@@ -88,12 +126,12 @@ val UsageFilterBar =
                             if (p == RangePreset.Custom && it.customFrom.isEmpty()) {
                                 val r = Ranges.days(30)
                                 it.copy(
-                                    preset = p,
+                                    presetId = p.id,
                                     customFrom = r.from.substring(0, 10),
                                     customTo = Ranges.dayOf(kotlin.js.Date.parse(r.to) - 86_400_000.0),
                                 )
                             } else {
-                                it.copy(preset = p)
+                                it.copy(presetId = p.id)
                             }
                         }
                     }
