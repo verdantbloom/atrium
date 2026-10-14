@@ -5,6 +5,7 @@
   "description": "End-to-end tests of Atrium against the real Kotlin backend (headless Chrome)",
   "dependencies": {
     "axe-core": "4.14.0",
-    "puppeteer-core": "25.13.0"
+    "puppeteer-core": "25.13.0",
+    "yaml": "2.9.1"
   }
 }

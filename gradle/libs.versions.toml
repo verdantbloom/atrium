@@ -8,7 +8,6 @@ ktlint-plugin = "14.2.0"
 ktlint-cli = "1.8.0"
 
 # npm packages (used in build.gradle.kts through npm(...))
-npm-socket-io-client = "4.8.4"
 npm-markdown-it = "15.0.2"
 npm-dompurify = "3.4.17"
 npm-highlight-js = "11.12.0"
