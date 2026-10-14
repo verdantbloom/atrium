@@ -15,8 +15,6 @@ import atrium.core.ui.IconName
  */
 object PromptsToolsFeature : Feature {
     override val id = "prompts-tools"
-    override val usesServerApi = true
-
     override val routes =
         listOf(
             RouteDef("/workspace/prompts", "Prompts", PromptsPage),

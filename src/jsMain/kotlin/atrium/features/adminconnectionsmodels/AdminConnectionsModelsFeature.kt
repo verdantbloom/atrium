@@ -14,8 +14,6 @@ import atrium.core.ui.IconName
  */
 object AdminConnectionsModelsFeature : Feature {
     override val id = "admin-connections-models"
-    override val usesServerApi = true
-
     override val adminTabs =
         listOf(
             AdminTab("connections", "Connections", IconName.Link, ConnectionsPage, order = 30),

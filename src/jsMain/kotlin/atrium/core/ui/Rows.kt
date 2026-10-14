@@ -91,11 +91,8 @@ external interface AvatarProps : Props {
     var size: AvatarSize?
 }
 
-/**
- * The image URL to show for a stored `profile_image_url`, or null for the default picture (`/user.png`, empty), so the
- * avatar shows initials instead.
- */
-fun avatarImage(stored: String?): String? = stored?.takeIf { it.isNotBlank() && !it.endsWith("/user.png") }
+/** The image URL to show for a user's `avatarUrl`, or null (no picture: the avatar shows initials instead). */
+fun avatarImage(avatarUrl: String?): String? = avatarUrl?.takeIf { it.isNotBlank() }
 
 /** A round avatar: the image when it loads, else the initials. Decorative (the name is shown next to it). */
 val Avatar =

@@ -1,4 +1,4 @@
-package atrium.core.seams
+package atrium.app
 
 import atrium.core.conversation.ConversationSignals
 import atrium.core.format.Format

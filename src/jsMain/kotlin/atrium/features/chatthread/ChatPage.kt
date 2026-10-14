@@ -3,12 +3,12 @@ package atrium.features.chatthread
 import atrium.app.Backdrop
 import atrium.app.RouteProps
 import atrium.app.Seams
+import atrium.core.conversation.ComposerPlacement
 import atrium.core.conversation.ConversationState
 import atrium.core.conversation.DraftController
 import atrium.core.i18n.t
 import atrium.core.js.browser
 import atrium.core.nav.Nav
-import atrium.core.seams.ComposerPlacement
 import atrium.core.server.ApiProblem
 import atrium.core.server.ChatFeatures
 import atrium.core.server.MessageRole

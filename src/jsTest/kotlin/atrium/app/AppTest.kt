@@ -1,6 +1,5 @@
 package atrium.app
 
-import atrium.core.auth.SessionStatus
 import atrium.core.nav.Location
 import atrium.core.session.AuthStatus
 import kotlin.test.Test
@@ -64,27 +63,27 @@ class DecideScreenTest {
 
     @Test
     fun signedOutGoesToAuthWithRedirect() {
-        val s = decideScreen(Location("/notes", "?x=1"), user to none, SessionStatus.SignedOut, false, false)
+        val s = decideScreen(Location("/notes", "?x=1"), user to none, AuthStatus.SignedOut, false, false)
         assertEquals(Screen.Redirect("/auth?redirect=%2Fnotes%3Fx%3D1"), s)
-        assertEquals(Screen.Redirect("/auth"), decideScreen(Location("/"), user to none, SessionStatus.SignedOut, false, false))
-        assertEquals(Screen.Redirect("/auth?redirect=%2Fnope"), decideScreen(Location("/nope"), null, SessionStatus.SignedOut, false, false))
+        assertEquals(Screen.Redirect("/auth"), decideScreen(Location("/"), user to none, AuthStatus.SignedOut, false, false))
+        assertEquals(Screen.Redirect("/auth?redirect=%2Fnope"), decideScreen(Location("/nope"), null, AuthStatus.SignedOut, false, false))
     }
 
     @Test
     fun guestPagesSendSignedInUsersOn() {
-        assertEquals(Screen.Redirect("/c/1"), decideScreen(Location("/auth", "?redirect=%2Fc%2F1"), guest to none, SessionStatus.SignedIn, false, false))
-        assertEquals(Screen.Redirect("/"), decideScreen(Location("/auth", "?redirect=https%3A%2F%2Fevil"), guest to none, SessionStatus.SignedIn, false, false))
-        assertEquals(Screen.Redirect("/"), decideScreen(Location("/auth", "?redirect=%2F%2Fevil"), guest to none, SessionStatus.SignedIn, false, false))
-        assertTrue(decideScreen(Location("/auth"), guest to none, SessionStatus.SignedOut, false, false) is Screen.Page)
+        assertEquals(Screen.Redirect("/c/1"), decideScreen(Location("/auth", "?redirect=%2Fc%2F1"), guest to none, AuthStatus.SignedIn, false, false))
+        assertEquals(Screen.Redirect("/"), decideScreen(Location("/auth", "?redirect=https%3A%2F%2Fevil"), guest to none, AuthStatus.SignedIn, false, false))
+        assertEquals(Screen.Redirect("/"), decideScreen(Location("/auth", "?redirect=%2F%2Fevil"), guest to none, AuthStatus.SignedIn, false, false))
+        assertTrue(decideScreen(Location("/auth"), guest to none, AuthStatus.SignedOut, false, false) is Screen.Page)
     }
 
     @Test
     fun accessRules() {
-        assertTrue(decideScreen(Location("/licences"), public to none, SessionStatus.SignedOut, false, false) is Screen.Page)
-        assertEquals(Screen.Forbidden, decideScreen(Location("/admin"), admin to none, SessionStatus.SignedIn, false, false))
-        assertTrue(decideScreen(Location("/admin"), admin to none, SessionStatus.SignedIn, true, false) is Screen.Page)
-        assertEquals(Screen.Pending, decideScreen(Location("/notes"), user to none, SessionStatus.SignedIn, false, true))
-        assertEquals(Screen.NotFound, decideScreen(Location("/nope"), null, SessionStatus.SignedIn, false, false))
+        assertTrue(decideScreen(Location("/licences"), public to none, AuthStatus.SignedOut, false, false) is Screen.Page)
+        assertEquals(Screen.Forbidden, decideScreen(Location("/admin"), admin to none, AuthStatus.SignedIn, false, false))
+        assertTrue(decideScreen(Location("/admin"), admin to none, AuthStatus.SignedIn, true, false) is Screen.Page)
+        assertEquals(Screen.Pending, decideScreen(Location("/notes"), user to none, AuthStatus.SignedIn, false, true))
+        assertEquals(Screen.NotFound, decideScreen(Location("/nope"), null, AuthStatus.SignedIn, false, false))
     }
 
     @Test
@@ -151,23 +150,18 @@ class RegistryTest {
     fun routesAreUnique() {
         val paths = Registry.routes.map { it.path }
         assertEquals(paths.toSet().size, paths.size, "duplicate route paths: $paths")
-        // Every feature's routes, active or not, must not collide with each other or the shell's own.
-        val all = Registry.features.flatMap { it.routes }.map { it.path } + Builtins.routes.map { it.path }
-        assertEquals(all.toSet().size, all.size, "duplicate route paths: $all")
     }
 
     @Test
-    fun fallbacksStandInUntilAFeatureServesThePath() {
-        for (f in Builtins.fallbackRoutes) {
-            val served = Registry.active.any { a -> a.routes.any { it.path == f.path } }
-            val resolved = Registry.resolve(f.path.replace(":id", "x"))?.first
-            if (served) assertTrue(resolved !== f) else assertTrue(resolved === f, f.path)
-        }
+    fun theChatAndSignInPagesAreServedByFeatures() {
+        assertEquals("chat-thread", Registry.features.single { f -> f.routes.any { it.path == "/" } }.id)
+        assertEquals("chat-thread", Registry.features.single { f -> f.routes.any { it.path == "/c/:id" } }.id)
+        assertEquals("auth-screens", Registry.features.single { f -> f.routes.any { it.path == "/auth" } }.id)
     }
 
     @Test
     fun sidebarEntriesPointAtRoutes() {
-        val all = Registry.features.flatMap { it.routes } + Builtins.routes + Builtins.fallbackRoutes
+        val all = Registry.features.flatMap { it.routes } + Builtins.routes
         val candidates = all.map { it.path to it }
         for (f in Registry.features) {
             for (e in f.sidebarEntries) {

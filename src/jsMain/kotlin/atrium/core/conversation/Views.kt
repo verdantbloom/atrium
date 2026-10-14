@@ -1,8 +1,5 @@
 package atrium.core.conversation
 
-import atrium.core.seams.ComposerPlacement
-import atrium.core.seams.ComposerSlot
-import atrium.core.seams.MessageImage
 import atrium.core.server.Message
 import atrium.core.server.MessageStatus
 import atrium.core.server.ReasoningPart
@@ -122,6 +119,15 @@ data class ReplyAction(
     val order: Int = 100,
 )
 
+/** One image of a message (an attachment or a generated image), already checked to be safe to load. */
+data class MessageImage(
+    val url: String,
+    /** File name or alt text, if known. */
+    val name: String? = null,
+    /** Server file id, when the image is a stored file (`/api/v1/files/<id>/content`). */
+    val fileId: String? = null,
+)
+
 external interface ReplyImagesProps : Props {
     var images: List<MessageImage>
     var message: Message
@@ -134,6 +140,24 @@ external interface ReplyImagesProps : Props {
 typealias ReplyImagesView = FC<ReplyImagesProps>
 
 // ---------------------------------------------------------------------------------------------- composer
+
+/** Where the composer sits: centred on the empty chat screen, or docked under a thread. */
+enum class ComposerPlacement { Centered, Docked }
+
+/** Where an extension renders in the composer. */
+enum class ComposerSlot {
+    /** Inside the box, before the text (attach, tools). */
+    Leading,
+
+    /** Inside the box, before send (voice, toggles). */
+    Trailing,
+
+    /** Above the box (attachment previews, selected knowledge). */
+    Above,
+
+    /** Under the box, centred placement only (tool chips: web search, image, knowledge, code). */
+    Below,
+}
 
 external interface ComposerViewProps : Props {
     var controller: DraftController

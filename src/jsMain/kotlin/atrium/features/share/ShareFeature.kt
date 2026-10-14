@@ -21,8 +21,6 @@ import atrium.core.ui.Toasts
 object ShareFeature : Feature {
     override val id = "share"
 
-    override val usesServerApi = true
-
     override val routes =
         listOf(
             RouteDef("/s/:id", "Shared chat", SharedChatPage, access = Access.Public, layout = Layout.Bare, inPalette = false),

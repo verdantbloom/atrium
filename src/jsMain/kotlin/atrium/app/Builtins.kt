@@ -1,8 +1,6 @@
 package atrium.app
 
 import atrium.app.pages.AdminFrame
-import atrium.app.pages.DefaultChatPage
-import atrium.app.pages.DefaultSignInPage
 import atrium.app.pages.DevKitPage
 import atrium.app.pages.LicencesPage
 import atrium.app.pages.SettingsFrame
@@ -14,15 +12,6 @@ import atrium.core.state.AppScope
 import atrium.core.ui.IconName
 import kotlinx.coroutines.launch
 import react.FC
-
-/** The chat page's top bar: the model picker seam. */
-private val ChatTopBar =
-    FC<RouteProps>("ChatTopBar") { props ->
-        Seams.modelPicker {
-            params = props.params
-            location = props.location
-        }
-    }
 
 /** The shell's own routes, commands and shortcuts (features add theirs through [Feature]). */
 object Builtins {
@@ -36,17 +25,6 @@ object Builtins {
             RouteDef("/workspace", "Workspace", WorkspacePage),
             RouteDef("/dev/kit", "Component kit", DevKitPage),
             RouteDef("/licences", "Licences", LicencesPage, access = Access.Public),
-        )
-
-    /**
-     * Stand-ins used only while no active feature serves the path: a plain chat page on the conversation seams
-     * (`chat-thread` replaces it) and a plain sign-in page (`auth-screens` replaces it).
-     */
-    val fallbackRoutes: List<RouteDef> =
-        listOf(
-            RouteDef("/", "New chat", DefaultChatPage, topBar = ChatTopBar, fill = true, inPalette = false),
-            RouteDef("/c/:id", "Chat", DefaultChatPage, topBar = ChatTopBar, fill = true, inPalette = false),
-            RouteDef("/auth", "Sign in", DefaultSignInPage, access = Access.Guest, layout = Layout.Bare, inPalette = false),
         )
 
     val commands: List<Command> =

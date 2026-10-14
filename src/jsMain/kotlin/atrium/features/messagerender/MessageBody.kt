@@ -1,12 +1,12 @@
 package atrium.features.messagerender
 
 import atrium.app.Seams
+import atrium.core.conversation.MessageImage
 import atrium.core.conversation.MessageView
 import atrium.core.format.Format
 import atrium.core.i18n.t
 import atrium.core.js.browser
 import atrium.core.js.setTimeout
-import atrium.core.seams.MessageImage
 import atrium.core.server.Message
 import atrium.core.server.MessageStatus
 import atrium.core.server.Problem

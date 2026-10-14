@@ -51,7 +51,6 @@ fun paletteMatches(
 fun paletteItems(): List<PaletteItem> {
     val user = Auth.me ?: return emptyList()
     val isAdmin = user.role == UserRole.Admin
-    val legacy = user.toLegacyUser()
     val items = mutableListOf<PaletteItem>()
     for (c in Registry.commands(user)) items += PaletteItem(c.id, c.label, c.icon, c.keywords, c.shortcut, c.run)
     val seen = mutableSetOf<String>()
@@ -78,9 +77,9 @@ fun paletteItems(): List<PaletteItem> {
     }
     // Pages whose sidebar entry is hidden for this user (a feature turned off, a missing permission) stay out too.
     val hidden =
-        Registry.active
+        Registry.features
             .flatMap { it.sidebarEntries }
-            .filter { !it.visible(legacy) || !it.show(user) || !Registry.allowed(user, it.feature, it.permission) }
+            .filter { !it.show(user) || !Registry.allowed(user, it.feature, it.permission) }
             .map { it.href }
             .toSet()
     for (r in Registry.routes) {

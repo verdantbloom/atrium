@@ -26,8 +26,6 @@ import kotlinx.coroutines.launch
  */
 object ChatThreadFeature : Feature {
     override val id = "chat-thread"
-    override val usesServerApi = true
-
     override val routes =
         listOf(
             RouteDef("/", "New chat", ChatPage, topBar = ModelPicker, fill = true),

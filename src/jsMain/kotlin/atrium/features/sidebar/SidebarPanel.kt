@@ -1,10 +1,10 @@
 package atrium.features.sidebar
 
 import atrium.app.Shortcuts
+import atrium.app.SidebarSlots
 import atrium.core.format.Format
 import atrium.core.i18n.t
 import atrium.core.nav.Nav
-import atrium.core.seams.SidebarSlots
 import atrium.core.server.ApiProblem
 import atrium.core.server.ChatCreate
 import atrium.core.server.Server

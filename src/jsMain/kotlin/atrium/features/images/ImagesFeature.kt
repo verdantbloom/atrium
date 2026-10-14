@@ -5,12 +5,12 @@ import atrium.app.Feature
 import atrium.app.RouteDef
 import atrium.app.SidebarEntry
 import atrium.app.SidebarSection
+import atrium.core.conversation.ComposerSlot
 import atrium.core.conversation.DraftExtension
 import atrium.core.conversation.ReplyImagesView
 import atrium.core.nav.Nav
 import atrium.core.realtime.Realtime
 import atrium.core.realtime.RealtimeEvents
-import atrium.core.seams.ComposerSlot
 import atrium.core.server.ImageMode
 import atrium.core.server.Me
 import atrium.core.ui.IconName
@@ -28,8 +28,6 @@ private fun usable(me: Me): Boolean =
  */
 object ImagesFeature : Feature {
     override val id = "images"
-    override val usesServerApi = true
-
     override val routes =
         listOf(RouteDef("/images", "Images", ImagesPage))
 

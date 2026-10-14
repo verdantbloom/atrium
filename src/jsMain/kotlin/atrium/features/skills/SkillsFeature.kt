@@ -17,8 +17,6 @@ import atrium.core.ui.IconName
  */
 object SkillsFeature : Feature {
     override val id = "skills"
-    override val usesServerApi = true
-
     override val routes =
         listOf(
             RouteDef("/workspace/skills", "Skills", SkillsListPage),

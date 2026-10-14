@@ -16,8 +16,6 @@ import atrium.core.ui.IconName
  */
 object AdminSettingsFeature : Feature {
     override val id = "admin-settings"
-    override val usesServerApi = true
-
     override val adminTabs =
         listOf(
             AdminTab("settings", "Settings", IconName.Sliders, AdminSettingsPage, order = 50),

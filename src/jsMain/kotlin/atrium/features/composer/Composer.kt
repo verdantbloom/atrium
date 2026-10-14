@@ -2,13 +2,13 @@ package atrium.features.composer
 
 import atrium.app.Seams
 import atrium.app.Shortcuts
+import atrium.core.conversation.ComposerPlacement
+import atrium.core.conversation.ComposerSlot
 import atrium.core.conversation.ComposerView
 import atrium.core.conversation.DraftController
 import atrium.core.conversation.DraftExtension
 import atrium.core.js.browser
 import atrium.core.js.mediaMatches
-import atrium.core.seams.ComposerPlacement
-import atrium.core.seams.ComposerSlot
 import atrium.core.session.Auth
 import atrium.core.session.ModelCatalog
 import atrium.core.session.MySettings

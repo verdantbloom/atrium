@@ -24,8 +24,8 @@ data class BootState(
 
 /**
  * Startup and the session lifecycle on Atrium API v1: [Auth.boot] (`GET /instance`, `/auth/methods`, `/me`); after
- * every sign-in load `/me/settings` and the model catalogue, open the realtime connection and call the active
- * features' [Feature.onSignedIn]; undo it all on sign-out.
+ * every sign-in load `/me/settings` and the model catalogue, open the realtime connection and call every
+ * feature's [Feature.onSignedIn]; undo it all on sign-out.
  */
 object Boot : Store<BootState>(BootState()) {
     private var signedInAs: String? = null
@@ -68,11 +68,9 @@ object Boot : Store<BootState>(BootState()) {
                 settings.await()
                 models.await()
                 Banners.reload()
-                val legacy = me.toLegacyUser()
-                for (f in Registry.active) {
+                for (f in Registry.features) {
                     try {
                         f.onSignedIn(me)
-                        f.onSessionStart(legacy)
                     } catch (e: Throwable) {
                         console.error("onSignedIn failed for ${f.id}", e)
                     }
@@ -87,10 +85,9 @@ object Boot : Store<BootState>(BootState()) {
         MySettings.clear()
         ModelCatalog.clear()
         Banners.set(emptyList())
-        for (f in Registry.active) {
+        for (f in Registry.features) {
             try {
                 f.onSignedOut()
-                f.onSessionEnd()
             } catch (e: Throwable) {
                 console.error("onSignedOut failed for ${f.id}", e)
             }

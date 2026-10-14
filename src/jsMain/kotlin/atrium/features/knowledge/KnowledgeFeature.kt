@@ -5,10 +5,10 @@ import atrium.app.Feature
 import atrium.app.RouteDef
 import atrium.app.SidebarEntry
 import atrium.app.SidebarSection
+import atrium.core.conversation.ComposerSlot
 import atrium.core.conversation.DraftExtension
 import atrium.core.conversation.DraftExtensionProps
 import atrium.core.nav.Nav
-import atrium.core.seams.ComposerSlot
 import atrium.core.server.KnowledgeAttachment
 import atrium.core.server.KnowledgeBase
 import atrium.core.server.Me
@@ -24,8 +24,6 @@ import react.useEffect
  */
 object KnowledgeFeature : Feature {
     override val id = "knowledge"
-    override val usesServerApi = true
-
     override val routes =
         listOf(
             RouteDef("/workspace/knowledge", "Knowledge", KnowledgeListPage),

@@ -1,6 +1,8 @@
 package atrium.app.pages
 
 import atrium.app.RouteProps
+import atrium.core.conversation.ComposerPlacement
+import atrium.core.conversation.ComposerSlot
 import atrium.core.conversation.DefaultComposerView
 import atrium.core.conversation.DefaultMessageView
 import atrium.core.conversation.DraftController
@@ -11,8 +13,6 @@ import atrium.core.js.MarkdownIt
 import atrium.core.js.newDoc
 import atrium.core.js.yjsRoundTrip
 import atrium.core.runs.RunReducer
-import atrium.core.seams.ComposerPlacement
-import atrium.core.seams.ComposerSlot
 import atrium.core.server.MessageStatus
 import atrium.core.server.TextPart
 import atrium.core.state.useStore

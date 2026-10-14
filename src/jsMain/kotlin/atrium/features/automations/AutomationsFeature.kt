@@ -17,8 +17,6 @@ import atrium.core.ui.IconName
  */
 object AutomationsFeature : Feature {
     override val id = "automations"
-    override val usesServerApi = true
-
     private const val FEATURE = "automations"
     private const val PERMISSION = "features.automations"
 

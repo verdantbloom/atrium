@@ -19,8 +19,6 @@ import atrium.core.ui.IconName
  */
 object CalendarFeature : Feature {
     override val id = "calendar"
-    override val usesServerApi = true
-
     override val routes =
         listOf(
             // Without `features.calendar` the page itself says so (the shell's permission guard says "Admins only").

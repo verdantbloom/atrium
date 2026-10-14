@@ -17,8 +17,6 @@ import atrium.core.ui.IconName
  */
 object AdminUsersGroupsFeature : Feature {
     override val id = "admin-users-groups"
-    override val usesServerApi = true
-
     override val adminTabs =
         listOf(
             AdminTab("users", "Users", IconName.User, UsersTab, order = 10),

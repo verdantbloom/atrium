@@ -15,8 +15,6 @@ import atrium.core.server.Me
  */
 object MessageRenderFeature : Feature {
     override val id = "message-render"
-    override val usesServerApi = true
-
     override val messageView: MessageView = MessageBody
 
     private var unsubscribe: List<() -> Unit> = emptyList()
