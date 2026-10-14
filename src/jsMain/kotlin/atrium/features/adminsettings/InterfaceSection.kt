@@ -165,7 +165,7 @@ private val BannersEditor =
 
         if (loadError != null) {
             LoadProblem {
-                error = loadError
+                error = atrium.core.server.ApiProblem(loadError.status, "legacy", loadError.detail)
                 onRetry = { setReload { it + 1 } }
             }
             return@FC

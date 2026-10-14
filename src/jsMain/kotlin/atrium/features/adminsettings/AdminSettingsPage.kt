@@ -16,27 +16,26 @@ import react.dom.html.ReactHTML.h1
 import react.dom.html.ReactHTML.p
 import react.useState
 
-/** One section of the admin settings page. */
+/** One section of the admin settings page; the page lists them by [order]. */
 class SettingsSection(
     val id: String,
     val label: String,
     val component: FC<Props>,
     val keywords: List<String> = emptyList(),
+    val order: Int = 100,
 )
 
-val SECTIONS: List<SettingsSection> by lazy {
+/** The page's own sections (general, sign-in, interface, ...); the service sections are in [KNOB_SECTIONS]. */
+val CORE_SECTIONS: List<SettingsSection> by lazy {
     listOf(
-        SettingsSection("general", "General", GeneralSection, listOf("signup", "jwt", "webhook", "sharing", "role")),
-        SettingsSection("auth", "Authentication", AuthSection, listOf("ldap", "oauth", "sso", "trusted header")),
-        SettingsSection("documents", "Documents", DocumentsSection, listOf("rag", "embedding", "chunk", "reindex", "upload")),
-        SettingsSection("web", "Web search", WebSearchSection, listOf("search", "internet", "provider")),
-        SettingsSection("audio", "Audio", AudioSection, listOf("tts", "stt", "speech", "voice")),
-        SettingsSection("images", "Images", ImagesSection, listOf("image generation", "dall-e", "comfyui")),
-        SettingsSection("code", "Code execution", CodeSection, listOf("jupyter", "pyodide", "interpreter")),
-        SettingsSection("interface", "Interface", InterfaceSection, listOf("banners", "suggestions", "prompts")),
-        SettingsSection("database", "Database", DatabaseSection, listOf("export", "import", "backup", "download")),
+        SettingsSection("general", "General", GeneralSection, listOf("signup", "jwt", "webhook", "sharing", "role"), order = 10),
+        SettingsSection("auth", "Authentication", AuthSection, listOf("ldap", "oauth", "sso", "trusted header"), order = 20),
+        SettingsSection("interface", "Interface", InterfaceSection, listOf("banners", "suggestions", "prompts"), order = 80),
+        SettingsSection("database", "Database", DatabaseSection, listOf("export", "import", "backup", "download"), order = 90),
     )
 }
+
+val SECTIONS: List<SettingsSection> by lazy { (CORE_SECTIONS + KNOB_SECTIONS).sortedBy { it.order } }
 
 /** The page URL of a section (`general` is the bare page). */
 fun sectionPath(id: String): String = if (id == "general") "/admin/settings" else "/admin/settings?section=$id"

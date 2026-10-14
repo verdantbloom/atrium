@@ -1,13 +1,18 @@
 package atrium.features.adminsettings
 
-import atrium.core.api.str
-import atrium.core.api.strOrNumber
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+
+/** A string value (null for anything else). */
+val JsonElement?.str: String? get() = (this as? JsonPrimitive)?.takeIf { it.isString }?.content
+
+/** A string or number value as text (null for null, objects and arrays). */
+val JsonElement?.strOrNumber: String? get() = (this as? JsonPrimitive)?.takeUnless { it is JsonNull }?.contentOrNull
 
 // The admin settings screens edit the server's config objects as JSON: every key the server sends goes back on save
 // (several endpoints replace a whole block), and only the fields a screen shows are changed. Pure helpers, unit tested.

@@ -1,6 +1,7 @@
 package atrium.features.adminsettings
 
 import atrium.core.i18n.t
+import atrium.core.server.ApiProblem
 import atrium.core.ui.Button
 import atrium.core.ui.ButtonVariant
 import atrium.core.ui.EmptyState
@@ -122,9 +123,10 @@ fun ChildrenBuilder.textInput(
         this.label = label
         value = form.text(p)
         inputId = form.fieldId(p)
-        this.hint = hint
+        this.hint = form.lockedHint(p) ?: hint
         this.type = type
         this.placeholder = placeholder
+        disabled = form.locked(p)
         autoComplete = if (type == "password") "new-password" else "off"
         this.error = error ?: form.error(p)
         onChange = { form.setText(p, it) }
@@ -150,8 +152,9 @@ fun ChildrenBuilder.numberInput(
         this.label = label
         value = form.text(p)
         inputId = form.fieldId(p)
-        this.hint = hint
+        this.hint = form.lockedHint(p) ?: hint
         this.placeholder = placeholder
+        disabled = form.locked(p)
         autoComplete = "off"
         asDynamic().inputMode = "decimal"
         error = form.error(p)
@@ -170,8 +173,9 @@ fun ChildrenBuilder.textAreaInput(
         this.label = label
         value = form.text(p)
         inputId = form.fieldId(p)
-        this.hint = hint
+        this.hint = form.lockedHint(p) ?: hint
         this.rows = rows
+        disabled = form.locked(p)
         error = form.error(p)
         onChange = { form.setText(p, it) }
     }
@@ -191,7 +195,8 @@ fun ChildrenBuilder.selectInput(
         this.label = label
         this.value = value
         this.options = all
-        this.hint = hint
+        this.hint = form.lockedHint(p) ?: hint
+        disabled = form.locked(p)
         inputId = form.fieldId(p)
         error = form.error(p)
         onChange = { form.setText(p, it) }
@@ -211,13 +216,18 @@ fun ChildrenBuilder.listInput(
         this.label = label
         value = if (current is JsonPrimitive && current.isString) current.content else form.draft?.listText(p).orEmpty()
         inputId = form.fieldId(p)
-        this.hint = hint
+        this.hint = form.lockedHint(p) ?: hint
         this.placeholder = placeholder
+        disabled = form.locked(p)
         autoComplete = "off"
         error = form.error(p)
         onChange = { form.setText(p, it) }
     }
 }
+
+/** The hint of a field the server environment pins (rule S3), or null. */
+fun ConfigForm.lockedHint(p: Path): String? =
+    if (locked(p)) t("admin-settings.locked", "Set by the server's environment; change it there.") else null
 
 /** An on/off setting row. */
 fun ChildrenBuilder.toggleRow(
@@ -228,11 +238,12 @@ fun ChildrenBuilder.toggleRow(
 ) {
     SettingRow {
         this.label = label
-        this.description = description
+        this.description = listOfNotNull(description, form.lockedHint(p)).joinToString(" ").ifEmpty { null }
         Toggle {
             this.label = label
             hideLabel = true
             checked = form.flag(p)
+            disabled = form.locked(p)
             onChange = { form.setFlag(p, it) }
         }
     }
@@ -279,6 +290,27 @@ val FormFrame =
                 if (!f.state.saving) props.onSave()
             }
             +props.children
+            if (f.state.stale) {
+                div {
+                    className = cx("admin-settings-error")
+                    asDynamic()["data-testid"] = "as-${f.id}-stale"
+                    Notice {
+                        kind = NoticeKind.Warn
+                        +t(
+                            "admin-settings.stale",
+                            "Someone else changed these settings since you opened them. Reload to see their changes.",
+                        )
+                        +" "
+                        Button {
+                            variant = ButtonVariant.Secondary
+                            icon = IconName.Refresh
+                            testId = "as-${f.id}-reload"
+                            onClick = { f.reload() }
+                            +t("admin-settings.reload", "Reload")
+                        }
+                    }
+                }
+            }
             f.state.savedNote?.let {
                 Notice {
                     kind = NoticeKind.Warn
@@ -322,7 +354,7 @@ val FormFrame =
     }
 
 external interface LoadProblemProps : react.Props {
-    var error: atrium.core.api.ApiError
+    var error: ApiProblem
     var onRetry: () -> Unit
 }
 
@@ -334,20 +366,20 @@ val LoadProblem =
             className = cx("admin-settings-section")
             asDynamic()["data-testid"] = "as-load-error"
             EmptyState {
-                icon = if (e.isDenied()) IconName.Lock else IconName.Alert
+                icon = if (e.denied()) IconName.Lock else IconName.Alert
                 title =
-                    if (e.isDenied()) {
+                    if (e.denied()) {
                         t("admin-settings.denied", "Admins only")
                     } else {
                         t("admin-settings.load-failed", "These settings didn't load")
                     }
                 body =
-                    if (e.isDenied()) {
+                    if (e.denied()) {
                         t("admin-settings.denied-body", "Your account can't change server settings.")
                     } else {
-                        e.detail
+                        e.text
                     }
-                if (!e.isDenied()) {
+                if (!e.denied()) {
                     Button {
                         variant = ButtonVariant.Secondary
                         icon = IconName.Refresh
@@ -358,3 +390,6 @@ val LoadProblem =
             }
         }
     }
+
+/** The request was refused (signed out, not an admin, or the feature is off). */
+fun ApiProblem.denied(): Boolean = status == 401 || status == 403
