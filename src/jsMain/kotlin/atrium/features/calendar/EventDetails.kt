@@ -110,7 +110,14 @@ val EventDetails =
                         base
                     }
                 setLoaded(EditTarget(opened, base.takeIf { it.recurrence != null }))
-                val date = if (opened.allDay) LocalDate.parse(opened.startDate ?: "") else Zones.toLocal(Zones.parseInstant(opened.start), props.zone).date
+                val date =
+                    if (opened.allDay) {
+                        LocalDate.parse(
+                            opened.startDate ?: "",
+                        )
+                    } else {
+                        Zones.toLocal(Zones.parseInstant(opened.start), props.zone).date
+                    }
                 date?.let(props.onShowDate)
             } catch (e: ApiProblem) {
                 setProblem(e)

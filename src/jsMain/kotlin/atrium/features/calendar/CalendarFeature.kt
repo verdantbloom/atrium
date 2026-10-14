@@ -23,7 +23,8 @@ object CalendarFeature : Feature {
 
     override val routes =
         listOf(
-            RouteDef("/calendar", "Calendar", CalendarPage, fill = true, feature = "calendar", permission = "features.calendar"),
+            // Without `features.calendar` the page itself says so (the shell's permission guard says "Admins only").
+            RouteDef("/calendar", "Calendar", CalendarPage, fill = true, feature = "calendar"),
         )
 
     override val sidebarEntries =
@@ -62,7 +63,12 @@ object CalendarFeature : Feature {
             Shortcut("calendar.new", "C", "Calendar: new event", active = ::pageKeys) { CalendarKeys.run("new") },
         ) +
             CalView.entries.map { v ->
-                Shortcut("calendar.view-${v.id}", v.key, "Calendar: ${v.label.lowercase()} view", active = ::pageKeys) { CalendarKeys.run(v.id) }
+                Shortcut(
+                    "calendar.view-${v.id}",
+                    v.key,
+                    "Calendar: ${v.label.lowercase()} view",
+                    active = ::pageKeys,
+                ) { CalendarKeys.run(v.id) }
             }
 
     private fun pageKeys(): Boolean = CalendarKeys.handler != null && browser.document.querySelector("[role=dialog]") == null

@@ -549,6 +549,55 @@ try {
     await s.goto('/calendar?new=1', { waitFor: '[data-testid="calendar-editor"]' });
     await closeDialog(page, 'calendar-editor');
   });
+
+  // BACKEND-GAP ar-calendar-1: a series whose start is the second 01:30 of a night the clocks go back lists its first
+  // occurrence at the first 01:30, and that start is not an occurrence (404). Re-enable when the server is fixed.
+  const BACKEND_GAP_AR_CALENDAR_1 = true;
+  if (!BACKEND_GAP_AR_CALENDAR_1) {
+    await s.step('rule 6: a series\' start is always its first occurrence (also in an hour that happens twice)', async () => {
+      const ev = await seed.call('POST', `/api/v1/calendars/${personal.id}/events`, {
+        title: 'Night shift',
+        start: '2025-10-26T01:30:00Z',
+        end: '2025-10-26T02:00:00Z',
+        timezone: 'Europe/London',
+        recurrence: 'FREQ=WEEKLY;COUNT=3',
+      });
+      const occ = (await occurrences(seed, '2025-10-25T00:00:00Z', '2025-11-20T00:00:00Z')).filter((o) => o.eventId === ev.id);
+      if (occ[0]?.occurrenceStart !== ev.start) throw new Error(`first occurrence ${occ[0]?.occurrenceStart}, start ${ev.start}`);
+      await seed.call('GET', `/api/v1/calendars/${personal.id}/events/${ev.id}?occurrenceStart=${encodeURIComponent(ev.start)}`);
+    });
+  } else {
+    console.error(`[${s.tag}] skipped: "rule 6: a series' start is always its first occurrence" (BACKEND-GAP ar-calendar-1)`);
+  }
+
+  // BACKEND-GAP ar-calendar-2: events have no attendees in Atrium API v1 (no field, no spec); the editor can't offer
+  // them. Re-enable (and build the attendee picker) when the API has them.
+  const BACKEND_GAP_AR_CALENDAR_2 = true;
+  if (!BACKEND_GAP_AR_CALENDAR_2) {
+    await s.step('attendees: an event keeps the people invited to it', async () => {
+      const ev = await seed.call('POST', `/api/v1/calendars/${personal.id}/events`, {
+        title: 'Review',
+        start: '2026-10-20T09:00:00Z',
+        end: '2026-10-20T10:00:00Z',
+        attendees: [{ userId: me.id }],
+      });
+      if (ev.attendees?.[0]?.userId !== me.id) throw new Error(`attendees: ${JSON.stringify(ev.attendees)}`);
+    });
+  } else {
+    console.error(`[${s.tag}] skipped: "attendees: an event keeps the people invited to it" (BACKEND-GAP ar-calendar-2)`);
+  }
+
+  // BACKEND-GAP ar-calendar-3: there is no way to subscribe to another calendar by its iCalendar URL (a read-only
+  // calendar the server refreshes). Re-enable (and add "Subscribe by URL" to the list) when the API has it.
+  const BACKEND_GAP_AR_CALENDAR_3 = true;
+  if (!BACKEND_GAP_AR_CALENDAR_3) {
+    await s.step('subscribed calendars: a calendar that follows an iCalendar URL', async () => {
+      const sub = await seed.call('POST', '/api/v1/calendars', { name: 'Holidays', subscriptionUrl: `${base}/api/v1/calendars/${personal.id}/export.ics` });
+      if (!sub.subscriptionUrl) throw new Error(`subscription: ${JSON.stringify(sub)}`);
+    });
+  } else {
+    console.error(`[${s.tag}] skipped: "subscribed calendars: a calendar that follows an iCalendar URL" (BACKEND-GAP ar-calendar-3)`);
+  }
 } catch (e) {
   report();
   await finish(s, e);

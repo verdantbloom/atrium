@@ -76,18 +76,54 @@ val CalendarList =
             val writer = CalendarLogic.canWrite(c.myAccess)
             val canShare = owner && (Auth.can("sharing.calendars") || Auth.can("sharing.calendars_public"))
             return buildList {
-                add(MenuItem(t("calendar.only", "Show only this"), { CalendarStore.only(c.id) }, IconName.Eye, testId = "calendar-menu-only"))
-                if (writer) add(MenuItem(t("calendar.edit-calendar", "Edit calendar"), { setDialog(ListDialog("edit", c)) }, IconName.Pencil, testId = "calendar-menu-edit"))
-                if (canShare) add(MenuItem(t("calendar.share", "Share"), { setDialog(ListDialog("share", c)) }, IconName.Share, testId = "calendar-menu-share"))
+                add(
+                    MenuItem(
+                        t("calendar.only", "Show only this"),
+                        { CalendarStore.only(c.id) },
+                        IconName.Eye,
+                        testId = "calendar-menu-only",
+                    ),
+                )
+                if (writer) {
+                    add(
+                        MenuItem(t("calendar.edit-calendar", "Edit calendar"), {
+                            setDialog(ListDialog("edit", c))
+                        }, IconName.Pencil, testId = "calendar-menu-edit"),
+                    )
+                }
+                if (canShare) {
+                    add(
+                        MenuItem(t("calendar.share", "Share"), {
+                            setDialog(ListDialog("share", c))
+                        }, IconName.Share, testId = "calendar-menu-share"),
+                    )
+                }
                 add(MenuSeparator)
-                if (writer) add(MenuItem(t("calendar.import", "Import .ics"), { setDialog(ListDialog("import", c)) }, IconName.Upload, testId = "calendar-menu-import"))
+                if (writer) {
+                    add(
+                        MenuItem(t("calendar.import", "Import .ics"), {
+                            setDialog(ListDialog("import", c))
+                        }, IconName.Upload, testId = "calendar-menu-import"),
+                    )
+                }
                 add(MenuItem(t("calendar.export", "Export .ics"), { export(c) }, IconName.Download, testId = "calendar-menu-export"))
                 if (owner && Auth.feature("calendar_feeds")) {
-                    add(MenuItem(t("calendar.feed", "Subscription link"), { setDialog(ListDialog("feed", c)) }, IconName.Link, testId = "calendar-menu-feed"))
+                    add(
+                        MenuItem(
+                            t("calendar.feed", "Subscription link"),
+                            { setDialog(ListDialog("feed", c)) },
+                            IconName.Link,
+                            testId = "calendar-menu-feed",
+                        ),
+                    )
                 }
                 if (owner && !c.isDefault) {
                     add(MenuSeparator)
-                    add(MenuItem(t("calendar.delete-calendar", "Delete calendar"), { setDialog(ListDialog("delete", c)) }, IconName.Trash, danger = true, testId = "calendar-menu-delete"))
+                    add(
+                        MenuItem(t("calendar.delete-calendar", "Delete calendar"), {
+                            setDialog(ListDialog("delete", c))
+                        }, IconName.Trash, danger = true, testId = "calendar-menu-delete"),
+                    )
                 }
             }
         }
@@ -122,12 +158,25 @@ val CalendarList =
                                     when {
                                         !CalendarLogic.isOwner(c) -> {
                                             "${c.owner.name} · " +
-                                                if (CalendarLogic.canWrite(c.myAccess)) t("calendar.can-edit", "can edit") else t("calendar.can-view", "view only")
+                                                if (CalendarLogic.canWrite(
+                                                        c.myAccess,
+                                                    )
+                                                ) {
+                                                    t("calendar.can-edit", "can edit")
+                                                } else {
+                                                    t("calendar.can-view", "view only")
+                                                }
                                         }
 
                                         else -> {
                                             CalendarLogic.sharingLabel(c)?.let {
-                                                if (it == "Everyone") t("calendar.shared-everyone", "Shared with everyone") else t("calendar.shared", "Shared")
+                                                if (it ==
+                                                    "Everyone"
+                                                ) {
+                                                    t("calendar.shared-everyone", "Shared with everyone")
+                                                } else {
+                                                    t("calendar.shared", "Shared")
+                                                }
                                             }
                                         }
                                     }

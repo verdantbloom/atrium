@@ -82,7 +82,12 @@ val EventChip =
         val color = CalendarLogic.cssColor(p.occ.color)
         button {
             type = buttonType
-            className = cx("calendar-chip", "calendar-chip--filled".takeIf { p.spanning }, "calendar-chip--compact".takeIf { props.compact == true })
+            className =
+                cx(
+                    "calendar-chip",
+                    "calendar-chip--filled".takeIf { p.spanning },
+                    "calendar-chip--compact".takeIf { props.compact == true },
+                )
             asDynamic().style = styleOf("--cal-color" to color)
             eventData(asDynamic(), p)
             title = eventLabel(p, props.day)
@@ -454,7 +459,11 @@ external interface AgendaViewProps : Props {
 /** Thirty days as a list: one section per day with events. */
 val AgendaView =
     FC<AgendaViewProps>("CalendarAgenda") { props ->
-        val days = props.range.dates().map { it to CalendarLogic.onDay(props.items, it) }.filter { it.second.isNotEmpty() }
+        val days =
+            props.range
+                .dates()
+                .map { it to CalendarLogic.onDay(props.items, it) }
+                .filter { it.second.isNotEmpty() }
         if (days.isEmpty()) {
             EmptyState {
                 icon = IconName.Calendar

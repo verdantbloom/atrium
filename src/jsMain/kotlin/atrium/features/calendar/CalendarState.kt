@@ -117,7 +117,16 @@ object CalendarStore : Store<CalState>(CalState()) {
                 try {
                     val list = Server.calendar.listCalendarOccurrences(q.from, q.to, calendarId = q.ids?.take(100))
                     if (value.query == q) {
-                        update { it.copy(occurrences = list.items, truncated = list.truncated, loading = false, error = null, loads = it.loads + 1) }
+                        update {
+                            it.copy(
+                                occurrences = list.items,
+                                truncated = list.truncated,
+                                loading = false,
+                                error = null,
+                                loads =
+                                    it.loads + 1,
+                            )
+                        }
                     }
                 } catch (e: ApiProblem) {
                     if (value.query == q) update { it.copy(loading = false, error = e, loads = it.loads + 1) }
@@ -141,7 +150,13 @@ object CalendarStore : Store<CalState>(CalState()) {
     fun toggle(id: String) = setHidden(if (id in value.hidden) value.hidden - id else value.hidden + id)
 
     /** Show only [id]. */
-    fun only(id: String) = setHidden(value.calendars.orEmpty().map { it.id }.toSet() - id)
+    fun only(id: String) =
+        setHidden(
+            value.calendars
+                .orEmpty()
+                .map { it.id }
+                .toSet() - id,
+        )
 
     /** Show [id] (a link to one of its events or to the calendar). */
     fun reveal(id: String) {
@@ -184,7 +199,8 @@ object CalendarStore : Store<CalState>(CalState()) {
         }
 
     /** The view last used (`client.calendar.view`). */
-    fun savedView(): CalView? = CalView.of(((MySettings.value?.client?.get("calendar") as? JsonObject)?.get("view") as? JsonPrimitive)?.contentOrNull)
+    fun savedView(): CalView? =
+        CalView.of(((MySettings.value?.client?.get("calendar") as? JsonObject)?.get("view") as? JsonPrimitive)?.contentOrNull)
 
     fun saveView(view: CalView) {
         if (savedView() == view) return

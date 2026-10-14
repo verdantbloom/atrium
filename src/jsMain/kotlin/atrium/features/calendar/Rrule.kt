@@ -82,12 +82,15 @@ data class Rrule(
                 parts["FREQ"]?.let { f -> Freq.entries.firstOrNull { it.name == f } ?: return RuleResult.Bad("FREQ=$f is not supported.") }
                     ?: return RuleResult.Bad("FREQ is required.")
             val interval =
-                parts["INTERVAL"]?.let { it.toIntOrNull()?.takeIf { n -> n in 1..999 } ?: return RuleResult.Bad("INTERVAL must be 1–999.") } ?: 1
+                parts["INTERVAL"]?.let { it.toIntOrNull()?.takeIf { n -> n in 1..999 } ?: return RuleResult.Bad("INTERVAL must be 1–999.") }
+                    ?: 1
             if ("COUNT" in parts && "UNTIL" in parts) return RuleResult.Bad("COUNT and UNTIL can't both be set.")
             val end =
                 when {
                     "COUNT" in parts -> {
-                        val c = parts.getValue("COUNT").toIntOrNull()?.takeIf { it in 1..1000 } ?: return RuleResult.Bad("COUNT must be 1–1000.")
+                        val c =
+                            parts.getValue("COUNT").toIntOrNull()?.takeIf { it in 1..1000 }
+                                ?: return RuleResult.Bad("COUNT must be 1–1000.")
                         RuleEnd.Count(c)
                     }
 
@@ -110,10 +113,20 @@ data class Rrule(
             val byDay = mutableListOf<ByDay>()
             parts["BYDAY"]?.let { list ->
                 for (item in list.split(',')) {
-                    val m = Regex("^([+-]?\\d{1,2})?(MO|TU|WE|TH|FR|SA|SU)$").find(item) ?: return RuleResult.Bad("BYDAY=$item is not a weekday.")
-                    val n = m.groupValues[1].takeIf { it.isNotEmpty() }?.removePrefix("+")?.toInt()
+                    val m =
+                        Regex("^([+-]?\\d{1,2})?(MO|TU|WE|TH|FR|SA|SU)$").find(item)
+                            ?: return RuleResult.Bad("BYDAY=$item is not a weekday.")
+                    val n =
+                        m.groupValues[1]
+                            .takeIf { it.isNotEmpty() }
+                            ?.removePrefix("+")
+                            ?.toInt()
                     if (n != null) {
-                        if (freq != Freq.MONTHLY && freq != Freq.YEARLY) return RuleResult.Bad("BYDAY=$item: numbered weekdays need MONTHLY or YEARLY.")
+                        if (freq != Freq.MONTHLY &&
+                            freq != Freq.YEARLY
+                        ) {
+                            return RuleResult.Bad("BYDAY=$item: numbered weekdays need MONTHLY or YEARLY.")
+                        }
                         val max = if (freq == Freq.MONTHLY) 5 else 53
                         if (n == 0 || kotlin.math.abs(n) > max) return RuleResult.Bad("BYDAY=$item is out of range.")
                     }
@@ -125,13 +138,18 @@ data class Rrule(
             parts["BYMONTHDAY"]?.let { list ->
                 if (freq == Freq.WEEKLY) return RuleResult.Bad("BYMONTHDAY can't be used with WEEKLY.")
                 for (item in list.split(',')) {
-                    val n = item.removePrefix("+").toIntOrNull()?.takeIf { it in 1..31 || it in -31..-1 } ?: return RuleResult.Bad("BYMONTHDAY=$item is out of range.")
+                    val n =
+                        item.removePrefix("+").toIntOrNull()?.takeIf { it in 1..31 || it in -31..-1 }
+                            ?: return RuleResult.Bad("BYMONTHDAY=$item is out of range.")
                     byMonthDay += n
                 }
             }
             val byMonth = mutableListOf<Int>()
             parts["BYMONTH"]?.let { list ->
-                for (item in list.split(',')) byMonth += item.toIntOrNull()?.takeIf { it in 1..12 } ?: return RuleResult.Bad("BYMONTH=$item is out of range.")
+                for (item in list.split(',')) {
+                    byMonth +=
+                        item.toIntOrNull()?.takeIf { it in 1..12 } ?: return RuleResult.Bad("BYMONTH=$item is out of range.")
+                }
             }
             val wkst = parts["WKST"]?.let { Weekday.ofCode(it) ?: return RuleResult.Bad("WKST=$it is not a weekday.") }
             return RuleResult.Ok(Rrule(freq, interval, end, byDay, byMonthDay, byMonth, wkst))
@@ -374,7 +392,14 @@ data class RecurrenceDraft(
                     if (rule.byDay.any { it.n != null }) {
                         custom
                     } else {
-                        base.copy(kind = RepeatKind.WEEKLY, weekdays = rule.byDay.map { it.day }.toSet().ifEmpty { setOf(start.weekday) })
+                        base.copy(
+                            kind = RepeatKind.WEEKLY,
+                            weekdays =
+                                rule.byDay
+                                    .map { it.day }
+                                    .toSet()
+                                    .ifEmpty { setOf(start.weekday) },
+                        )
                     }
                 }
 

@@ -95,7 +95,12 @@ val CalendarFormDialog =
                     val saved =
                         if (c == null) {
                             Server.calendar.createCalendar(
-                                CalendarCreate(name = name.trim(), color = color, timezone = zone, description = description.takeIf { it.isNotEmpty() }),
+                                CalendarCreate(
+                                    name = name.trim(),
+                                    color = color,
+                                    timezone = zone,
+                                    description = description.takeIf { it.isNotEmpty() },
+                                ),
                             )
                         } else {
                             val body =
@@ -113,7 +118,16 @@ val CalendarFormDialog =
                         }
                     CalendarStore.upsert(saved)
                     CalendarStore.refresh()
-                    Toasts.show(if (c == null) t("calendar.calendar-created", "Calendar created") else t("calendar.calendar-saved", "Calendar saved"), ToastKind.Ok)
+                    Toasts.show(
+                        if (c ==
+                            null
+                        ) {
+                            t("calendar.calendar-created", "Calendar created")
+                        } else {
+                            t("calendar.calendar-saved", "Calendar saved")
+                        },
+                        ToastKind.Ok,
+                    )
                     props.onClose()
                 } catch (e: ApiProblem) {
                     when (e.code) {
@@ -297,7 +311,12 @@ val CalendarShareDialog =
             setErrors(emptyMap())
             AppScope.launch {
                 try {
-                    val saved = Server.calendar.updateCalendar(c.id, CalendarUpdate(access = CalendarLogic.accessToSend(access)), ifMatch = c.version)
+                    val saved =
+                        Server.calendar.updateCalendar(
+                            c.id,
+                            CalendarUpdate(access = CalendarLogic.accessToSend(access)),
+                            ifMatch = c.version,
+                        )
                     CalendarStore.upsert(saved)
                     Toasts.show(t("calendar.share-saved", "Sharing updated"), ToastKind.Ok)
                     props.onClose()
@@ -306,7 +325,12 @@ val CalendarShareDialog =
                         ApiProblem.VALIDATION_FAILED -> {
                             setErrors(
                                 e.errors.associate { err ->
-                                    val idx = Regex("grants[.\\[](\\d+)").find(err.field)?.groupValues?.get(1)?.toIntOrNull() ?: -1
+                                    val idx =
+                                        Regex("grants[.\\[](\\d+)")
+                                            .find(err.field)
+                                            ?.groupValues
+                                            ?.get(1)
+                                            ?.toIntOrNull() ?: -1
                                     idx to err.message
                                 },
                             )
@@ -504,7 +528,10 @@ val CalendarImportDialog =
             setResult(null)
             AppScope.launch {
                 try {
-                    val r = Server.calendar.importCalendar(c.id, f.unsafeCast<web.blob.Blob>(), fileName = f.name as String, onProgress = { p -> setProgress(p.fraction ?: 0.0) })
+                    val r =
+                        Server.calendar.importCalendar(c.id, f.unsafeCast<web.blob.Blob>(), fileName = f.name as String, onProgress = { p ->
+                            setProgress(p.fraction ?: 0.0)
+                        })
                     setResult(r)
                     CalendarStore.reveal(c.id)
                     CalendarStore.refresh()
@@ -617,7 +644,11 @@ val CalendarImportDialog =
                                             className = cx("calendar-import-code")
                                             +err.code
                                         }
-                                        +" ${t("calendar.import-event-n", "Event {n}", "n" to (err.index + 1))}${err.uid?.let { " ($it)" } ?: ""}: ${err.message}"
+                                        +" ${t(
+                                            "calendar.import-event-n",
+                                            "Event {n}",
+                                            "n" to (err.index + 1),
+                                        )}${err.uid?.let { " ($it)" } ?: ""}: ${err.message}"
                                     }
                                 }
                             }
@@ -742,7 +773,19 @@ val CalendarFeedDialog =
                         p {
                             className = cx("calendar-cal-sub")
                             asDynamic()["data-testid"] = "calendar-feed-status"
-                            +t("calendar.feed-active", "A link is active{since}. It can't be shown again; make a new one to see a link.", "since" to (c.feed?.createdAt?.let { " since ${longDate(Zones.toLocal(Zones.parseInstant(it), Zones.local()).date)}" } ?: ""))
+                            +t(
+                                "calendar.feed-active",
+                                "A link is active{since}. It can't be shown again; make a new one to see a link.",
+                                "since" to
+                                    (
+                                        c.feed?.createdAt?.let {
+                                            " since ${longDate(
+                                                Zones.toLocal(Zones.parseInstant(it), Zones.local()).date,
+                                            )}"
+                                        }
+                                            ?: ""
+                                    ),
+                            )
                         }
                     }
 

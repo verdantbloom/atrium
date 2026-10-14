@@ -308,7 +308,11 @@ object CalendarLogic {
     val COLORS = listOf("#3b82f6", "#46c7dc", "#22c55e", "#eab308", "#f97316", "#ef4444", "#ec4899", "#a855f7", "#64748b")
 
     /** The display name of a grant's principal (`principal.name`), or its id. */
-    fun principalName(g: AccessGrant): String = g.principal?.get("name")?.jsonPrimitive?.contentOrNull ?: g.principalId
+    fun principalName(g: AccessGrant): String =
+        g.principal
+            ?.get("name")
+            ?.jsonPrimitive
+            ?.contentOrNull ?: g.principalId
 
     fun principalSub(g: AccessGrant): String {
         val p: JsonObject = g.principal ?: return ""
@@ -327,7 +331,8 @@ object CalendarLogic {
     ): AccessControl = a.copy(grants = a.grants.filterNot { it.principalType == type && it.principalId == id })
 
     /** The access to send: grants without their read-only `principal`. */
-    fun accessToSend(a: AccessControl): AccessControl = a.copy(grants = a.grants.map { AccessGrant(it.principalType, it.principalId, it.level) })
+    fun accessToSend(a: AccessControl): AccessControl =
+        a.copy(grants = a.grants.map { AccessGrant(it.principalType, it.principalId, it.level) })
 
     fun privateAccess(): AccessControl = AccessControl(EveryoneAccess.None, emptyList())
 
@@ -491,7 +496,8 @@ data class EventChange(
             val calendarId = after.calendarId.takeIf { it != before.calendarId && scope == Scope.ALL }
             val timingChanged =
                 after.allDay != before.allDay || after.timezone != before.timezone || after.startDate != before.startDate ||
-                    after.endDate != before.endDate || (!after.allDay && (after.startTime != before.startTime || after.endTime != before.endTime))
+                    after.endDate != before.endDate ||
+                    (!after.allDay && (after.startTime != before.startTime || after.endTime != before.endTime))
             var body =
                 atrium.core.server.CalendarEventUpdate(
                     title = title,

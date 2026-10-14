@@ -6,11 +6,13 @@ import atrium.core.nav.Nav
 import atrium.core.realtime.Realtime
 import atrium.core.realtime.RealtimeEvents
 import atrium.core.server.CalendarOccurrence
+import atrium.core.session.Auth
 import atrium.core.state.useStore
 import atrium.core.state.useSyncEffect
 import atrium.core.ui.Button
 import atrium.core.ui.ButtonSize
 import atrium.core.ui.ButtonVariant
+import atrium.core.ui.EmptyState
 import atrium.core.ui.IconButton
 import atrium.core.ui.IconName
 import atrium.core.ui.LoadFailed
@@ -67,6 +69,30 @@ private fun calendarUrl(
  */
 val CalendarPage =
     FC<RouteProps>("CalendarPage") { props ->
+        val auth = useStore(Auth)
+        // The route's feature guard answers 404 when the instance has no calendar; the permission is checked here
+        // (rule 1) so the page can say what is missing.
+        if (auth.me != null && !Auth.can("features.calendar")) {
+            div {
+                className = cx("calendar-page", "calendar-unavailable")
+                asDynamic()["data-testid"] = "calendar-unavailable"
+                EmptyState {
+                    icon = IconName.Calendar
+                    heading = 1
+                    title = t("calendar.unavailable", "The calendar isn't available on your account")
+                    body = t("calendar.unavailable-body", "Ask an admin if you need it.")
+                }
+            }
+            return@FC
+        }
+        CalendarScreen {
+            params = props.params
+            location = props.location
+        }
+    }
+
+private val CalendarScreen =
+    FC<RouteProps>("CalendarScreen") { props ->
         val st = useStore(CalendarStore)
         val loc = props.location
         val zone = Zones.local()
@@ -123,7 +149,11 @@ val CalendarPage =
         }
 
         // Live: each listed calendar's topic; refetch on changes and after reconnecting (events are not replayed).
-        val ids = st.calendars.orEmpty().map { it.id }.sorted()
+        val ids =
+            st.calendars
+                .orEmpty()
+                .map { it.id }
+                .sorted()
         useSyncEffect(ids.joinToString(",")) {
             val offs =
                 ids.map { id ->
@@ -286,7 +316,10 @@ val CalendarPage =
                     if (st.truncated) {
                         Notice {
                             kind = NoticeKind.Warn
-                            +t("calendar.truncated", "There are more events here than can be shown at once. Pick a shorter view to see them all.")
+                            +t(
+                                "calendar.truncated",
+                                "There are more events here than can be shown at once. Pick a shorter view to see them all.",
+                            )
                         }
                     }
                     if (st.calendars == null && st.calendarsError == null) {

@@ -304,7 +304,16 @@ val EventEditor =
 
         val calendarOptions =
             writable.map { SelectOption(it.id, if (CalendarLogic.isOwner(it)) it.name else "${it.name} (${it.owner.name})") }
-        val zoneOptions = (if (form.timezone in zones) zones else listOf(form.timezone) + zones).map { SelectOption(it, it.replace('_', ' ')) }
+        val zoneOptions =
+            (
+                if (form.timezone in
+                    zones
+                ) {
+                    zones
+                } else {
+                    listOf(form.timezone) + zones
+                }
+            ).map { SelectOption(it, it.replace('_', ' ')) }
 
         Modal {
             open = !askScope
@@ -520,7 +529,11 @@ val RepeatEditor =
                     label = t("calendar.f-rule", "Rule")
                     value = r.custom
                     inputId = "calendar-ev-rule"
-                    hint = t("calendar.f-rule-hint", "FREQ (DAILY, WEEKLY, MONTHLY, YEARLY), INTERVAL, COUNT or UNTIL, BYDAY, BYMONTHDAY, BYMONTH, WKST")
+                    hint =
+                        t(
+                            "calendar.f-rule-hint",
+                            "FREQ (DAILY, WEEKLY, MONTHLY, YEARLY), INTERVAL, COUNT or UNTIL, BYDAY, BYMONTHDAY, BYMONTH, WKST",
+                        )
                     onChange = { v -> props.onChange { d -> d.copy(custom = v) } }
                 }
             } else if (r.kind != RepeatKind.NONE) {
@@ -657,7 +670,14 @@ private val RulePreview =
             if (next.isNotEmpty()) {
                 span {
                     className = cx("calendar-rule-next")
-                    +t("calendar.r-next", "Next: {dates}", "dates" to next.joinToString(", ") { "${it.local.date.weekday.shortName()} ${it.local.date.day} ${MONTH_SHORT[it.local.date.month - 1]}" })
+                    +t(
+                        "calendar.r-next",
+                        "Next: {dates}",
+                        "dates" to
+                            next.joinToString(
+                                ", ",
+                            ) { "${it.local.date.weekday.shortName()} ${it.local.date.day} ${MONTH_SHORT[it.local.date.month - 1]}" },
+                    )
                 }
             }
         }
