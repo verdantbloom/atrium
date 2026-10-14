@@ -137,6 +137,9 @@ class DefaultConversationStore : ConversationStore {
     private var unsubscribeChat: (() -> Unit)? = null
     private val adopting = mutableSetOf<String>()
 
+    /** Bumped on every [reset]: streams of an earlier conversation must not touch the new one. */
+    private var generation = 0
+
     init {
         Auth.subscribe { if (it.status != AuthStatus.SignedIn) reset(ConversationState()) }
         Realtime.on(RealtimeEvents.RunStarted) { data, _ ->
@@ -196,6 +199,7 @@ class DefaultConversationStore : ConversationStore {
     }
 
     private fun reset(next: ConversationState) {
+        generation++
         loadJob?.cancel()
         unsubscribeChat?.invoke()
         unsubscribeChat = null
@@ -302,13 +306,16 @@ class DefaultConversationStore : ConversationStore {
             )
             return
         }
+        val gen = generation
         AppScope.launch {
             try {
                 val chatId =
                     s.chatId ?: Server.chats.createChat(ChatCreate(models = models, projectId = s.projectId)).id.also { id ->
-                        state.update { it.copy(chatId = id) }
-                        watch(id)
                         ConversationSignals.bump()
+                        if (gen == generation) {
+                            state.update { it.copy(chatId = id) }
+                            watch(id)
+                        }
                     }
                 val request =
                     SendMessageRequest(
@@ -320,9 +327,10 @@ class DefaultConversationStore : ConversationStore {
                         features = draft.features,
                         toolIds = draft.toolIds.ifEmpty { null },
                     )
-                follow(Runs.send(chatId, request))
+                // Sent after the user moved to another chat: it still runs, unobserved here.
+                if (gen == generation) follow(Runs.send(chatId, request)) else Runs.send(chatId, request)
             } catch (e: ApiProblem) {
-                state.update { st -> st.copy(error = e, messages = st.messages.filter { it.id != userId }) }
+                if (gen == generation) state.update { st -> st.copy(error = e, messages = st.messages.filter { it.id != userId }) }
             }
         }
     }
@@ -400,10 +408,10 @@ class DefaultConversationStore : ConversationStore {
     /** Follow [stream]: merge its replies into the branch as they change. */
     private fun follow(stream: RunStream) {
         pendingStreams += stream
-        val chatAtStart = state.value.chatId
+        val gen = generation
         stream.subscribe { st ->
+            if (gen != generation) return@subscribe
             val view = st.view
-            if (state.value.chatId != chatAtStart && chatAtStart != null) return@subscribe
             if (view != null) {
                 if (streams[view.runId] == null) {
                     streams[view.runId] = stream

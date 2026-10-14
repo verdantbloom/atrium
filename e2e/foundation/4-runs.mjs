@@ -23,6 +23,8 @@ const sidebarHas = (re) => page.evaluate((src) => new RegExp(src).test(document.
 try {
   const seed = await seeder(s.BASE);
   await seed.shareModels();
+  // Titles stay on (the sidebar step checks them); tags and follow-ups would only make every run longer here.
+  await seed.settings('tasks', { tagsEnabled: false, followUpsEnabled: false });
   const ann = await seed.user({ name: 'Ann Lee' });
   let chatId;
 

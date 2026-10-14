@@ -306,7 +306,7 @@ implementation through its `Feature` object; everyone reaches it through `atrium
 kotlin-wrappers BOM 2026.10.0 (`kotlin-react`, `kotlin-react-dom`, `kotlin-browser`, `kotlin-web`, `kotlin-js`),
 kotlinx-coroutines 1.11, kotlinx-serialization-json 1.11; npm: `markdown-it`, `dompurify`, `highlight.js`, `katex`,
 `yjs`, `y-protocols`, `y-codemirror.next`, `codemirror` + `@codemirror/{state,view,commands,language,lang-markdown}`,
-`@fontsource/jetbrains-mono`. (`socket.io-client` is gone: the realtime client is the browser WebSocket.) There is no
+`@fontsource/jetbrains-mono`. (The old socket library is gone: the realtime client is the browser WebSocket.) There is no
 router library: Atrium has its own (`RouteMatch`, `Registry.resolve`, `Nav`). Externals live in `core/js/`.
 
 ## 12. Testing

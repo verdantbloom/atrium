@@ -78,7 +78,7 @@ val DefaultSignInPage =
                 asDynamic()["data-testid"] = "sign-in"
                 Icon {
                     name = IconName.Mark
-                    size = 32
+                    extraClass = "chat-layout-mark"
                 }
                 h1 { +(if (setup) "Set up Atrium" else "Sign in to Atrium") }
                 if (setup) {
