@@ -300,7 +300,8 @@ val DevKitPage =
                 div {
                     className = cx("devkit-col")
                     Tabs {
-                        items = listOf(TabItem("one", "General"), TabItem("two", "Interface", badge = KitTabBadge), TabItem("three", "Audio"))
+                        items =
+                            listOf(TabItem("one", "General"), TabItem("two", "Interface", badge = KitTabBadge), TabItem("three", "Audio"))
                         selected = tab
                         onSelect = { setTab(it) }
                         ariaLabel = "Example tabs"
