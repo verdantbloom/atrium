@@ -80,6 +80,9 @@ val KnowledgeFormDialog =
         val (busy, setBusy) = useState(false)
         val (error, setError) = useState<String?>(null)
         val (stale, setStale) = useState(false)
+        // The version the form was opened on: the page refreshes the base on realtime hints while the dialog is open,
+        // and a save must still be refused (412) when someone else changed it meanwhile.
+        val (baseVersion, setBaseVersion) = useState<Int?>(null)
         val (nameError, setNameError) = useState<String?>(null)
         val (accessErrors, setAccessErrors) = useState<Map<Int, String>>(emptyMap())
 
@@ -87,6 +90,7 @@ val KnowledgeFormDialog =
             if (props.open) {
                 setName(editing?.name.orEmpty())
                 setDescription(editing?.description.orEmpty())
+                setBaseVersion(editing?.version)
                 setAccess(AccessDraft())
                 setError(null)
                 setStale(false)
@@ -120,7 +124,7 @@ val KnowledgeFormDialog =
                             Server.knowledge.updateKnowledgeBase(
                                 editing.id,
                                 KnowledgeBaseUpdate(name = name.trim(), description = description.trim()),
-                                ifMatch = editing.version,
+                                ifMatch = baseVersion ?: editing.version,
                             )
                         }
                     props.onSaved(kb)
@@ -511,9 +515,12 @@ val AccessDialog =
         val (error, setError) = useState<String?>(null)
         val (stale, setStale) = useState(false)
         val (errors, setErrors) = useState<Map<Int, String>>(emptyMap())
+        // The version the dialog was opened on (see KnowledgeFormDialog).
+        val (baseVersion, setBaseVersion) = useState<Int?>(null)
 
         useEffect(props.open, props.kb.id) {
             if (!props.open) return@useEffect
+            setBaseVersion(props.kb.version)
             val a = props.kb.access
             setDraft(AccessDraft(a?.everyone ?: EveryoneAccess.None, a?.grants.orEmpty()))
             setError(null)
@@ -532,7 +539,7 @@ val AccessDialog =
                         Server.knowledge.updateKnowledgeBase(
                             props.kb.id,
                             KnowledgeBaseUpdate(access = draft.toAccess()),
-                            ifMatch = props.kb.version,
+                            ifMatch = baseVersion ?: props.kb.version,
                         ),
                     )
                 } catch (e: ApiProblem) {

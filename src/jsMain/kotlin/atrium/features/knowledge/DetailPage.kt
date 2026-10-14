@@ -99,9 +99,12 @@ val KnowledgeDetailPage =
             load()
         }
 
-        // Live: details, access and reindex changes; deletion; access taken away; a reconnect refetches.
-        useSyncEffect(id) {
-            val topic = "knowledge:$id"
+        // Live: details, access and reindex changes; deletion; access taken away; a reconnect refetches. Only once
+        // the base has loaded: a base that isn't there (or isn't readable) has no topic to follow.
+        val loadedId = kb?.id
+        useSyncEffect(loadedId) {
+            if (loadedId == null) return@useSyncEffect null
+            val topic = "knowledge:$loadedId"
             val offs =
                 listOf(
                     Realtime.subscribe(topic) { e ->

@@ -2,12 +2,13 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { api, sleep, waitFor } from '../lib.mjs';
+import { sleep, waitFor } from '../lib.mjs';
 
-export const SHOTS = process.env.ATRIUM_SHOTS || new URL('../../../reports/atrium-knowledge', import.meta.url).pathname;
-
-/** A unique suffix per run (suites share one database when every suite runs on one backend). */
-export const RUN = Math.random().toString(36).slice(2, 7);
+/** Screenshots: reports/ar-workspace/knowledge-<screen>-<size>.png (override the folder with ATRIUM_SHOTS). */
+export const SHOTS = process.env.ATRIUM_SHOTS || new URL('../../reports/ar-workspace', import.meta.url).pathname;
+/** Failure screenshots go to a scratch folder, not the report. */
+export const FAILS = new URL('../../build/e2e-fail/knowledge', import.meta.url).pathname;
+export const shotName = (screen) => `knowledge-${screen}`;
 
 /** Text of the main area. */
 export const mainText = (s) => s.page.evaluate(() => document.querySelector('#main')?.innerText || document.body.innerText);
@@ -24,10 +25,7 @@ export async function expectNoText(s, re, timeout = 15000) {
 
 /** Wait for a toast whose text matches `re`. */
 export async function expectToast(s, re, timeout = 15000) {
-  await waitFor(
-    () => s.page.$$eval('.ui-toast', (els, src) => els.some((e) => new RegExp(src).test(e.innerText)), re.source),
-    { timeout, what: `toast ${re}` },
-  );
+  await waitFor(() => s.page.$$eval('.ui-toast', (els, src) => els.some((e) => new RegExp(src).test(e.innerText)), re.source), { timeout, what: `toast ${re}` });
 }
 
 /** Text of an open dialog with this test id. */
@@ -47,8 +45,6 @@ export async function dialogClosed(s, id) {
 export const fileNames = (s) =>
   s.page.$$eval('[data-testid="knowledge-file"] .knowledge-row-name, [data-testid="knowledge-dir"] .knowledge-row-name', (els) => els.map((e) => e.textContent.trim()));
 
-export const folderNames = (s) => s.page.$$eval('[data-testid="knowledge-dir"] .knowledge-row-name', (els) => els.map((e) => e.textContent.trim()));
-
 /** Wait until the files panel lists exactly these names (folders and files), in any order, with no upload in flight. */
 export async function expectFiles(s, names, timeout = 20000) {
   const want = [...names].sort().join('|');
@@ -60,6 +56,10 @@ export async function expectFiles(s, names, timeout = 20000) {
     { timeout, what: `files [${names.join(', ')}]` },
   );
 }
+
+/** The status a file row shows (its `data-status`: pending, processing, ready, failed), or null without a row. */
+export const fileStatus = (s, name) =>
+  s.page.evaluate((n) => [...document.querySelectorAll('[data-testid="knowledge-file"]')].find((r) => r.dataset.name === n)?.dataset.status ?? null, name);
 
 /** Click a row's "⋯" menu (by row test id and name) and choose a menu item by test id. */
 export async function rowAction(s, rowId, name, itemId) {
@@ -74,9 +74,9 @@ export async function rowAction(s, rowId, name, itemId) {
     { what: `${rowId} ${name}` },
   );
   const menu = await handle.$('[aria-haspopup="menu"]');
-  await menu.click();
+  await menu.evaluate((b) => b.click());
   await s.page.waitForSelector(`[data-testid="${itemId}"]`, { visible: true });
-  await s.page.click(`[data-testid="${itemId}"]`);
+  await s.page.$eval(`[data-testid="${itemId}"]`, (b) => b.click());
 }
 
 /** Open a folder row by name. */
@@ -127,25 +127,41 @@ export async function dropFiles(s, files) {
   }, files);
 }
 
-/** Upload a file into a base from Node (seeding): multipart with `metadata.knowledge_id`, then wait until linked. */
-export async function seedFile(base, token, kbId, name, content) {
-  const form = new FormData();
-  form.append('file', new Blob([content], { type: 'text/plain' }), name);
-  form.append('metadata', JSON.stringify({ knowledge_id: kbId }));
-  const r = await fetch(`${base}/api/v1/files/`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: form });
-  if (!r.ok) throw new Error(`seed upload ${name}: ${r.status} ${await r.text()}`);
-  const file = await r.json();
-  await waitFor(
-    async () => {
-      const page = await api(base, token, 'GET', `/api/v1/knowledge/${kbId}/files?query=${encodeURIComponent(name)}`);
-      return page.items.some((f) => f.id === file.id);
-    },
-    { what: `seeded ${name} linked` },
-  );
-  return file;
+/**
+ * Embeddings through the mock LLM (`owc mock-llm` answers OpenAI's `/embeddings`; a fresh server has no local ONNX
+ * model). The mock listens on the server's port + 1 (scripts/backend.sh).
+ */
+export async function useMockEmbeddings(seed) {
+  const mock = `http://127.0.0.1:${Number(new URL(seed.base).port) + 1}/v1`;
+  return seed.settings('retrieval', { embedding: { engine: 'openai', baseUrl: mock, apiKey: 'mock', model: 'mock' } });
 }
 
-/** A user with a password, created by the admin. */
-export async function addUser(base, admin, who) {
-  return api(base, admin, 'POST', '/api/v1/auths/add', { ...who, role: 'user' });
+/** Upload a file into a base through the API (`POST /files` with `knowledgeBaseId`); returns the upload result. */
+export async function seedFile(seed, kbId, name, content, as, folderId) {
+  const form = new FormData();
+  form.append('file', new Blob([content], { type: name.endsWith('.md') ? 'text/markdown' : 'text/plain' }), name);
+  form.append('purpose', 'knowledge');
+  form.append('knowledgeBaseId', kbId);
+  if (folderId) form.append('folderId', folderId);
+  const r = await fetch(`${seed.base}/api/v1/files`, { method: 'POST', headers: { Authorization: `Bearer ${await seed.tokenOf(as)}` }, body: form });
+  const t = await r.text();
+  if (!r.ok) throw new Error(`seed upload ${name}: ${r.status} ${t}`);
+  return JSON.parse(t);
+}
+
+/** Every file link of a base (all pages). */
+export async function baseFiles(seed, kbId, as, query = '') {
+  return (await seed.call('GET', `/api/v1/knowledge-bases/${kbId}/files?limit=200${query}`, undefined, as)).items;
+}
+
+/** Wait until every file of the base is `ready`. */
+export async function waitReady(seed, kbId, as, timeout = 30000) {
+  await waitFor(
+    async () => {
+      const files = await baseFiles(seed, kbId, as);
+      if (files.some((f) => f.status === 'failed')) throw new Error(`a file failed: ${JSON.stringify(files.find((f) => f.status === 'failed'))}`);
+      return files.length > 0 && files.every((f) => f.status === 'ready');
+    },
+    { timeout, interval: 300, what: 'files ready' },
+  );
 }
