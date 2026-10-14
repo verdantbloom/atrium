@@ -10,6 +10,9 @@ start; read [RUNNING.md](RUNNING.md) for building, running and testing.
 `.streaming`, `.chat`, `.seams` models) is still in the tree so features that have not moved yet compile; it does not
 work against atrium-server, and the shell does not mount features that use it (§3, `usesServerApi`). Each feature
 task moves its feature onto the new core and sets `usesServerApi = true`; the integration task deletes the old client.
+The packages `channels`, `calendar`, `automations`, `notifications`, `telemetry` and `evaluations` are registered
+stubs (an empty `<Name>Feature`, an empty CSS file, an `e2e/<name>/` with only a README) that their feature tasks fill
+in; §3.1 says which hook each kind of UI uses.
 
 ## 1. What you own, what you don't touch
 
@@ -107,6 +110,37 @@ object NotesFeature : Feature {
 - **Shortcuts, top bar items**: as before. A unit test fails if two shortcuts share a combination or two routes a path,
   across every feature (active or not).
 - `shellBanner` is legacy and not rendered: the shell draws the banners (`GET /banners`, `banners.changed`).
+
+### 3.1 Where each kind of UI goes
+
+Every hook below is a member of `Feature` with an empty default; the shell renders it. Pick the hook, don't edit the
+shell.
+
+| You add | Hook | Notes |
+|---|---|---|
+| A page (calendar, automations, a channel) | `routes` | `feature`/`permission` guards; one route per path across all features |
+| A row in the sidebar's Chats tab (Calendar, Automations) | `sidebarEntries`, `SidebarSection.Main` | `order`: New chat 0, Notes 20, Images 30; pick a free number |
+| A row in the Workspace tab (Build or Admin group) | `sidebarEntries`, `SidebarSection.Workspace` / `.Admin` | also listed on `/workspace` |
+| A live count on a sidebar row | `SidebarEntry.badge: FC<Props>?` | rendered at the end of the row, hidden in the collapsed rail |
+| A sidebar tab of your own with its panel (Channels) | `sidebarTabs: List<SidebarTab>` | after Chats and Workspace; see below |
+| A button in the top bar (the notifications bell) | `topBarItems` | `showOn(location)` (default everywhere), `order`; keep it one `IconButton` wide, phones too |
+| A user settings tab (notification preferences, my usage) | `settingsTabs` | `/settings/<id>`; `feature = "my_usage"` hides it while the instance feature is off |
+| An admin tab (usage dashboards, ratings, leaderboard) | `adminTabs` | `/admin/<id>`; sub-paths `/admin/<id>/<rest>` open the same tab (below) |
+| A button on finished replies (rating, arena reveal) | `replyActions` | §8; also in multi-model (compare and arena) columns |
+| Background work, realtime subscriptions (unread counts) | `onSignedIn(me)` / `onSignedOut()` | keep counts in a `Store` your badge components read |
+| Palette actions, global keys | `commands`, `shortcuts` | |
+
+- **Sidebar tabs** (`SidebarTab(id, label, component, order, badge, feature, permission, show)`): the shell adds the
+  tab after Chats and Workspace and renders `component` (`SidebarTabProps`: `user`, `location`) inside the scrolling
+  panel with the tabpanel role. Fill it like the Workspace tab: `ui-section-label` headings and lists of `ListRow`s
+  (pass a count to `ListRow` as a child: `span.ui-badge`). Ids `chats` and `workspace` belong to the shell; the unit
+  test fails on duplicate ids. The collapsed rail shows only Chats.
+- **Badges** (`SidebarTab.badge`, `SidebarEntry.badge`, kit `TabItem.badge`): a component without props that reads your
+  own store (`useStore(UnreadCounts)`) and renders `span { className = cx("ui-badge"); +"3" }` plus a screen-reader
+  text (`span.sr-only` " unread"), or nothing when the count is zero. It is part of the tab's or row's accessible name.
+- **Admin sub-pages**: `/admin/:tab/*` is the admin frame's route, so `/admin/usage/users` shows your `usage` tab.
+  Read the rest from the location (`useStore(Nav).path`) and link with `Link`/`Nav.go`. Register a route of your own
+  only for a page that should not sit in the admin frame.
 
 ## 4. The API client (`atrium.core.server`)
 
@@ -250,7 +284,7 @@ implementation through its `Feature` object; everyone reaches it through `atrium
 | Message body | `MessageView = FC<MessageViewProps>` (`message: Message`, `streaming`, `chatId`, `argumentDrafts`) | `DefaultMessageView` (plain text, status, error) | `message-render`: `messageView` | `Seams.messageView { ... }` |
 | Composer | `ComposerView = FC<ComposerViewProps>` (`controller: DraftController`, `onSend`, `onStop`, `streaming`, `placement`, `extensions`) | `DefaultComposerView` | `composer`: `composerView` | `Seams.composerView { ... }` |
 | Composer extensions | `DraftExtension(id, slot, component)`; slots `Leading`, `Trailing`, `Above`, `Below` | none | attach, voice, knowledge, tools: `draftExtensions` | the composer renders `props.extensions` |
-| Reply actions | `ReplyAction(id, component: FC<ReplyActionProps>)` | none | read aloud: `replyActions` | `Seams.replyActions` |
+| Reply actions | `ReplyAction(id, component: FC<ReplyActionProps>)` (`message`, `chatId`: null in temporary chats) | none | read aloud, rating: `replyActions` | `Seams.replyActions` |
 | Reply images | `ReplyImagesView` (`images: List<MessageImage>`, `message`) | null (plain `<img>`) | `images`: `replyImages` | `Seams.replyImages` |
 | Sidebar content | `SidebarSlots.chatsPanel` | `DefaultSidebarSlots` (60 recent chats, live) | `sidebar`: `sidebarSlots` | the shell |
 | Top bar model picker | `FC<RouteProps>` | `BasicModelPicker` | `composer`: `modelPicker` | `Seams.modelPicker` |
@@ -261,6 +295,9 @@ implementation through its `Feature` object; everyone reaches it through `atrium
   name)`, `append(text)`, `setFeatures { it.copy(webSearch = true) }`, `setToolIds(...)`. `onSend` gets the `Draft`.
   A composer passes each extension `send` (send the draft as it is now; dictation's "send after dictation" uses it)
   and renders extensions inside its form, in their slot.
+- Reply actions show on every finished reply, in single replies and in each column of a multi-model or arena answer.
+  The message carries `rating` and `arena` (`revealed`, `actualModelId`); after a rating reveals an arena reply the
+  server sends `chat.messages_changed` and the conversation reloads the message (its model label changes by itself).
 - `ConversationSignals.bump()` tells chat lists to reload (they also follow `chat.*` realtime events).
 - Composer placement and slot enums are `atrium.core.seams.ComposerPlacement` / `ComposerSlot` (model-free; they stay).
 - The old seams (`chatStore`, `messageRenderer`, `composer`, `composerExtensions`, `messageActions`, `messageImages`)
@@ -317,7 +354,8 @@ router library: Atrium has its own (`RouteMatch`, `Registry.resolve`, `Nav`). Ex
   state, parsing, reducers, model decoding. Tests may return a `Promise` (`GlobalScope.promise { }`). Real server
   answers to decode are in `core/server/RecordedResponses.kt` and `core/runs/RecordedStreams.kt`
   (`scripts/capture-streams.mjs` records them; add your own fixtures in your package).
-- **E2E** (`e2e/<name>/*.mjs`, run by `scripts/e2e.sh <port> <name> 3`): use `e2e/lib.mjs`:
+- **E2E** (`e2e/<name>/*.mjs`, run by `scripts/e2e.sh <port> <name> 3`; a run of every suite skips folders that have no
+  tests yet, a suite you name must have some): use `e2e/lib.mjs`:
   `launch(base, { tag, out })`, `s.step(name, fn)`, `signIn(s, user?)` / `signOut(s)` (through `/auth`; the admin is
   `admin@atrium.test` / `atrium-admin`), `shots(s, dir, name)` (1440×900 and 390×844), `axe`, `noSidewaysScroll`,
   `retype`, `waitPath`, `s.newPage()` (a second tab), `s.frames` / `s.frame(pred)` (realtime frames),

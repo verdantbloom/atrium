@@ -8,18 +8,24 @@ import atrium.features.adminconnectionsmodels.AdminConnectionsModelsFeature
 import atrium.features.adminsettings.AdminSettingsFeature
 import atrium.features.adminusersgroups.AdminUsersGroupsFeature
 import atrium.features.authscreens.AuthScreensFeature
+import atrium.features.automations.AutomationsFeature
+import atrium.features.calendar.CalendarFeature
+import atrium.features.channels.ChannelsFeature
 import atrium.features.chatthread.ChatThreadFeature
 import atrium.features.composer.ComposerFeature
+import atrium.features.evaluations.EvaluationsFeature
 import atrium.features.images.ImagesFeature
 import atrium.features.knowledge.KnowledgeFeature
 import atrium.features.memoriesvoice.MemoriesVoiceFeature
 import atrium.features.messagerender.MessageRenderFeature
 import atrium.features.notes.NotesFeature
+import atrium.features.notifications.NotificationsFeature
 import atrium.features.promptstools.PromptsToolsFeature
 import atrium.features.settingsaccount.SettingsAccountFeature
 import atrium.features.share.ShareFeature
 import atrium.features.sidebar.SidebarFeature
 import atrium.features.skills.SkillsFeature
+import atrium.features.telemetry.TelemetryFeature
 import atrium.features.workspacemodels.WorkspaceModelsFeature
 
 /**
@@ -47,6 +53,12 @@ object Registry {
             AdminUsersGroupsFeature,
             AdminConnectionsModelsFeature,
             AdminSettingsFeature,
+            ChannelsFeature,
+            CalendarFeature,
+            AutomationsFeature,
+            NotificationsFeature,
+            TelemetryFeature,
+            EvaluationsFeature,
         )
 
     /** The features the shell mounts. */
@@ -78,6 +90,13 @@ object Registry {
             .filter { section != SidebarSection.Admin || me.role == UserRole.Admin }
             .sortedBy { it.order }
     }
+
+    /** The features' own sidebar tabs [me] may see, after the shell's Chats and Workspace. */
+    fun sidebarTabs(me: Me): List<SidebarTab> =
+        active
+            .flatMap { it.sidebarTabs }
+            .filter { allowed(me, it.feature, it.permission) && it.show(me) }
+            .sortedBy { it.order }
 
     fun settingsTabs(me: Me): List<SettingsTab> {
         val legacy = me.toLegacyUser()

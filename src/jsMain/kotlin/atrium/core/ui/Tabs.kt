@@ -4,6 +4,7 @@ import react.FC
 import react.Props
 import react.dom.html.ReactHTML.button
 import react.dom.html.ReactHTML.div
+import react.dom.html.ReactHTML.span
 import react.useRef
 import web.html.ButtonType
 import web.html.HTMLDivElement
@@ -12,6 +13,8 @@ import web.html.HTMLDivElement
 data class TabItem(
     val id: String,
     val label: String,
+    /** A live count after the label (`span.ui-badge`), or null. */
+    val badge: FC<Props>? = null,
 )
 
 external interface TabsProps : Props {
@@ -70,6 +73,12 @@ val Tabs =
                     tabIndex = if (t.id == props.selected) 0 else -1
                     onClick = { props.onSelect(t.id) }
                     +t.label
+                    t.badge?.let { badge ->
+                        span {
+                            className = cx("ui-tab-badge")
+                            badge()
+                        }
+                    }
                 }
             }
         }

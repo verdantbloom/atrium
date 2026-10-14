@@ -45,6 +45,9 @@ interface Feature {
     /** Navigation rows in the sidebar ([SidebarSection]). */
     val sidebarEntries: List<SidebarEntry> get() = emptyList()
 
+    /** Sidebar tabs of their own after Chats and Workspace (`channels`: the Channels list with unread badges). */
+    val sidebarTabs: List<SidebarTab> get() = emptyList()
+
     /** Tabs of the user settings page (`/settings/<id>`). */
     val settingsTabs: List<SettingsTab> get() = emptyList()
 
@@ -228,6 +231,36 @@ data class SidebarEntry(
     val permission: String? = null,
     /** Any other rule on the signed-in user. */
     val show: (Me) -> Boolean = { true },
+    /** A live count at the end of the row ([SidebarTab.badge]); hidden in the collapsed rail. */
+    val badge: FC<Props>? = null,
+)
+
+external interface SidebarTabProps : Props {
+    var user: Me
+    var location: Location
+}
+
+/**
+ * A sidebar tab of a feature's own (`channels`), after Chats and Workspace. The shell draws the tab and its panel
+ * (scrolling, the tabpanel role); [component] fills the panel: section labels (`ui-section-label`), lists, rows. The
+ * collapsed rail shows only the Chats tab.
+ */
+data class SidebarTab(
+    val id: String,
+    val label: String,
+    val component: FC<SidebarTabProps>,
+    /** Lower comes first. */
+    val order: Int = 100,
+    /**
+     * A live count next to the label (unread messages): a component that reads its own store and renders a
+     * `span.ui-badge` with a screen-reader text (`3 unread`), or nothing when there is nothing to show.
+     */
+    val badge: FC<Props>? = null,
+    /** Shown only while this instance feature is on. */
+    val feature: String? = null,
+    /** Shown only with this permission key. */
+    val permission: String? = null,
+    val show: (Me) -> Boolean = { true },
 )
 
 data class SettingsTab(
@@ -243,6 +276,10 @@ data class SettingsTab(
     val show: (Me) -> Boolean = { true },
 )
 
+/**
+ * A tab of the admin page at `/admin/<id>`. Deeper paths (`/admin/<id>/<rest>`: a dashboard's detail, one rating)
+ * open the same tab inside the frame; the tab reads the rest from the location (`useStore(Nav).path`).
+ */
 data class AdminTab(
     val id: String,
     val label: String,

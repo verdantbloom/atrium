@@ -134,6 +134,12 @@ class RegistryTest {
             "admin-users-groups",
             "admin-connections-models",
             "admin-settings",
+            "channels",
+            "calendar",
+            "automations",
+            "notifications",
+            "telemetry",
+            "evaluations",
         )
 
     @Test
@@ -180,6 +186,9 @@ class RegistryTest {
         val admin = Registry.features.flatMap { it.adminTabs }.map { it.id }
         assertEquals(admin.toSet().size, admin.size)
         for (id in admin) assertNotNull(Registry.resolve("/admin/$id"))
+        // The shell's own sidebar tabs are `chats` and `workspace`; feature tabs come after them.
+        val side = Registry.features.flatMap { it.sidebarTabs }.map { it.id } + listOf("chats", "workspace")
+        assertEquals(side.toSet().size, side.size, "duplicate sidebar tab ids: $side")
     }
 
     @Test
@@ -195,6 +204,12 @@ class RegistryTest {
         assertEquals("/auth", Registry.resolve("/auth")?.first?.path)
         assertTrue(Registry.features.any { f -> f.routes.any { it.path == "/s/:id" } }, "the share feature declares /s/:id")
         assertEquals("/settings/:tab", Registry.resolve("/settings/account")?.first?.path)
+        // Admin tabs keep their sub-pages inside the frame.
+        val (adminTab, adminParams) = Registry.resolve("/admin/usage/users/42") ?: fail("admin sub-page")
+        assertEquals("/admin/:tab/*", adminTab.path)
+        assertEquals("usage", adminParams["tab"])
+        assertEquals("users/42", adminParams["*"])
+        assertEquals("/admin/:tab/*", Registry.resolve("/admin/users")?.first?.path)
         assertNull(Registry.resolve("/definitely/not/here"))
     }
 }

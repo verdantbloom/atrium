@@ -333,6 +333,13 @@ private val CompareRow =
                             className = cx("chat-thread-actions", "chat-thread-actions--shown")
                             if (!props.busy) {
                                 CopyButton { message = r }
+                                for (action in Seams.replyActions) {
+                                    action.component {
+                                        key = react.Key(action.id)
+                                        message = r
+                                        chatId = props.chatId
+                                    }
+                                }
                                 if (!selected && !props.temporary) {
                                     Button {
                                         variant = ButtonVariant.Ghost

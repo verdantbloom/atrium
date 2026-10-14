@@ -3,7 +3,7 @@
 #
 #   scripts/e2e.sh <port> [suite...] [-n runs]      (or: scripts/e2e.sh <port> <suite> <runs>)
 #
-#   suite  folders under e2e/ (e.g. `foundation`, `notes`); default: every suite
+#   suite  folders under e2e/ (e.g. `foundation`, `notes`); default: every suite (folders without tests are skipped)
 #   -n     how many times to run everything, each file from a fresh database (default 1; the definition of done asks 3)
 #
 # Each suite is every `*.mjs` in e2e/<suite>/, run as `node <file> http://127.0.0.1:<port>`. Every file gets its own
@@ -37,7 +37,10 @@ fi
 "$HERE/check.sh"
 [ -d "$ATRIUM/e2e/node_modules/puppeteer-core" ] || (cd "$ATRIUM/e2e" && npm ci --no-audit --no-fund >&2)
 
+# Every suite unless named; a folder without tests yet (only its README) is then skipped, not failed.
+all_suites=0
 if [ ${#suites[@]} -eq 0 ]; then
+	all_suites=1
 	for d in "$ATRIUM"/e2e/*/; do
 		d="$(basename "$d")"
 		[ "$d" = node_modules ] || suites+=("$d")
@@ -75,7 +78,13 @@ for n in $(seq 1 "$RUNS"); do
 	for suite in "${suites[@]}"; do
 		shopt -s nullglob
 		files=("$ATRIUM/e2e/$suite"/${ONLY:-*}.mjs)
+		any=("$ATRIUM/e2e/$suite"/*.mjs)
 		shopt -u nullglob
+		if [ "$all_suites" = 1 ] && [ ${#any[@]} -eq 0 ]; then
+			echo "[e2e] e2e/$suite has no tests yet, skipped" >&2
+			summary+=("$(printf '%-4s  %6s s  %s (suite, no tests yet)' skip - "$suite")")
+			continue
+		fi
 		[ ${#files[@]} -gt 0 ] || { echo "[e2e] no tests in e2e/$suite" >&2; run_failed=1; summary+=("FAIL  -      $suite (no tests)"); continue; }
 		suite_t0=$(now_ms)
 		suite_ok=1

@@ -114,10 +114,12 @@ private val SideBar =
         val collapsed = ui.collapsed && !phone
         val workspaceEntries = Registry.sidebarEntries(SidebarSection.Workspace, user)
         val adminEntries = Registry.sidebarEntries(SidebarSection.Admin, user)
+        val featureTabs = Registry.sidebarTabs(user)
         val tabs =
             buildList {
                 add(TabItem("chats", "Chats"))
                 if (workspaceEntries.isNotEmpty() || adminEntries.isNotEmpty()) add(TabItem("workspace", "Workspace"))
+                for (t in featureTabs) add(TabItem(t.id, t.label, t.badge))
             }
         val tab = if (collapsed) "chats" else ui.sideTab.takeIf { t -> tabs.any { it.id == t } } ?: "chats"
         aside {
@@ -183,7 +185,7 @@ private val SideBar =
                             Seams.sidebar.chatsPanel()
                         }
                     }
-                } else {
+                } else if (tab == "workspace") {
                     if (workspaceEntries.isNotEmpty()) {
                         div {
                             className = cx("ui-section-label")
@@ -205,6 +207,12 @@ private val SideBar =
                             location = props.location
                             label = "Admin"
                         }
+                    }
+                } else {
+                    val featureTab = featureTabs.firstOrNull { it.id == tab }
+                    featureTab?.component {
+                        this.user = user
+                        location = props.location
                     }
                 }
             }
@@ -237,6 +245,12 @@ private val NavList =
                             title = e.label
                             testId = "nav-${e.id}"
                             e.shortcut?.let { keys -> Kbd { this.keys = Shortcuts.caps(keys) } }
+                            e.badge?.let { badge ->
+                                span {
+                                    className = cx("shell-nav-badge")
+                                    badge()
+                                }
+                            }
                         }
                     }
                 }
