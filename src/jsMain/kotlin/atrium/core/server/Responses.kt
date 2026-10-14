@@ -38,7 +38,11 @@ fun contentDispositionFileName(header: String?): String? {
     Regex("filename\\*=UTF-8''([^;]+)", RegexOption.IGNORE_CASE).find(header)?.let { m ->
         return runCatching { decodeURIComponent(m.groupValues[1].trim()) }.getOrNull()
     }
-    return Regex("filename=\"?([^\";]+)\"?", RegexOption.IGNORE_CASE).find(header)?.groupValues?.get(1)?.trim()
+    return Regex("filename=\"?([^\";]+)\"?", RegexOption.IGNORE_CASE)
+        .find(header)
+        ?.groupValues
+        ?.get(1)
+        ?.trim()
 }
 
 /** One server-sent event: `id:`, `event:` (default `message`) and the joined `data:` lines. */
@@ -110,9 +114,18 @@ class SseParser {
         var value = if (colon < 0) "" else line.substring(colon + 1)
         if (value.startsWith(" ")) value = value.substring(1)
         when (field) {
-            "data" -> data += value
-            "event" -> event = value
-            "id" -> if ('\u0000' !in value) id = value
+            "data" -> {
+                data += value
+            }
+
+            "event" -> {
+                event = value
+            }
+
+            "id" -> {
+                if ('\u0000' !in value) id = value
+            }
+
             else -> {}
         }
     }

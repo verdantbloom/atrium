@@ -99,7 +99,12 @@ class ApiProblem(
             }
             val errors =
                 runCatching {
-                    obj["errors"]?.let { ServerJson.decodeFromJsonElement(kotlinx.serialization.builtins.ListSerializer(FieldError.serializer()), it) }
+                    obj["errors"]?.let {
+                        ServerJson.decodeFromJsonElement(
+                            kotlinx.serialization.builtins.ListSerializer(FieldError.serializer()),
+                            it,
+                        )
+                    }
                 }.getOrNull() ?: emptyList()
             return ApiProblem(
                 status = (obj["status"] as? JsonPrimitive)?.intOrNull ?: status,

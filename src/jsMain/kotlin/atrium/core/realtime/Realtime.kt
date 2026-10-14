@@ -271,12 +271,34 @@ object Realtime : Store<RealtimeState>(RealtimeState()) {
                 null
             } ?: return
         when (f.string("type")) {
-            "ready" -> onReady(f)
-            "event" -> dispatch(f)
-            "subscribed" -> f.string("topic")?.let { t -> update { it.copy(topics = it.topics + t) } }
-            "unsubscribed" -> topicEnded(f.string("topic"), f.string("reason") ?: "requested")
-            "error" -> if (f.string("topic") != null && f.string("code") != "publish_not_allowed") topicEnded(f.string("topic"), f.string("code") ?: "error")
-            "pong" -> awaitingPong = false
+            "ready" -> {
+                onReady(f)
+            }
+
+            "event" -> {
+                dispatch(f)
+            }
+
+            "subscribed" -> {
+                f.string("topic")?.let { t -> update { it.copy(topics = it.topics + t) } }
+            }
+
+            "unsubscribed" -> {
+                topicEnded(f.string("topic"), f.string("reason") ?: "requested")
+            }
+
+            "error" -> {
+                if (f.string("topic") != null &&
+                    f.string("code") != "publish_not_allowed"
+                ) {
+                    topicEnded(f.string("topic"), f.string("code") ?: "error")
+                }
+            }
+
+            "pong" -> {
+                awaitingPong = false
+            }
+
             else -> {}
         }
     }
@@ -284,7 +306,10 @@ object Realtime : Store<RealtimeState>(RealtimeState()) {
     private fun onReady(f: JsonObject) {
         val reconnect = value.connections > 0
         heartbeatSeconds = (f["heartbeatSeconds"] as? JsonPrimitive)?.intOrNull ?: 25
-        val subs = (f["subscriptions"] as? kotlinx.serialization.json.JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
+        val subs =
+            (f["subscriptions"] as? kotlinx.serialization.json.JsonArray)
+                ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+                .orEmpty()
         autoTopics.clear()
         autoTopics += subs
         set(
@@ -353,7 +378,21 @@ object Realtime : Store<RealtimeState>(RealtimeState()) {
         if (!wanted) return
         attempt++
         val failures = value.failures + 1
-        set(value.copy(status = if (failures >= 3) RealtimeStatus.Offline else RealtimeStatus.Connecting, failures = failures, connectionId = null, topics = emptySet()))
+        set(
+            value.copy(
+                status =
+                    if (failures >=
+                        3
+                    ) {
+                        RealtimeStatus.Offline
+                    } else {
+                        RealtimeStatus.Connecting
+                    },
+                failures = failures,
+                connectionId = null,
+                topics = emptySet(),
+            ),
+        )
         reconnectTimer = setTimeout({ open() }, backoffMs(attempt, Random.nextDouble()).toInt())
     }
 

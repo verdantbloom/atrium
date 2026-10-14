@@ -163,7 +163,18 @@ class RunStream internal constructor(
     fun apply(event: RunEvent) {
         update { st ->
             val base = st.view ?: RunReducer.empty(event.runId)
-            st.copy(view = RunReducer.apply(base, event), phase = if (st.phase == StreamPhase.Closed) st.phase else StreamPhase.Streaming, problem = null)
+            st.copy(
+                view = RunReducer.apply(base, event),
+                phase =
+                    if (st.phase ==
+                        StreamPhase.Closed
+                    ) {
+                        st.phase
+                    } else {
+                        StreamPhase.Streaming
+                    },
+                problem = null,
+            )
         }
         autoAnswerBrowserCode()
     }
@@ -185,7 +196,18 @@ class RunStream internal constructor(
         request: RunInputRequest,
         approve: Boolean,
         alwaysAllow: Boolean = false,
-    ): RunInputRequest = answer(RunInputAnswer(request.id, decision = if (approve) "approve" else "deny", alwaysAllow = alwaysAllow.takeIf { approve && it }))
+    ): RunInputRequest =
+        answer(
+            RunInputAnswer(
+                request.id,
+                decision = if (approve) "approve" else "deny",
+                alwaysAllow =
+                    alwaysAllow.takeIf {
+                        approve &&
+                            it
+                    },
+            ),
+        )
 
     /** Stop following (close the stream). The run goes on; [Runs.attach] picks it up again. */
     fun close() {
@@ -200,7 +222,11 @@ class RunStream internal constructor(
 
     private fun autoAnswerBrowserCode() {
         val runner = Runs.browserCodeRunner ?: return
-        val requests = value.view?.pendingInputs.orEmpty().filter { it.kind == "browser_code" && it.id !in answeredCode }
+        val requests =
+            value.view
+                ?.pendingInputs
+                .orEmpty()
+                .filter { it.kind == "browser_code" && it.id !in answeredCode }
         for (r in requests) {
             answeredCode += r.id
             AppScope.launch {
@@ -210,7 +236,11 @@ class RunStream internal constructor(
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Throwable) {
-                        RunInputAnswerCodeResult(status = "failed", stdout = "", stderr = e.message ?: "The browser could not run the code.")
+                        RunInputAnswerCodeResult(
+                            status = "failed",
+                            stdout = "",
+                            stderr = e.message ?: "The browser could not run the code.",
+                        )
                     }
                 try {
                     answer(RunInputAnswer(r.id, codeResult = result))
@@ -249,8 +279,7 @@ object Runs {
         chatId: String,
         request: SendMessageRequest,
         idempotencyKey: String = Idempotency.newKey(),
-    ): RunStream =
-        RunStream(null) { Server.runs.sendMessageStream(chatId, request, idempotencyKey) }.also { it.start() }
+    ): RunStream = RunStream(null) { Server.runs.sendMessageStream(chatId, request, idempotencyKey) }.also { it.start() }
 
     /** A new answer to the user message of [messageId]'s reply (a sibling). */
     fun regenerate(
@@ -258,8 +287,7 @@ object Runs {
         messageId: String,
         request: RegenerateRequest = RegenerateRequest(),
         idempotencyKey: String = Idempotency.newKey(),
-    ): RunStream =
-        RunStream(null) { Server.runs.regenerateMessageStream(chatId, messageId, request, idempotencyKey) }.also { it.start() }
+    ): RunStream = RunStream(null) { Server.runs.regenerateMessageStream(chatId, messageId, request, idempotencyKey) }.also { it.start() }
 
     /** Continue a reply that stopped (length, cancel). */
     fun continueReply(
@@ -269,7 +297,8 @@ object Runs {
     ): RunStream = RunStream(null) { Server.runs.continueMessageStream(chatId, messageId, idempotencyKey) }.also { it.start() }
 
     /** A temporary chat's reply: nothing is stored (streaming.md §13). */
-    fun temporary(request: TemporaryCompletionRequest): RunStream = RunStream(null) { Server.runs.createTemporaryCompletion(request) }.also { it.start() }
+    fun temporary(request: TemporaryCompletionRequest): RunStream =
+        RunStream(null) { Server.runs.createTemporaryCompletion(request) }.also { it.start() }
 
     /**
      * Follow a run that is already going (another tab, a reload): `GET /runs/{runId}` gives a snapshot consistent

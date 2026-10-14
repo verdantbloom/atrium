@@ -712,15 +712,18 @@ let server = kdoc('Atrium API v1: one property per area of `openapi.yaml`, one f
 server += `object Server {\n    /** sha256 prefix of the OpenAPI document this client was generated from. */\n    const val SPEC_HASH: String = ${kstr(specHash)}\n\n    /** \`info.version\` of that document. */\n    const val SPEC_VERSION: String = ${kstr(doc.info.version)}\n\n`;
 for (const tag of tags) server += `    val ${camel(tag)}: ${pascal(tag)}Operations = ${pascal(tag)}Operations()\n`;
 server += '}\n\n';
-server += kdoc('Every operation of the spec: id, method, path template, area, and a reference to its function (proof it exists).');
-server += 'object OperationIndex {\n    class Entry(\n        val operationId: String,\n        val method: String,\n        val path: String,\n        val tag: String,\n        val function: Any,\n    )\n\n    val entries: List<Entry> =\n        listOf(\n';
-for (const e of index) server += `            Entry(${kstr(e.id)}, ${kstr(e.method)}, ${kstr(e.path)}, ${kstr(e.tag)}, Server.${camel(e.tag)}::${e.id}),\n`;
-server += '        )\n}\n';
 writeFile(path.join(outDir, 'Server.kt'), server, []);
 
 let test = `${HEADER}@file:Suppress("ktlint")\n\npackage ${PKG}\n\n/** The operations of scripts/api/openapi.yaml: (operationId, method, path). */\nval specOperations: List<Triple<String, String, String>> =\n    listOf(\n`;
 for (const e of index) test += `        Triple(${kstr(e.id)}, ${kstr(e.method)}, ${kstr(e.path)}),\n`;
-test += '    )\n';
+test += '    )\n\n';
+// The index lives in the tests: referencing every function from production code would keep them all in the bundle.
+let server2 = '';
+server2 += kdoc('Every operation of the spec: id, method, path template, area, and a reference to its function (proof it exists).');
+server2 += 'object OperationIndex {\n    class Entry(\n        val operationId: String,\n        val method: String,\n        val path: String,\n        val tag: String,\n        val function: Any,\n    )\n\n    val entries: List<Entry> =\n        listOf(\n';
+for (const e of index) server2 += `            Entry(${kstr(e.id)}, ${kstr(e.method)}, ${kstr(e.path)}, ${kstr(e.tag)}, Server.${camel(e.tag)}::${e.id}),\n`;
+server2 += '        )\n}\n';
+test += server2;
 outputs.set(testOut, test);
 
 // Write or check.

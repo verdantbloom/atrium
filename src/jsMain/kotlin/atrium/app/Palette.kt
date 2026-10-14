@@ -1,7 +1,8 @@
 package atrium.app
 
-import atrium.core.auth.Session
 import atrium.core.nav.Nav
+import atrium.core.server.UserRole
+import atrium.core.session.Auth
 import atrium.core.state.useStore
 import atrium.core.ui.Icon
 import atrium.core.ui.IconName
@@ -48,7 +49,9 @@ fun paletteMatches(
 
 /** Every palette item for the user: feature and built-in commands, then "Go to" every page and tab. */
 fun paletteItems(): List<PaletteItem> {
-    val user = Session.user ?: return emptyList()
+    val user = Auth.me ?: return emptyList()
+    val isAdmin = user.role == UserRole.Admin
+    val legacy = user.toLegacyUser()
     val items = mutableListOf<PaletteItem>()
     for (c in Registry.commands(user)) items += PaletteItem(c.id, c.label, c.icon, c.keywords, c.shortcut, c.run)
     val seen = mutableSetOf<String>()
@@ -67,22 +70,23 @@ fun paletteItems(): List<PaletteItem> {
                 PaletteItem("go:$href", "Settings: ${t.label}", t.icon, listOf("preferences"), null) { ShellState.openSettings(t.id) }
         }
     }
-    if (user.isAdmin) {
-        for (t in Registry.adminTabs) {
+    if (isAdmin) {
+        for (t in Registry.adminTabs(user)) {
             val href = "/admin/${t.id}"
             if (seen.add(href)) items += PaletteItem("go:$href", "Admin: ${t.label}", t.icon, listOf("admin"), null) { Nav.go(href) }
         }
     }
     // Pages whose sidebar entry is hidden for this user (a feature turned off, a missing permission) stay out too.
     val hidden =
-        Registry.features
+        Registry.active
             .flatMap { it.sidebarEntries }
-            .filter { !it.visible(user) }
+            .filter { !it.visible(legacy) || !it.show(user) || !Registry.allowed(user, it.feature, it.permission) }
             .map { it.href }
             .toSet()
     for (r in Registry.routes) {
         if (!r.inPalette || ':' in r.path || '*' in r.path || r.path in hidden) continue
-        if (r.access == Access.Admin && !user.isAdmin) continue
+        if (r.access == Access.Admin && !isAdmin) continue
+        if (!Registry.allowed(user, r.feature, r.permission)) continue
         if (r.access == Access.Guest) continue
         if (seen.add(r.path)) items += PaletteItem("go:${r.path}", "Go to ${r.title}", null, emptyList(), null) { Nav.go(r.path) }
     }

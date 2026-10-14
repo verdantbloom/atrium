@@ -1,26 +1,34 @@
 #!/usr/bin/env bash
-# Build Atrium, then run e2e suites, each test file on its own freshly started backend (fresh data dir).
+# Build Atrium, then run e2e suites, each test file on its own freshly started atrium-server (fresh database).
 #
-#   atrium/scripts/e2e.sh <port> [name] [runs]
+#   scripts/e2e.sh <port> [suite...] [-n runs]      (or: scripts/e2e.sh <port> <suite> <runs>)
 #
-#   name  a suite folder under atrium/e2e/ (e.g. `foundation`, `notes`); default: every suite
-#   runs  how many times to run, each from a fresh database (default 1; the definition of done asks for 3)
+#   suite  folders under e2e/ (e.g. `foundation`, `notes`); default: every suite
+#   -n     how many times to run everything, each file from a fresh database (default 1; the definition of done asks 3)
 #
-# Each suite is every `*.mjs` in atrium/e2e/<name>/, run as `node <file> http://127.0.0.1:<port>`. Every file gets
-# its own backend with a fresh database (backend.sh start/stop around it): files can't see each other's data, and
-# the server's sign-in rate limit (15 per email per 3 minutes) only counts one file's sign-ins.
-# Screenshots: $ATRIUM_SHOTS if set, else reports/atrium-<name>/ (the suites decide the file names).
+# Each suite is every `*.mjs` in e2e/<suite>/, run as `node <file> http://127.0.0.1:<port>`. Every file gets its own
+# backend (scripts/backend.sh start/stop around it): files can't see each other's data. A file may come with
+# `<file>.env` (shell assignments, e.g. MOCK_LLM_ARGS="--latency-ms 40") for its backend and test.
+# Postgres: set ATRIUM_DATABASE_URL and ATRIUM_DB_RESET (see scripts/pg-fresh.sh); every file then starts on an
+# emptied database.
 # Prints the time of every file and suite and a summary per run; the server log of a failed file is kept in
 # $E2E_LOGS (default ${TMPDIR:-/tmp}/atrium-e2e-logs-<port>/).
-# Env: SKIP_BUILD=1 reuses the current build; ONLY=<glob> runs only the suite's files whose name matches (e.g.
-# ONLY='1-*'); everything backend.sh reads (ATRIUM_BACKEND, ATRIUM_DIST, OWC, ...).
+# Env: SKIP_BUILD=1 reuses the current build; ONLY=<glob> runs only the files whose name matches (e.g. ONLY='1-*');
+# ATRIUM_SHOTS (screenshots; each suite decides its default folder under reports/); everything backend.sh reads.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ATRIUM="$(dirname "$HERE")"
-REPO="$(dirname "$ATRIUM")"
-PORT="${1:?usage: e2e.sh <port> [name] [runs]}"
-NAME="${2:-}"
-RUNS="${3:-1}"
+PORT="${1:?usage: e2e.sh <port> [suite...] [-n runs]}"
+shift
+RUNS=1
+suites=()
+while [ $# -gt 0 ]; do
+	case "$1" in
+	-n) RUNS="$2"; shift 2 ;;
+	*[!0-9]*) suites+=("$1"); shift ;;
+	*) RUNS="$1"; shift ;; # a bare number: the run count (`e2e.sh 22410 foundation 3`)
+	esac
+done
 BASE="http://127.0.0.1:$PORT"
 
 if [ "${SKIP_BUILD:-0}" != 1 ]; then
@@ -29,10 +37,7 @@ fi
 "$HERE/check.sh"
 [ -d "$ATRIUM/e2e/node_modules/puppeteer-core" ] || (cd "$ATRIUM/e2e" && npm ci --no-audit --no-fund >&2)
 
-if [ -n "$NAME" ]; then
-	suites=("$NAME")
-else
-	suites=()
+if [ ${#suites[@]} -eq 0 ]; then
 	for d in "$ATRIUM"/e2e/*/; do
 		d="$(basename "$d")"
 		[ "$d" = node_modules ] || suites+=("$d")
@@ -46,6 +51,20 @@ trap cleanup EXIT
 
 now_ms() { echo $(($(date +%s%N) / 1000000)); }
 secs() { printf '%d.%01d' $(($1 / 1000)) $((($1 % 1000) / 100)); }
+# with_env <env file> <command...>: run the command with the file's assignments exported (if the file exists).
+with_env() {
+	local f="$1"
+	shift
+	(
+		if [ -f "$f" ]; then
+			set -a
+			# shellcheck disable=SC1090
+			. "$f"
+			set +a
+		fi
+		exec "$@"
+	)
+}
 
 failed=0
 for n in $(seq 1 "$RUNS"); do
@@ -62,12 +81,13 @@ for n in $(seq 1 "$RUNS"); do
 		suite_ok=1
 		for f in "${files[@]}"; do
 			name="$suite/$(basename "$f")"
+			envf="${f%.mjs}.env"
 			echo "[e2e] $name" >&2
 			t0=$(now_ms)
 			ok=1
-			if ! "$HERE/backend.sh" "$PORT" start; then
+			if ! with_env "$envf" "$HERE/backend.sh" "$PORT" start; then
 				ok=0
-			elif ! ATRIUM_SHOTS="${ATRIUM_SHOTS:-$REPO/reports/atrium-$suite}" node "$f" "$BASE"; then
+			elif ! with_env "$envf" node "$f" "$BASE"; then
 				ok=0
 				mkdir -p "$LOGS"
 				log="$LOGS/run$n-${name//\//-}.log"

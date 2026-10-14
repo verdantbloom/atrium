@@ -1,6 +1,15 @@
 package atrium.app
 
 import atrium.app.pages.PendingScreen
+import atrium.core.conversation.ComposerView
+import atrium.core.conversation.ConversationStore
+import atrium.core.conversation.DefaultComposerView
+import atrium.core.conversation.DefaultConversationStore
+import atrium.core.conversation.DefaultMessageView
+import atrium.core.conversation.DraftExtension
+import atrium.core.conversation.MessageView
+import atrium.core.conversation.ReplyAction
+import atrium.core.conversation.ReplyImagesView
 import atrium.core.seams.ChatStore
 import atrium.core.seams.ComposerComponent
 import atrium.core.seams.ComposerExtension
@@ -16,49 +25,55 @@ import react.FC
 import react.Props
 
 /**
- * The seam implementations in use: the first feature that provides one wins, else the core default.
- * Features call these (`Seams.messageRenderer`, `Seams.composer`, `Seams.chatStore`), never each other.
+ * The seam implementations in use: the first active feature that provides one wins, else the core default.
+ * Features call these (`Seams.messageView`, `Seams.composerView`, `Seams.conversationStore`), never each other.
  */
 object Seams {
-    val messageRenderer: MessageRenderer by lazy {
-        Registry.features.firstNotNullOfOrNull { it.messageRenderer } ?: DefaultMessageRenderer
+    private val active get() = Registry.active
+
+    // Atrium API v1 seams (core.conversation).
+
+    /** The one conversation store (the chat view and anything that needs the open conversation share it). */
+    val conversationStore: ConversationStore by lazy {
+        active.firstNotNullOfOrNull { it.conversationStore }?.invoke() ?: DefaultConversationStore()
     }
 
-    /** How a message's images are drawn; null = the message renderer's plain images. */
-    val messageImages: MessageImagesRenderer? by lazy {
-        Registry.features.firstNotNullOfOrNull { it.messageImages }
-    }
+    val messageView: MessageView by lazy { active.firstNotNullOfOrNull { it.messageView } ?: DefaultMessageView }
 
-    val composer: ComposerComponent by lazy {
-        Registry.features.firstNotNullOfOrNull { it.composer } ?: DefaultComposer
-    }
+    /** How a message's images are drawn; null = the message view's plain images. */
+    val replyImages: ReplyImagesView? by lazy { active.firstNotNullOfOrNull { it.replyImages } }
+
+    val composerView: ComposerView by lazy { active.firstNotNullOfOrNull { it.composerView } ?: DefaultComposerView }
+
+    /** Every active feature's composer extensions, by order. */
+    val draftExtensions: List<DraftExtension> by lazy { active.flatMap { it.draftExtensions }.sortedBy { it.order } }
+
+    /** Every active feature's reply actions, by order. */
+    val replyActions: List<ReplyAction> by lazy { active.flatMap { it.replyActions }.sortedBy { it.order } }
+
+    // Model-free seams.
 
     /** The chat page's model picker (top bar): the `composer` feature's, else a plain menu. */
     val modelPicker: FC<RouteProps> by lazy {
-        Registry.features.firstNotNullOfOrNull { it.modelPicker } ?: atrium.app.chat.BasicModelPicker
+        active.firstNotNullOfOrNull { it.modelPicker } ?: atrium.app.chat.BasicModelPicker
     }
 
-    /** The one chat store (the chat view and anything that needs the open conversation share it). */
-    val chatStore: ChatStore by lazy {
-        Registry.features.firstNotNullOfOrNull { it.chatStore }?.invoke() ?: DefaultChatStore()
-    }
-
-    val sidebar: SidebarSlots by lazy {
-        Registry.features.firstNotNullOfOrNull { it.sidebarSlots } ?: DefaultSidebarSlots
-    }
+    val sidebar: SidebarSlots by lazy { active.firstNotNullOfOrNull { it.sidebarSlots } ?: DefaultSidebarSlots }
 
     /** The screen of an account that awaits approval. */
-    val pendingScreen: FC<Props> by lazy {
-        Registry.features.firstNotNullOfOrNull { it.pendingScreen } ?: PendingScreen
-    }
+    val pendingScreen: FC<Props> by lazy { active.firstNotNullOfOrNull { it.pendingScreen } ?: PendingScreen }
 
-    /** Every feature's composer extensions, by slot order. */
-    val composerExtensions: List<ComposerExtension> by lazy {
-        Registry.features.flatMap { it.composerExtensions }.sortedBy { it.order }
-    }
+    // LEGACY seams (old models): kept so unmigrated features compile; the shell no longer renders them.
 
-    /** Every feature's reply actions, by order. */
-    val messageActions: List<MessageAction> by lazy {
-        Registry.features.flatMap { it.messageActions }.sortedBy { it.order }
-    }
+    val messageRenderer: MessageRenderer by lazy { active.firstNotNullOfOrNull { it.messageRenderer } ?: DefaultMessageRenderer }
+
+    val messageImages: MessageImagesRenderer? by lazy { active.firstNotNullOfOrNull { it.messageImages } }
+
+    val composer: ComposerComponent by lazy { active.firstNotNullOfOrNull { it.composer } ?: DefaultComposer }
+
+    val chatStore: ChatStore by lazy { active.firstNotNullOfOrNull { it.chatStore }?.invoke() ?: DefaultChatStore() }
+
+    val composerExtensions: List<ComposerExtension> by lazy { active.flatMap { it.composerExtensions }.sortedBy { it.order } }
+
+    val messageActions: List<MessageAction> by lazy { active.flatMap { it.messageActions }.sortedBy { it.order } }
 }

@@ -123,7 +123,7 @@ launch() {
 		set +a
 	fi
 	if [ -n "${ATRIUM_DATABASE_URL:-}" ] && [ -n "${ATRIUM_DB_RESET:-}" ]; then
-		sh -c "$ATRIUM_DB_RESET" >"$STATE_DIR/db-reset.log" 2>&1 || { echo "backend.sh: database reset failed:" >&2; tail -5 "$STATE_DIR/db-reset.log" >&2; exit 1; }
+		(cd "$ATRIUM" && sh -c "$ATRIUM_DB_RESET") >"$STATE_DIR/db-reset.log" 2>&1 || { echo "backend.sh: database reset failed:" >&2; tail -5 "$STATE_DIR/db-reset.log" >&2; exit 1; }
 	fi
 	# shellcheck disable=SC2086
 	"$OWC" mock-llm --port "$MOCK_PORT" ${MOCK_LLM_ARGS:---latency-ms 5} >"$STATE_DIR/mock.log" 2>&1 &

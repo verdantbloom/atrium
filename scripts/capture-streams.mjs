@@ -6,6 +6,7 @@
 // Uses the admin token backend.sh wrote ($STATE_DIR/admin-token). Writes:
 //   src/jsTest/kotlin/atrium/core/runs/RecordedStreams.kt          SSE bodies, a run snapshot
 //   src/jsTest/kotlin/atrium/core/realtime/RecordedFrames.kt        realtime frames of a session
+//   src/jsTest/kotlin/atrium/core/server/RecordedResponses.kt       JSON answers and problems
 // Ids and timestamps are the server's own; the tests compare structure, not values.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -65,6 +66,24 @@ await api('POST', `/api/v1/runs/${run5}/cancel`, {});
 rec.cancelled = await stream5;
 rec.sendResponse = JSON.stringify(started);
 
+// JSON answers the client decodes (generated models are checked against them in ApiDecodeTest).
+const json = {};
+json.instance = (await api('GET', '/api/v1/instance')).text;
+json.authMethods = (await api('GET', '/api/v1/auth/methods')).text;
+json.me = (await api('GET', '/api/v1/me')).text;
+json.mySettings = (await api('GET', '/api/v1/me/settings')).text;
+json.models = (await api('GET', '/api/v1/models?limit=200')).text;
+json.chat = (await api('GET', `/api/v1/chats/${chat1}`)).text;
+json.chatPage = (await api('GET', '/api/v1/chats?limit=60')).text;
+json.thread = (await api('GET', `/api/v1/chats/${chat1}/thread`)).text;
+await api('POST', '/api/v1/banners', { kind: 'warning', title: 'Maintenance', content: 'Tonight **22:00**.', dismissible: true });
+json.banners = (await api('GET', '/api/v1/banners')).text;
+json.runs = (await api('GET', `/api/v1/runs?chatId=${chat1}`)).text;
+const bad = await fetch(base + '/api/v1/chats', { method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify({ models: ['mock'], bogus: 1 }) });
+json.problem422 = await bad.text();
+json.problem404 = await (await fetch(base + '/api/v1/chats/01920000-0000-7000-8000-000000000000', { headers: auth })).text();
+json.problem401 = await (await fetch(base + '/api/v1/me')).text();
+
 // Realtime: a token client's session (auth, ready, subscribe, ping, an event, a refused topic).
 const frames = [];
 await new Promise((resolve, reject) => {
@@ -106,6 +125,11 @@ for (const [k, v] of Object.entries(rec)) runs += `    val ${k}: String =\n     
 runs = runs.replace(/\n\n$/, '\n') + '}\n';
 fs.mkdirSync(path.join(repo, 'src/jsTest/kotlin/atrium/core/runs'), { recursive: true });
 fs.writeFileSync(path.join(repo, 'src/jsTest/kotlin/atrium/core/runs/RecordedStreams.kt'), runs);
+
+let js = `${header}@file:Suppress("ktlint")\n\npackage atrium.core.server\n\n/** Real JSON answers of atrium-server, keyed by what they are (see scripts/capture-streams.mjs). */\nobject RecordedResponses {\n`;
+for (const [k, v] of Object.entries(json)) js += `    val ${k}: String =\n        ${kraw(v)}\n\n`;
+js = js.replace(/\n\n$/, '\n') + '}\n';
+fs.writeFileSync(path.join(repo, 'src/jsTest/kotlin/atrium/core/server/RecordedResponses.kt'), js);
 
 let rt = `${header}@file:Suppress("ktlint")\n\npackage atrium.core.realtime\n\n/** Server frames of one realtime session, in order (see scripts/capture-streams.mjs). */\nval recordedFrames: List<String> =\n    listOf(\n`;
 for (const f of frames) rt += `        ${kraw(f)},\n`;

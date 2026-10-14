@@ -1,0 +1,200 @@
+package atrium.core.runs
+
+import atrium.core.server.FinishReason
+import atrium.core.server.MessageCompletedEvent
+import atrium.core.server.MessageDeltaEvent
+import atrium.core.server.MessageStatus
+import atrium.core.server.ReasoningPart
+import atrium.core.server.RunCreatedEvent
+import atrium.core.server.RunEvent
+import atrium.core.server.RunInputRequest
+import atrium.core.server.RunStatus
+import atrium.core.server.RunWithSnapshot
+import atrium.core.server.ServerJson
+import atrium.core.server.SseParser
+import atrium.core.server.TextPart
+import atrium.core.server.ToolCallPart
+import atrium.core.server.ToolCallStatus
+import kotlinx.serialization.json.JsonObject
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** The run reducer against streams recorded from atrium-server with the mock LLM (streaming.md §3.3). */
+class RunReducerTest {
+    private fun events(sse: String): List<RunEvent> = SseParser().feed(sse + "\n\n").map { ServerJson.decodeFromString(RunEvent.serializer(), it.data) }
+
+    private fun play(sse: String): RunView {
+        val all = events(sse)
+        return RunReducer.applyAll(RunReducer.empty(all.first().runId), all)
+    }
+
+    /** The reply as written by the deltas, before message.completed replaced it. */
+    private fun streamedOnly(sse: String): RunView {
+        val all = events(sse).filter { it !is MessageCompletedEvent }
+        return RunReducer.applyAll(RunReducer.empty(all.first().runId), all)
+    }
+
+    @Test
+    fun recordedStreamsDecode() {
+        for (sse in listOf(RecordedStreams.basic, RecordedStreams.reasoning, RecordedStreams.tools, RecordedStreams.compare, RecordedStreams.cancelled)) {
+            val all = events(sse)
+            assertTrue(all.isNotEmpty())
+            assertEquals((1..all.size).toList(), all.map { it.seq }, "seq starts at 1 and grows by one")
+            assertTrue(all.none { it is atrium.core.server.RunEventUnknown }, "every event type is known")
+        }
+    }
+
+    @Test
+    fun basicReply() {
+        val v = play(RecordedStreams.basic)
+        assertEquals(RunStatus.Completed, v.status)
+        assertTrue(v.finished)
+        val reply = v.messages.single()
+        assertEquals(MessageStatus.Completed, reply.status)
+        assertEquals(FinishReason.Stop, reply.finishReason)
+        assertTrue(reply.content.isNotEmpty())
+        assertEquals("Hello there", v.userMessage?.content)
+        assertEquals(v.userMessage?.id, reply.parentId)
+        assertNotNull(v.title)
+        assertEquals(events(RecordedStreams.basic).last().seq, v.lastSeq)
+    }
+
+    @Test
+    fun deltasBuildTheSameTextAsTheStoredReply() {
+        val streamed = streamedOnly(RecordedStreams.basic).messages.single()
+        val final = play(RecordedStreams.basic).messages.single()
+        assertEquals(final.content, streamed.content)
+        assertEquals(final.content, RunReducer.textOf(streamed.parts))
+        assertEquals(1, streamed.parts.size)
+        assertIs<TextPart>(streamed.parts[0])
+        assertEquals(MessageStatus.Streaming, streamed.status)
+    }
+
+    @Test
+    fun reasoningThenText() {
+        val streamed = streamedOnly(RecordedStreams.reasoning).messages.single()
+        val final = play(RecordedStreams.reasoning).messages.single()
+        val r = assertIs<ReasoningPart>(streamed.parts[0])
+        assertTrue(r.text.isNotEmpty())
+        assertNotNull(r.durationMs, "reasoning.completed sets the duration")
+        assertIs<TextPart>(streamed.parts[1])
+        assertEquals(final.parts.map { it.type }, streamed.parts.map { it.type })
+        assertEquals(final.content, streamed.content, "content is the text parts only")
+    }
+
+    @Test
+    fun toolCallPart() {
+        val streamed = streamedOnly(RecordedStreams.tools)
+        val reply = streamed.messages.single()
+        val call = reply.parts.filterIsInstance<ToolCallPart>().single()
+        assertEquals("fetch_url", call.name)
+        assertTrue(call.status == ToolCallStatus.Succeeded || call.status == ToolCallStatus.Failed)
+        assertTrue(streamed.argumentDrafts.isEmpty(), "the final tool_call.updated replaces the raw arguments")
+        assertTrue(reply.statusSteps.isNotEmpty())
+        val final = play(RecordedStreams.tools).messages.single()
+        assertEquals(final.parts.map { it.type }, reply.parts.map { it.type })
+    }
+
+    @Test
+    fun argumentDeltasAccumulateWhileRunning() {
+        val all = events(RecordedStreams.tools)
+        val upToArgs = all.takeWhile { it.type != "tool_call.updated" }
+        val v = RunReducer.applyAll(RunReducer.empty(all.first().runId), upToArgs)
+        val draft = v.argumentDrafts.values.single()
+        assertTrue(draft.startsWith("{"), draft)
+    }
+
+    @Test
+    fun twoModelsWriteTwoReplies() {
+        val v = play(RecordedStreams.compare)
+        assertEquals(2, v.messages.size)
+        assertEquals(listOf("mock", "mock-reasoner"), v.messages.map { it.model })
+        assertTrue(v.messages.all { it.status == MessageStatus.Completed && it.content.isNotEmpty() })
+        assertEquals(
+            1,
+            v.messages
+                .map { it.parentId }
+                .toSet()
+                .size,
+        )
+    }
+
+    @Test
+    fun resumeAfterADropEndsInTheSameState() {
+        val all = events(RecordedStreams.basic)
+        val first5 = RunReducer.applyAll(RunReducer.empty(all.first().runId), all.take(5))
+        assertEquals(5, first5.lastSeq)
+        val resumed = RunReducer.applyAll(first5, events(RecordedStreams.resumeAfter5))
+        val full = play(RecordedStreams.basic)
+        assertEquals(full.messages, resumed.messages)
+        assertEquals(full.status, resumed.status)
+        assertEquals(full.lastSeq, resumed.lastSeq)
+    }
+
+    @Test
+    fun repeatedEventsAreIgnored() {
+        val full = play(RecordedStreams.basic)
+        val again = RunReducer.applyAll(full, events(RecordedStreams.basic))
+        assertEquals(full, again)
+        val dupDelta = events(RecordedStreams.basic).filterIsInstance<MessageDeltaEvent>().first()
+        assertEquals(full, RunReducer.apply(full, dupDelta))
+    }
+
+    @Test
+    fun lateJoinFromSnapshot() {
+        val snap = ServerJson.decodeFromString(RunWithSnapshot.serializer(), RecordedStreams.runSnapshot)
+        val v = RunReducer.fromSnapshot(snap)
+        val full = play(RecordedStreams.basic)
+        assertEquals(full.runId, v.runId)
+        assertEquals(RunStatus.Completed, v.status)
+        assertEquals(full.messages.single().content, v.messages.single().content)
+        assertEquals(snap.lastEventId, v.lastSeq)
+        assertNull(v.userMessage, "the snapshot holds the replies only")
+        assertEquals(full.userMessage?.id, v.messages.single().parentId)
+    }
+
+    @Test
+    fun cancelledRun() {
+        val v = play(RecordedStreams.cancelled)
+        assertEquals(RunStatus.Cancelled, v.status)
+        val reply = v.messages.single()
+        assertEquals(MessageStatus.Cancelled, reply.status)
+        assertEquals(FinishReason.Cancelled, reply.finishReason)
+        assertTrue(reply.content.isNotEmpty(), "partial text is kept")
+    }
+
+    @Test
+    fun regenerateWritesANewSibling() {
+        val first = play(RecordedStreams.basic).messages.single()
+        val again = play(RecordedStreams.regenerate)
+        val reply = again.messages.single()
+        assertNotEquals(first.id, reply.id)
+        assertEquals(first.parentId, reply.parentId)
+        assertNull(again.userMessage, "regenerate has no new user message")
+        assertIs<RunCreatedEvent>(events(RecordedStreams.regenerate).first())
+    }
+
+    @Test
+    fun inputRequestsOpenAndResolve() {
+        val base = play(RecordedStreams.basic).copy(status = RunStatus.Running)
+        val request = RunInputRequest("in1", "tool_confirmation", base.replyIds.single(), "call_1", "Create a note?", JsonObject(emptyMap()), "open", "2030-01-01T00:00:00.000Z")
+        val asked = RunReducer.apply(base, atrium.core.server.InputRequestedEvent(runId = base.runId, seq = base.lastSeq + 1, request = request))
+        assertEquals(RunStatus.WaitingInput, asked.status)
+        assertEquals(listOf(request), asked.pendingInputs)
+        val answered = RunReducer.apply(asked, atrium.core.server.InputResolvedEvent(runId = base.runId, seq = base.lastSeq + 2, requestId = "in1", status = "approved"))
+        assertTrue(answered.pendingInputs.isEmpty())
+        assertEquals(RunStatus.Running, answered.status)
+        assertFalse(answered.finished)
+    }
+
+    @Test
+    fun backoff() {
+        assertEquals(listOf(500L, 1000L, 2000L, 4000L, 5000L, 5000L), (1..6).map { RunStream.backoffMs(it) })
+    }
+}

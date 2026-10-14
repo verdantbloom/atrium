@@ -131,8 +131,17 @@ object Http {
         for ((name, value) in query) {
             when (value) {
                 null -> {}
-                is Collection<*> -> value.filterNotNull().forEach { parts += "${encodeURIComponent(name)}=${encodeURIComponent(it.toString())}" }
-                else -> parts += "${encodeURIComponent(name)}=${encodeURIComponent(value.toString())}"
+
+                is Collection<*> -> {
+                    value.filterNotNull().forEach {
+                        parts +=
+                            "${encodeURIComponent(name)}=${encodeURIComponent(it.toString())}"
+                    }
+                }
+
+                else -> {
+                    parts += "${encodeURIComponent(name)}=${encodeURIComponent(value.toString())}"
+                }
             }
         }
         return baseUrl + path + if (parts.isEmpty()) "" else "?" + parts.joinToString("&")
@@ -155,8 +164,14 @@ object Http {
         for ((name, value) in parts) {
             when (value) {
                 null -> {}
-                is FilePart -> if (value.fileName != null) form.append(name, value.blob, value.fileName) else form.append(name, value.blob)
-                else -> form.append(name, value.toString())
+
+                is FilePart -> {
+                    if (value.fileName != null) form.append(name, value.blob, value.fileName) else form.append(name, value.blob)
+                }
+
+                else -> {
+                    form.append(name, value.toString())
+                }
             }
         }
         return RequestBody.Multipart(form)
@@ -182,6 +197,9 @@ object Http {
         suspend fun text(): String =
             try {
                 bodyText ?: raw?.text()?.await() ?: ""
+            } catch (e: Throwable) {
+                abort()
+                throw e
             } finally {
                 release()
             }
@@ -190,6 +208,9 @@ object Http {
         suspend fun blob(): dynamic =
             try {
                 raw!!.blob().await()
+            } catch (e: Throwable) {
+                abort()
+                throw e
             } finally {
                 release()
             }
@@ -260,16 +281,23 @@ object Http {
             try {
                 fetch(url, init).await()
             } catch (e: Throwable) {
+                // Cancelled while the answer arrived: abort, or its unread body would hold the connection open.
+                controller.abort()
                 release()
                 if (e is CancellationException) throw e
-                if (controller.signal.aborted == true) throw CancellationException("Request aborted")
+                if (controller.signal.aborted == true && outer?.aborted == true) throw CancellationException("Request aborted")
                 throw ApiProblem.network()
             }
         if (!response.ok) {
             val text =
                 try {
                     response.text().await()
-                } catch (_: Throwable) {
+                } catch (e: Throwable) {
+                    controller.abort()
+                    if (e is CancellationException) {
+                        release()
+                        throw e
+                    }
                     ""
                 } finally {
                     release()
@@ -326,10 +354,20 @@ object Http {
             ServerJson.decodeFromString(serializer, text)
         } catch (e: SerializationException) {
             onDecodeError(method, path, e)
-            throw ApiProblem(status, ApiProblem.UNEXPECTED_RESPONSE, "The server sent a response this version of Atrium can't read.", e.message)
+            throw ApiProblem(
+                status,
+                ApiProblem.UNEXPECTED_RESPONSE,
+                "The server sent a response this version of Atrium can't read.",
+                e.message,
+            )
         } catch (e: IllegalArgumentException) {
             onDecodeError(method, path, e)
-            throw ApiProblem(status, ApiProblem.UNEXPECTED_RESPONSE, "The server sent a response this version of Atrium can't read.", e.message)
+            throw ApiProblem(
+                status,
+                ApiProblem.UNEXPECTED_RESPONSE,
+                "The server sent a response this version of Atrium can't read.",
+                e.message,
+            )
         }
 
     suspend fun <T> json(

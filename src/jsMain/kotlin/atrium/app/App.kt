@@ -4,12 +4,14 @@ import atrium.app.pages.BootScreen
 import atrium.app.pages.ForbiddenPage
 import atrium.app.pages.NotFoundPage
 import atrium.app.pages.ServerErrorScreen
-import atrium.core.auth.Session
 import atrium.core.auth.SessionStatus
 import atrium.core.js.browser
 import atrium.core.nav.Location
 import atrium.core.nav.Nav
 import atrium.core.nav.safeAppPath
+import atrium.core.server.UserRole
+import atrium.core.session.Auth
+import atrium.core.session.AuthStatus
 import atrium.core.state.useStore
 import atrium.core.ui.ToastHost
 import atrium.core.ui.cx
@@ -45,15 +47,20 @@ sealed interface Screen {
     data object Forbidden : Screen
 }
 
-/** The routing decision (pure; unit-tested). */
+/**
+ * The routing decision (pure; unit-tested). Route guards: [Access] (signed in, admin, guest), the route's instance
+ * `feature` (off: 404, as if it did not exist) and its `permission` (missing: "Not allowed").
+ */
 fun decideScreen(
     location: Location,
     resolved: Pair<RouteDef, RouteParams>?,
-    status: SessionStatus,
+    status: AuthStatus,
     isAdmin: Boolean,
     isPending: Boolean,
+    features: Map<String, Boolean> = emptyMap(),
+    permissions: Map<String, Boolean> = emptyMap(),
 ): Screen {
-    val signedIn = status == SessionStatus.SignedIn
+    val signedIn = status == AuthStatus.SignedIn
     val here = location.path + location.search
     val toAuth = if (location.path == "/" && location.search.isEmpty()) "/auth" else "/auth?redirect=${encodeURIComponent(here)}"
     if (resolved == null) return if (signedIn) Screen.NotFound else Screen.Redirect(toAuth)
@@ -76,12 +83,34 @@ fun decideScreen(
             when {
                 !signedIn -> Screen.Redirect(toAuth)
                 isPending -> Screen.Pending
+                route.feature != null && features[route.feature] != true -> Screen.NotFound
                 route.access == Access.Admin && !isAdmin -> Screen.Forbidden
+                route.permission != null && permissions[route.permission] != true -> Screen.Forbidden
                 else -> Screen.Page(route, params)
             }
         }
     }
 }
+
+/** LEGACY overload (old session status) kept for existing tests. */
+fun decideScreen(
+    location: Location,
+    resolved: Pair<RouteDef, RouteParams>?,
+    status: SessionStatus,
+    isAdmin: Boolean,
+    isPending: Boolean,
+): Screen =
+    decideScreen(
+        location,
+        resolved,
+        when (status) {
+            SessionStatus.Unknown -> AuthStatus.Unknown
+            SessionStatus.SignedOut -> AuthStatus.SignedOut
+            SessionStatus.SignedIn -> AuthStatus.SignedIn
+        },
+        isAdmin,
+        isPending,
+    )
 
 private val notFoundRoute = RouteDef("*", "Not found", FC { NotFoundPage() })
 private val forbiddenRoute = RouteDef("*", "Admins only", FC { ForbiddenPage() })
@@ -90,23 +119,31 @@ private val forbiddenRoute = RouteDef("*", "Admins only", FC { ForbiddenPage() }
 val App =
     FC<Props>("App") {
         val boot = useStore(Boot)
-        val session = useStore(Session)
+        val session = useStore(Auth)
         val location = useStore(Nav)
         val dim = useStore(Backdrop)
 
         useEffectOnce {
             listenDocument("keydown") { e ->
-                if (Session.value.status == SessionStatus.SignedIn && Shortcuts.dispatch(e, Registry.shortcuts)) e.preventDefault()
+                if (Auth.value.status == AuthStatus.SignedIn && Shortcuts.dispatch(e, Registry.shortcuts)) e.preventDefault()
             }
         }
 
-        val user = session.user
-        val ready = boot.started && (session.status != SessionStatus.SignedIn || boot.userReady)
+        val user = session.me
+        val ready = boot.started && (session.status != AuthStatus.SignedIn || boot.userReady)
         val screen =
             if (!ready) {
                 null
             } else {
-                decideScreen(location, Registry.resolve(location.path), session.status, user?.isAdmin == true, user?.isPending == true)
+                decideScreen(
+                    location,
+                    Registry.resolve(location.path),
+                    session.status,
+                    user?.role == UserRole.Admin,
+                    user?.pending == true,
+                    user?.features ?: emptyMap(),
+                    user?.permissions ?: emptyMap(),
+                )
             }
 
         useEffect(screen) {
@@ -131,7 +168,7 @@ val App =
         when {
             boot.error != null -> {
                 ServerErrorScreen {
-                    message = boot.error
+                    message = boot.error.text
                     onRetry = { Boot.retry() }
                 }
             }
@@ -141,7 +178,11 @@ val App =
             }
 
             screen == Screen.Pending -> {
-                Seams.pendingScreen()
+                main {
+                    id = atrium.core.ui.id("main")
+                    className = cx("shell-bare")
+                    Seams.pendingScreen()
+                }
             }
 
             else -> {
@@ -151,7 +192,7 @@ val App =
                         Screen.Forbidden -> forbiddenRoute to RouteParams(emptyMap())
                         else -> notFoundRoute to RouteParams(emptyMap())
                     }
-                if (route.layout == Layout.Shell && user != null && session.status == SessionStatus.SignedIn) {
+                if (route.layout == Layout.Shell && user != null && session.status == AuthStatus.SignedIn) {
                     Shell {
                         this.route = route
                         this.params = params

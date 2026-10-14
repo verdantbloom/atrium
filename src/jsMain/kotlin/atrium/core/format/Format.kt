@@ -6,6 +6,13 @@ import kotlin.math.round
 
 /** Date and size formatting shared by every screen. Times are epoch **seconds** unless the name says otherwise. */
 object Format {
+    /** An RFC 3339 instant from the API (`Timestamp`, `2026-10-13T14:05:09.120Z`) as epoch seconds; 0 when absent or unreadable. */
+    fun epochSeconds(iso: String?): Long {
+        if (iso.isNullOrEmpty()) return 0
+        val ms = Date.parse(iso)
+        return if (ms.isNaN()) 0 else (ms / 1000).toLong()
+    }
+
     private val months = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
     private val longMonths =
         listOf("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")

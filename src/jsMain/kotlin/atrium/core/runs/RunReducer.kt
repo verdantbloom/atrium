@@ -212,10 +212,11 @@ object RunReducer {
 
             is ToolCallUpdatedEvent -> {
                 val call = event.toolCall
-                s.edit(event.messageId) { m ->
-                    val i = m.parts.indexOfFirst { it is ToolCallPart && it.id == call.id }
-                    m.withParts(if (i >= 0) m.parts.set(i, call) else m.parts + call)
-                }.let { if (call.status == ToolCallStatus.Running) it else it.copy(argumentDrafts = it.argumentDrafts - call.id) }
+                s
+                    .edit(event.messageId) { m ->
+                        val i = m.parts.indexOfFirst { it is ToolCallPart && it.id == call.id }
+                        m.withParts(if (i >= 0) m.parts.set(i, call) else m.parts + call)
+                    }.let { if (call.status == ToolCallStatus.Running) it else it.copy(argumentDrafts = it.argumentDrafts - call.id) }
             }
 
             is CodeExecutionUpdatedEvent -> {
@@ -257,16 +258,34 @@ object RunReducer {
 
             is InputResolvedEvent -> {
                 val rest = s.pendingInputs.filter { it.id != event.requestId }
-                s.copy(pendingInputs = rest, status = if (rest.isEmpty() && s.status == RunStatus.WaitingInput) RunStatus.Running else s.status)
+                s.copy(
+                    pendingInputs = rest,
+                    status =
+                        if (rest.isEmpty() &&
+                            s.status == RunStatus.WaitingInput
+                        ) {
+                            RunStatus.Running
+                        } else {
+                            s.status
+                        },
+                )
             }
 
             is MessageWarningEvent -> {
-                s.copy(warnings = s.warnings + (event.messageId to (s.warnings[event.messageId].orEmpty() + RunWarning(event.code, event.detail))))
+                s.copy(
+                    warnings =
+                        s.warnings + (event.messageId to (s.warnings[event.messageId].orEmpty() + RunWarning(event.code, event.detail))),
+                )
             }
 
             is MessageCompletedEvent -> {
                 val m = event.message
-                val drafts = s.argumentDrafts - m.parts.filterIsInstance<ToolCallPart>().map { it.id }.toSet()
+                val drafts =
+                    s.argumentDrafts -
+                        m.parts
+                            .filterIsInstance<ToolCallPart>()
+                            .map { it.id }
+                            .toSet()
                 val ids = if (m.id in s.replyIds) s.replyIds else s.replyIds + m.id
                 s.copy(replies = s.replies + (m.id to m), replyIds = ids, argumentDrafts = drafts)
             }
@@ -337,9 +356,20 @@ object RunReducer {
     ): List<MessagePart> {
         val existing = parts.getOrNull(index)
         return when {
-            !reasoning && existing is TextPart -> parts.set(index, existing.copy(text = existing.text + text))
-            reasoning && existing is ReasoningPart -> parts.set(index, existing.copy(text = existing.text + text))
-            else -> parts.put(index, if (reasoning) ReasoningPart(text = text, durationMs = null, redacted = false) else TextPart(text = text))
+            !reasoning && existing is TextPart -> {
+                parts.set(index, existing.copy(text = existing.text + text))
+            }
+
+            reasoning && existing is ReasoningPart -> {
+                parts.set(index, existing.copy(text = existing.text + text))
+            }
+
+            else -> {
+                parts.put(
+                    index,
+                    if (reasoning) ReasoningPart(text = text, durationMs = null, redacted = false) else TextPart(text = text),
+                )
+            }
         }
     }
 
@@ -372,6 +402,27 @@ object RunReducer {
 /** A thread message without its tree links, as the run stream's [Message]. */
 fun ChatThreadMessage.toMessage(): Message =
     Message(
-        id, chatId, parentId, role, content, parts, attachments, model, modelName, arena, status, finishReason, error,
-        citations, statusSteps, usage, followUps, rating, runId, edited, createdAt, updatedAt, completedAt,
+        id,
+        chatId,
+        parentId,
+        role,
+        content,
+        parts,
+        attachments,
+        model,
+        modelName,
+        arena,
+        status,
+        finishReason,
+        error,
+        citations,
+        statusSteps,
+        usage,
+        followUps,
+        rating,
+        runId,
+        edited,
+        createdAt,
+        updatedAt,
+        completedAt,
     )
