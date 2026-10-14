@@ -6,15 +6,17 @@ import atrium.app.Feature
 import atrium.app.SidebarEntry
 import atrium.app.SidebarSection
 import atrium.core.nav.Nav
+import atrium.core.server.UserRole
 import atrium.core.ui.IconName
 
 /**
- * Feature `admin-settings`: Admin › Settings. One page with a section per area (general, authentication, documents,
- * web search, audio, images, code execution, interface, database), each a form over the server's admin config
- * endpoints. See [AdminSettingsPage].
+ * Feature `admin-settings`: Admin › Settings on Atrium API v1. One page with a section per area (general, sign-in,
+ * documents, files, web search, audio, images, code execution, tools, interface, banners, webhooks, usage, backup,
+ * audit log); settings sections are forms over `GET`/`PATCH /admin/settings/<section>`. See [AdminSettingsPage].
  */
 object AdminSettingsFeature : Feature {
     override val id = "admin-settings"
+    override val usesServerApi = true
 
     override val adminTabs =
         listOf(
@@ -32,7 +34,7 @@ object AdminSettingsFeature : Feature {
                 { Nav.go(sectionPath(s.id)) },
                 IconName.Sliders,
                 keywords = listOf("admin", "server", "settings") + s.keywords,
-                visible = { it.isAdmin },
+                show = { it.role == UserRole.Admin },
             )
         }
 }

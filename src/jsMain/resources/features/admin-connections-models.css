@@ -115,7 +115,6 @@ p.admin-connections-models-card { margin: 0; }
 .admin-connections-models-defaults { display: flex; flex-direction: column; gap: var(--sp-3); }
 .admin-connections-models-chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
 .admin-connections-models-chips li { display: inline-flex; min-width: 0; max-width: 100%; }
-.admin-connections-models-defaults-add { max-width: 360px; min-width: 0; }
 
 /* order dialog */
 .admin-connections-models-order-tools { display: flex; gap: var(--sp-2); margin: var(--sp-3) 0; }
@@ -134,4 +133,19 @@ p.admin-connections-models-card { margin: 0; }
   .admin-connections-models-row-actions { margin-left: 0; }
   .admin-connections-models-filter { flex: 1 1 160px; }
   .admin-connections-models-access-row .admin-connections-models-hint { display: none; }
+}
+
+/* ---- dialogs: parameter and capability groups, three-column grids, errors ---- */
+.admin-connections-models-fieldset { border: 0; margin: var(--sp-3) 0 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
+.admin-connections-models-fieldset > legend { padding: 0; margin-bottom: var(--sp-2); }
+.admin-connections-models-grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-3); min-width: 0; }
+.admin-connections-models-error { margin: 0; color: var(--danger); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.admin-connections-models-row-error { margin: 4px 0 0; color: var(--danger); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.admin-connections-models-check-model--skipped { color: var(--muted); text-decoration: line-through; }
+.admin-connections-models-limits { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: var(--sp-3); min-width: 0; }
+.admin-connections-models-limits-foot { display: flex; justify-content: flex-end; gap: var(--sp-2); margin-top: var(--sp-3); }
+.admin-connections-models-defaults-add { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--sp-3); max-width: 760px; min-width: 0; }
+
+@media (max-width: 760px) {
+  .admin-connections-models-grid3 { grid-template-columns: 1fr; }
 }

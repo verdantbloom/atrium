@@ -1,12 +1,18 @@
 package atrium.features.notes
 
 import atrium.app.RouteProps
-import atrium.core.api.ApiError
-import atrium.core.auth.Session
 import atrium.core.format.Format
 import atrium.core.i18n.t
+import atrium.core.js.Downloads
+import atrium.core.js.browser
 import atrium.core.nav.Link
 import atrium.core.nav.Nav
+import atrium.core.realtime.Realtime
+import atrium.core.server.ApiProblem
+import atrium.core.server.NoteCreate
+import atrium.core.server.NoteSummary
+import atrium.core.server.Server
+import atrium.core.session.Auth
 import atrium.core.state.AppScope
 import atrium.core.state.useStore
 import atrium.core.ui.Button
@@ -23,11 +29,16 @@ import atrium.core.ui.MenuSeparator
 import atrium.core.ui.Notice
 import atrium.core.ui.NoticeKind
 import atrium.core.ui.Placement
+import atrium.core.ui.SelectField
+import atrium.core.ui.SelectOption
 import atrium.core.ui.Skeleton
 import atrium.core.ui.TextField
+import atrium.core.ui.ToastKind
+import atrium.core.ui.Toasts
 import atrium.core.ui.cx
 import atrium.core.ui.role
 import atrium.core.ui.toastError
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import react.FC
@@ -43,79 +54,94 @@ import react.dom.html.ReactHTML.ul
 import react.useEffect
 import react.useState
 
-/** The loaded list: rows, the page reached and whether the server may have more. */
-private data class NotesPage(
-    val notes: List<Note>,
-    val page: Int,
-    val more: Boolean,
-    val total: Int? = null,
+/** Page size of the list. */
+private const val PAGE_SIZE = 50
+
+/** Pins per user are capped at 100 (rule 17): one request shows them all. */
+private const val PIN_LIMIT = 100
+
+/** The loaded list: rows and the cursor of the next page. */
+private data class NotesRows(
+    val notes: List<NoteSummary>,
+    val nextCursor: String?,
 )
 
-/** `/notes`: pinned notes, then every note by when it was last edited; search, a mine/shared filter, and actions. */
+/** `/notes`: pinned notes, then every note by when it was last edited; search, mine/shared, sort, and row actions. */
 val NotesListPage =
     FC<RouteProps>("NotesListPage") {
+        val auth = useStore(Auth)
         val signal = useStore(NotesSignal)
         val (query, setQuery) = useState("")
         val (scope, setScope) = useState(NoteScope.All)
-        val (pinned, setPinned) = useState<List<Note>>(emptyList())
-        val (data, setData) = useState<NotesPage?>(null)
-        val (error, setError) = useState<ApiError?>(null)
+        val (sort, setSort) = useState(NoteSort.Updated)
+        val (pinned, setPinned) = useState<List<NoteSummary>>(emptyList())
+        val (rows, setRows) = useState<NotesRows?>(null)
+        val (error, setError) = useState<ApiProblem?>(null)
         val (reload, setReload) = useState(0)
         val (loadingMore, setLoadingMore) = useState(false)
         val (creating, setCreating) = useState(false)
-        val (renaming, setRenaming) = useState<Note?>(null)
-        val (deleting, setDeleting) = useState<Note?>(null)
+        val (renaming, setRenaming) = useState<Pair<String, String>?>(null)
+        val (deleting, setDeleting) = useState<NoteSummary?>(null)
         val (busy, setBusy) = useState(false)
-        val filtered = query.isNotBlank() || scope != NoteScope.All
-        // 401/403 here means notes are turned off for this account: nothing to create or search.
-        val unavailable = error?.status == 401 || error?.status == 403
+        val q = query.trim().takeIf { NotesLogic.searchable(it) }
+        val filtered = q != null || scope != NoteScope.All
+        val available = auth.me == null || notesAvailable()
 
-        useEffect(query, scope, signal, reload) {
-            if (query.isNotBlank()) delay(250)
+        useEffect(q, scope, sort, signal, reload, available) {
+            if (!available) return@useEffect
+            if (q != null) delay(250)
             try {
                 if (filtered) {
-                    val result = NotesApi.search(query, scope)
-                    setData(NotesPage(result.items, 1, result.items.size < result.total, result.total))
+                    val page = Server.notes.listNotes(limit = PAGE_SIZE, q = q, ownership = scope.value, sort = sort.value)
+                    setPinned(emptyList())
+                    setRows(NotesRows(page.items, page.nextCursor))
                 } else {
-                    val pins = NotesApi.pinned()
-                    val list = NotesApi.list(1)
-                    setPinned(pins)
-                    setData(NotesPage(list, 1, list.size >= NotesApi.PAGE_SIZE))
+                    val pins = Server.notes.listNotes(limit = PIN_LIMIT, pinned = true, sort = sort.value)
+                    val page = Server.notes.listNotes(limit = PAGE_SIZE, pinned = false, sort = sort.value)
+                    setPinned(pins.items)
+                    setRows(NotesRows(page.items, page.nextCursor))
                 }
                 setError(null)
-            } catch (e: ApiError) {
+            } catch (e: ApiProblem) {
                 setError(e)
             }
         }
 
-        // Notes change in other tabs and on other devices: refresh when the window comes back into focus.
-        useEffect {
+        // Notes change in other tabs and on other devices (there is no list event): refresh on focus and reconnect.
+        useEffect(Unit) {
             val handler: (dynamic) -> Unit = { NotesSignal.bump() }
-            atrium.core.js.browser
-                .addEventListener("focus", handler)
+            browser.addEventListener("focus", handler)
+            val off = Realtime.onReconnect { NotesSignal.bump() }
             try {
-                kotlinx.coroutines.awaitCancellation()
+                awaitCancellation()
             } finally {
-                atrium.core.js.browser
-                    .removeEventListener("focus", handler)
+                browser.removeEventListener("focus", handler)
+                off()
             }
         }
 
+        if (!available || notesOff(error)) {
+            NotesUnavailable {}
+            return@FC
+        }
+
         fun loadMore() {
-            val current = data ?: return
+            val current = rows ?: return
+            val cursor = current.nextCursor ?: return
             setLoadingMore(true)
             AppScope.launch {
                 try {
-                    val next = current.page + 1
-                    if (filtered) {
-                        val result = NotesApi.search(query, scope, next)
-                        val all = current.notes + result.items
-                        setData(NotesPage(all, next, all.size < result.total && result.items.isNotEmpty(), result.total))
-                    } else {
-                        val list = NotesApi.list(next)
-                        setData(NotesPage(current.notes + list, next, list.size >= NotesApi.PAGE_SIZE))
-                    }
-                } catch (e: ApiError) {
+                    val page =
+                        Server.notes.listNotes(
+                            cursor = cursor,
+                            limit = PAGE_SIZE,
+                            q = q,
+                            ownership = if (filtered) scope.value else null,
+                            pinned = if (filtered) null else false,
+                            sort = sort.value,
+                        )
+                    setRows(NotesRows(NotesLogic.appendPage(current.notes, page.items), page.nextCursor))
+                } catch (e: ApiProblem) {
                     toastError(e)
                 } finally {
                     setLoadingMore(false)
@@ -127,31 +153,37 @@ val NotesListPage =
             setCreating(true)
             AppScope.launch {
                 try {
-                    val note = NotesApi.create(NotesLogic.UNTITLED)
+                    val note = Server.notes.createNote(NoteCreate())
+                    NotesSignal.bump()
                     Nav.go("/notes/${note.id}")
-                } catch (e: ApiError) {
+                } catch (e: ApiProblem) {
                     toastError(e)
                     setCreating(false)
                 }
             }
         }
 
-        fun replace(note: Note) {
-            setData { d -> d?.copy(notes = d.notes.map { if (it.id == note.id) merge(it, note) else it }) }
-            setPinned { list ->
-                when {
-                    !note.isPinned -> list.filterNot { it.id == note.id }
-                    list.any { it.id == note.id } -> list.map { if (it.id == note.id) merge(it, note) else it }
-                    else -> listOf(merge(data?.notes?.firstOrNull { it.id == note.id } ?: note, note)) + list
+        fun togglePin(note: NoteSummary) {
+            AppScope.launch {
+                try {
+                    if (note.pinned) Server.notes.unpinNote(note.id) else Server.notes.pinNote(note.id)
+                    NotesSignal.bump()
+                } catch (e: ApiProblem) {
+                    if (e.code == "notes.too_many_pins") {
+                        Toasts.show(t("notes.too-many-pins", "You can pin up to 100 notes. Unpin one first."), ToastKind.Error)
+                    } else {
+                        toastError(e)
+                    }
                 }
             }
         }
 
-        fun togglePin(note: Note) {
+        fun download(note: NoteSummary) {
             AppScope.launch {
                 try {
-                    replace(NotesApi.togglePin(note.id))
-                } catch (e: ApiError) {
+                    val file = Server.notes.exportNote(note.id)
+                    Downloads.blob(file.fileName ?: NotesLogic.fileName(note.title), file.blob())
+                } catch (e: ApiProblem) {
                     toastError(e)
                 }
             }
@@ -160,7 +192,8 @@ val NotesListPage =
         val actions =
             NoteActions(
                 onPin = ::togglePin,
-                onRename = { setRenaming(it) },
+                onRename = { setRenaming(it.id to it.title) },
+                onDownload = ::download,
                 onDelete = { setDeleting(it) },
             )
 
@@ -180,69 +213,89 @@ val NotesListPage =
                         +t("notes.sub", "Write things down, share them, and edit together in real time.")
                     }
                 }
-                if (!unavailable) {
-                    Button {
-                        variant = ButtonVariant.Primary
-                        icon = IconName.Plus
-                        loading = creating
-                        testId = "notes-new"
-                        onClick = ::create
-                        +t("notes.new", "New note")
-                    }
+                Button {
+                    variant = ButtonVariant.Primary
+                    icon = IconName.Plus
+                    loading = creating
+                    testId = "notes-new"
+                    onClick = ::create
+                    +t("notes.new", "New note")
                 }
             }
-            if (!unavailable) {
+            div {
+                className = cx("notes-tools")
                 div {
-                    className = cx("notes-tools")
-                    div {
-                        className = cx("notes-search")
-                        TextField {
-                            label = t("notes.search", "Search notes")
-                            value = query
-                            onChange = { setQuery(it) }
-                            placeholder = t("notes.search-placeholder", "Search titles and text")
-                            type = "search"
-                            inputId = "notes-search"
-                            hideLabel = true
+                    className = cx("notes-search")
+                    TextField {
+                        label = t("notes.search", "Search notes")
+                        value = query
+                        onChange = { setQuery(it) }
+                        placeholder = t("notes.search-placeholder", "Search titles and text")
+                        type = "search"
+                        inputId = "notes-search"
+                        hideLabel = true
+                        hint =
+                            if (query.isNotBlank() && q == null) {
+                                t("notes.search-short", "Type at least 2 characters to search.")
+                            } else {
+                                null
+                            }
+                    }
+                }
+                div {
+                    className = cx("notes-scopes")
+                    role = role("group")
+                    ariaLabel = t("notes.show", "Show")
+                    for (s in NoteScope.entries) {
+                        Chip {
+                            label = s.label
+                            pressed = scope == s
+                            small = true
+                            testId = "notes-scope-${s.name.lowercase()}"
+                            onClick = { setScope(s) }
                         }
                     }
-                    div {
-                        className = cx("notes-scopes")
-                        role = role("group")
-                        ariaLabel = t("notes.show", "Show")
-                        for (s in NoteScope.entries) {
-                            Chip {
-                                label = s.label
-                                pressed = scope == s
-                                small = true
-                                testId = "notes-scope-${s.name.lowercase()}"
-                                onClick = { setScope(s) }
-                            }
-                        }
+                }
+                div {
+                    className = cx("notes-sort")
+                    SelectField {
+                        label = t("notes.sort", "Sort by")
+                        value = sort.name
+                        options = NoteSort.entries.map { SelectOption(it.name, it.label) }
+                        inputId = "notes-sort"
+                        hideLabel = true
+                        onChange = { setSort(NoteSort.valueOf(it)) }
                     }
                 }
             }
             when {
                 error != null -> {
-                    ListError {
-                        this.error = error
-                        onRetry = { setReload(reload + 1) }
+                    Notice {
+                        kind = NoticeKind.Error
+                        +t("notes.load-failed", "Couldn't load your notes: {detail}", "detail" to error.text)
+                    }
+                    Button {
+                        variant = ButtonVariant.Secondary
+                        size = ButtonSize.Sm
+                        icon = IconName.Refresh
+                        onClick = { setReload(reload + 1) }
+                        +t("notes.retry", "Try again")
                     }
                 }
 
-                data == null -> {
+                rows == null -> {
                     div {
                         className = cx("notes-loading")
                         Skeleton { lines = 5 }
                     }
                 }
 
-                (data.notes.isEmpty() && pinned.isEmpty()) || (filtered && data.notes.isEmpty()) -> {
+                rows.notes.isEmpty() && pinned.isEmpty() -> {
                     EmptyState {
                         icon = if (filtered) IconName.Search else IconName.Note
                         title =
                             when {
-                                query.isNotBlank() -> t("notes.no-match", "No notes match \"{q}\"", "q" to query.trim())
+                                q != null -> t("notes.no-match", "No notes match \"{q}\"", "q" to q)
                                 scope == NoteScope.Shared -> t("notes.none-shared", "Nobody has shared a note with you yet")
                                 scope == NoteScope.Mine -> t("notes.none-mine", "You haven't written any notes yet")
                                 else -> t("notes.empty", "No notes yet")
@@ -251,7 +304,7 @@ val NotesListPage =
                             if (filtered) {
                                 null
                             } else {
-                                t("notes.empty-body", "Notes are markdown documents you can share and edit with others at the same time.")
+                                t("notes.empty-body", "Notes are Markdown documents you can share and edit with others at the same time.")
                             }
                         if (!filtered) {
                             Button {
@@ -266,7 +319,7 @@ val NotesListPage =
                 }
 
                 else -> {
-                    if (!filtered && pinned.isNotEmpty()) {
+                    if (pinned.isNotEmpty()) {
                         NoteSection {
                             label = t("notes.pinned", "Pinned")
                             icon = IconName.Pin
@@ -275,22 +328,22 @@ val NotesListPage =
                             testId = "notes-pinned"
                         }
                     }
-                    val rest = if (filtered) data.notes else NotesLogic.withoutPinned(data.notes, pinned)
-                    if (filtered) {
-                        NoteSection {
-                            label =
-                                if (query.isNotBlank()) {
-                                    t("notes.results", "Results")
-                                } else {
-                                    scope.label
-                                }
-                            count = data.total
-                            notes = rest
-                            this.actions = actions
-                            testId = "notes-results"
+                    if (filtered || sort != NoteSort.Updated) {
+                        if (rows.notes.isNotEmpty()) {
+                            NoteSection {
+                                label =
+                                    when {
+                                        q != null -> t("notes.results", "Results")
+                                        filtered -> scope.label
+                                        else -> t("notes.all", "All notes")
+                                    }
+                                notes = rows.notes
+                                this.actions = actions
+                                testId = if (filtered) "notes-results" else "notes-recent"
+                            }
                         }
                     } else {
-                        for (group in NotesLogic.groupByDay(rest)) {
+                        for (group in NotesLogic.groupByDay(rows.notes)) {
                             NoteSection {
                                 key = react.Key(group.label)
                                 label = group.label
@@ -300,7 +353,7 @@ val NotesListPage =
                             }
                         }
                     }
-                    if (data.more) {
+                    if (rows.nextCursor != null) {
                         div {
                             className = cx("notes-more")
                             Button {
@@ -318,9 +371,9 @@ val NotesListPage =
         }
 
         RenameDialog {
-            note = renaming
+            target = renaming
             onClose = { setRenaming(null) }
-            onRenamed = { replace(it) }
+            onRenamed = { _, _ -> }
         }
         ConfirmDialog {
             open = deleting != null
@@ -341,11 +394,12 @@ val NotesListPage =
                     setBusy(true)
                     AppScope.launch {
                         try {
-                            NotesApi.delete(target.id)
-                            setData { d -> d?.copy(notes = d.notes.filterNot { it.id == target.id }) }
+                            Server.notes.deleteNote(target.id)
+                            setRows { r -> r?.copy(notes = r.notes.filterNot { it.id == target.id }) }
                             setPinned { list -> list.filterNot { it.id == target.id } }
                             setDeleting(null)
-                        } catch (e: ApiError) {
+                            Toasts.show(t("notes.deleted", "Note deleted"), ToastKind.Ok)
+                        } catch (e: ApiProblem) {
                             toastError(e)
                         } finally {
                             setBusy(false)
@@ -356,53 +410,18 @@ val NotesListPage =
         }
     }
 
-/** A full model from pin/update merged into a list row (keeps the row's owner and preview). */
-private fun merge(
-    row: Note,
-    full: Note,
-): Note = row.copy(title = full.title, isPinned = full.isPinned, updatedAt = maxOf(row.updatedAt, full.updatedAt))
-
 /** Row actions shared by every section. */
 class NoteActions(
-    val onPin: (Note) -> Unit,
-    val onRename: (Note) -> Unit,
-    val onDelete: (Note) -> Unit,
+    val onPin: (NoteSummary) -> Unit,
+    val onRename: (NoteSummary) -> Unit,
+    val onDownload: (NoteSummary) -> Unit,
+    val onDelete: (NoteSummary) -> Unit,
 )
-
-private external interface ListErrorProps : Props {
-    var error: ApiError
-    var onRetry: () -> Unit
-}
-
-/** Load errors: the notes feature turned off for this account reads differently from a network problem. */
-private val ListError =
-    FC<ListErrorProps>("NotesListError") { props ->
-        if (props.error.status == 401 || props.error.status == 403) {
-            EmptyState {
-                icon = IconName.Lock
-                title = t("notes.off", "Notes aren't available on your account")
-                body = t("notes.off-body", "An administrator can turn notes on for you.")
-            }
-        } else {
-            Notice {
-                kind = NoticeKind.Error
-                +t("notes.load-failed", "Couldn't load your notes: {detail}", "detail" to props.error.detail)
-            }
-            Button {
-                variant = ButtonVariant.Secondary
-                size = ButtonSize.Sm
-                icon = IconName.Refresh
-                onClick = props.onRetry
-                +t("notes.retry", "Try again")
-            }
-        }
-    }
 
 private external interface NoteSectionProps : Props {
     var label: String
     var icon: IconName?
-    var count: Int?
-    var notes: List<Note>
+    var notes: List<NoteSummary>
     var actions: NoteActions
     var testId: String
 }
@@ -416,12 +435,6 @@ private val NoteSection =
                 className = cx("ui-section-label")
                 props.icon?.let { Icon { name = it } }
                 +props.label
-                props.count?.let {
-                    span {
-                        className = cx("count")
-                        +it.toString()
-                    }
-                }
             }
             ul {
                 className = cx("notes-list")
@@ -438,18 +451,16 @@ private val NoteSection =
     }
 
 private external interface NoteRowProps : Props {
-    var note: Note
+    var note: NoteSummary
     var actions: NoteActions
 }
 
 private val NoteRow =
     FC<NoteRowProps>("NoteRow") { props ->
         val note = props.note
-        val me = Session.user
-        val mine = me != null && (note.ownerId == me.id)
-        val canManage = mine || me?.isAdmin == true
+        val mine = NotesLogic.isOwner(note.myAccess)
+        val writable = NotesLogic.canWrite(note.myAccess)
         val title = NotesLogic.titleOf(note.title)
-        val preview = NotesLogic.preview(NotesLogic.markdownOf(note.data))
         li {
             className = cx("notes-row")
             asDynamic()["data-testid"] = "notes-row"
@@ -463,7 +474,7 @@ private val NoteRow =
                         className = cx("truncate")
                         +title
                     }
-                    if (note.isPinned) {
+                    if (note.pinned) {
                         Icon {
                             name = IconName.Pin
                             size = 13
@@ -471,17 +482,29 @@ private val NoteRow =
                             extraClass = "notes-row-pin"
                         }
                     }
+                    if (note.shared) {
+                        Icon {
+                            name = IconName.Users
+                            size = 13
+                            label = NotesLogic.accessSummary(note.everyoneAccess, null, true)
+                            extraClass = "notes-row-shared"
+                        }
+                    }
                 }
                 span {
                     className = cx("notes-row-preview")
-                    +preview.ifEmpty { t("notes.no-text", "No text yet") }
+                    +note.preview.ifEmpty { t("notes.no-text", "No text yet") }
                 }
                 span {
                     className = cx("notes-row-meta")
-                    +Format.age(NotesLogic.seconds(note.updatedAt))
-                    if (!mine && note.user != null) {
+                    +Format.age(Format.epochSeconds(note.updatedAt))
+                    if (!mine) {
                         +" · "
-                        +t("notes.by", "by {name}", "name" to note.user.name.ifBlank { note.user.email })
+                        +t("notes.by", "by {name}", "name" to note.owner.name)
+                    }
+                    if (!writable) {
+                        +" · "
+                        +t("notes.read-only", "Read only")
                     }
                 }
             }
@@ -496,12 +519,12 @@ private val NoteRow =
                     items =
                         listOfNotNull(
                             MenuItem(
-                                if (note.isPinned) t("notes.unpin", "Unpin") else t("notes.pin", "Pin"),
+                                if (note.pinned) t("notes.unpin", "Unpin") else t("notes.pin", "Pin"),
                                 { props.actions.onPin(note) },
                                 IconName.Pin,
                                 testId = "notes-row-pin-toggle",
                             ),
-                            if (canManage) {
+                            if (writable) {
                                 MenuItem(
                                     t("notes.rename", "Rename"),
                                     { props.actions.onRename(note) },
@@ -511,8 +534,14 @@ private val NoteRow =
                             } else {
                                 null
                             },
-                            if (canManage) MenuSeparator else null,
-                            if (canManage) {
+                            MenuItem(
+                                t("notes.download", "Download as Markdown"),
+                                { props.actions.onDownload(note) },
+                                IconName.Download,
+                                testId = "notes-row-download",
+                            ),
+                            if (mine) MenuSeparator else null,
+                            if (mine) {
                                 MenuItem(
                                     t("notes.delete", "Delete"),
                                     { props.actions.onDelete(note) },

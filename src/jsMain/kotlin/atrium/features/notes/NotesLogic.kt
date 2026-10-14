@@ -1,246 +1,299 @@
 package atrium.features.notes
 
-import atrium.core.api.path
-import atrium.core.api.str
 import atrium.core.format.Format
-import kotlinx.serialization.json.JsonElement
+import atrium.core.server.AccessControl
+import atrium.core.server.AccessGrant
+import atrium.core.server.AccessLevel
+import atrium.core.server.ApiProblem
+import atrium.core.server.EveryoneAccess
+import atrium.core.server.MyAccess
+import atrium.core.server.NoteAssistAction
+import atrium.core.server.NoteAssistRequest
+import atrium.core.server.NoteSummary
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlin.io.encoding.Base64
 import kotlin.js.Date
 
-/** How far someone may go with a note. */
-enum class AccessLevel(
-    val label: String,
-) {
-    Read("Can read"),
-    Write("Can edit"),
-}
-
-/** One person or group in the access dialog. */
-data class AccessEntry(
-    /** `user` or `group`. */
-    val type: String,
-    val id: String,
-    val level: AccessLevel,
-)
-
-/** The access dialog's model: who besides the owner may open the note, and whether everyone signed in may. */
-data class AccessState(
-    /** Access for everyone signed in, or null when the note is not public. */
-    val everyone: AccessLevel? = null,
-    val entries: List<AccessEntry> = emptyList(),
-)
-
-/** What the editor's save indicator shows. */
+/** What the editor's status shows (features/notes.md, realtime protocol: "Saving…", "Saved", "Live (read-only)", ...). */
 enum class SaveState(
     val label: String,
 ) {
-    Loading("Connecting…"),
-    Saved("Saved"),
+    Connecting("Connecting…"),
     Saving("Saving…"),
-    Offline("Offline: changes are kept here until you reconnect"),
+    Saved("Saved"),
+
+    /** Someone who can only read, joined: other people's edits appear live. */
+    ReadOnly("Live (read-only)"),
+    Offline("Offline: changes are kept here"),
     Failed("Not saved"),
 
-    /** Someone who can only read, connected: other people's edits appear live. */
-    ReadOnly("Live"),
+    /** The note was deleted or is no longer shared with you. */
+    Gone("Gone"),
 }
 
-/** One section of the notes list ("Today", "Previous 7 days", ...). */
-data class NoteGroupSection(
-    val label: String,
-    val notes: List<Note>,
+/** Why a live session ended for good. */
+enum class GoneReason { Deleted, Revoked }
+
+/** One person or group in the share dialog. */
+data class ShareEntry(
+    /** `user` or `group`. */
+    val type: String,
+    val id: String,
+    val name: String,
+    /** Email for people, member count for groups. */
+    val sub: String,
+    val level: AccessLevel,
 )
+
+/** The share dialog's model: what everyone signed in may do, and the people and groups with a grant. */
+data class ShareState(
+    val everyone: EveryoneAccess = EveryoneAccess.None,
+    val entries: List<ShareEntry> = emptyList(),
+)
+
+/** One section of the notes list ("Today", "Previous 7 days", ...). */
+data class NoteDaySection(
+    val label: String,
+    val notes: List<NoteSummary>,
+)
+
+/** The list's sort orders (`sort` of `GET /notes`). */
+enum class NoteSort(
+    val value: String,
+    val label: String,
+) {
+    Updated("-updatedAt", "Last edited"),
+    Created("-createdAt", "Created"),
+    Title("title", "Title"),
+}
+
+/** Which notes the list shows (`ownership`). */
+enum class NoteScope(
+    val value: String,
+    val label: String,
+) {
+    All("all", "All"),
+    Mine("mine", "Created by me"),
+    Shared("shared", "Shared with me"),
+}
+
+/** The AI help actions (`NoteAssistAction`) in the order the panel offers them. */
+enum class AssistChoice(
+    val action: NoteAssistAction,
+    val label: String,
+) {
+    Improve(NoteAssistAction.Improve, "Improve writing"),
+    FixGrammar(NoteAssistAction.FixGrammar, "Fix spelling and grammar"),
+    Shorten(NoteAssistAction.Shorten, "Make shorter"),
+    Expand(NoteAssistAction.Expand, "Make longer"),
+    Summarize(NoteAssistAction.Summarize, "Summarise"),
+    Continue(NoteAssistAction.Continue, "Continue writing"),
+    Translate(NoteAssistAction.Translate, "Translate"),
+    Custom(NoteAssistAction.Custom, "Custom instruction"),
+}
 
 /** Pure helpers of the notes feature (unit tested). */
 object NotesLogic {
-    const val UNTITLED = "Untitled note"
+    /** How an empty title is shown (rule 2). */
+    const val UNTITLED = "Untitled"
 
-    /** The `data` the server stores for a note's text. */
-    fun contentData(markdown: String): JsonObject = JsonObject(mapOf("content" to JsonObject(mapOf("md" to JsonPrimitive(markdown)))))
-
-    /** `data.content.md`, or "" (no data, `{}`, a non-string). */
-    fun markdownOf(data: JsonElement?): String = data.path("content", "md").str ?: ""
+    /** `q` needs 2–200 characters after trimming. */
+    const val MIN_QUERY = 2
 
     fun titleOf(title: String?): String = title?.trim().takeUnless { it.isNullOrEmpty() } ?: UNTITLED
 
-    /**
-     * Server timestamps to epoch seconds. Notes use nanoseconds; the same helper accepts milliseconds and seconds so
-     * a mixed backend can't produce dates in the year 50000.
-     */
-    fun seconds(value: Long): Long =
-        when {
-            value > 100_000_000_000_000_000L -> value / 1_000_000_000
-            value > 100_000_000_000_000L -> value / 1_000_000
-            value > 100_000_000_000L -> value / 1000
-            else -> value
-        }
+    /** Whether [query] can be sent as `q` (shorter is a 400). */
+    fun searchable(query: String): Boolean = query.trim().length >= MIN_QUERY
 
-    private val linkPattern = Regex("!?\\[([^\\]]*)\\]\\([^)]*\\)")
-    private val linePrefix = Regex("^\\s{0,3}(#{1,6}\\s+|>\\s?|[-*+]\\s+(\\[[ xX]\\]\\s+)?|\\d+[.)]\\s+)")
-    private val marks = Regex("[*_`~]+")
-    private val spaces = Regex("\\s+")
+    fun canWrite(access: MyAccess): Boolean = access == MyAccess.Write || access == MyAccess.Owner
 
-    /** A one-line plain-text preview of a note's markdown (links keep their text, markup is dropped). */
-    fun preview(
-        markdown: String,
-        max: Int = 160,
-    ): String {
-        val text =
-            markdown
-                .lineSequence()
-                .map { it.replace(linePrefix, "") }
-                .filterNot { it.trim().startsWith("```") }
-                .joinToString(" ")
-                .replace(linkPattern, "$1")
-                .replace(marks, "")
-                .replace(spaces, " ")
-                .trim()
-        return if (text.length <= max) text else text.take(max - 1).trimEnd() + "…"
-    }
+    fun isOwner(access: MyAccess): Boolean = access == MyAccess.Owner
 
     /** Notes grouped by when they were last edited (newest first within each group, as the server sorts). */
     fun groupByDay(
-        notes: List<Note>,
+        notes: List<NoteSummary>,
         nowMs: Double = Date.now(),
-    ): List<NoteGroupSection> {
-        val out = LinkedHashMap<String, MutableList<Note>>()
-        for (n in notes) out.getOrPut(Format.dayBucket(seconds(n.updatedAt), nowMs)) { mutableListOf() } += n
-        return out.map { (label, list) -> NoteGroupSection(label, list) }
+    ): List<NoteDaySection> {
+        val out = LinkedHashMap<String, MutableList<NoteSummary>>()
+        for (n in notes) out.getOrPut(Format.dayBucket(Format.epochSeconds(n.updatedAt), nowMs)) { mutableListOf() } += n
+        return out.map { (label, list) -> NoteDaySection(label, list) }
     }
 
-    /** The list without the notes already shown as pinned. */
-    fun withoutPinned(
-        notes: List<Note>,
-        pinned: List<Note>,
-    ): List<Note> {
-        val ids = pinned.mapTo(HashSet()) { it.id }
-        return notes.filterNot { it.id in ids }
+    /** Append [more] to [rows], dropping ids already shown (a note edited between two pages moves up). */
+    fun appendPage(
+        rows: List<NoteSummary>,
+        more: List<NoteSummary>,
+    ): List<NoteSummary> {
+        val seen = rows.mapTo(HashSet()) { it.id }
+        return rows + more.filterNot { it.id in seen }
     }
 
     // ---- access ------------------------------------------------------------------------------------------------
 
-    /** Grants to the dialog's model. A write grant alone can't open a note, so any write grant counts as "can edit". */
-    fun accessOf(grants: List<AccessGrant>): AccessState {
-        var everyone: AccessLevel? = null
-        val entries = LinkedHashMap<Pair<String, String>, AccessLevel>()
-        for (g in grants) {
-            val level = if (g.permission == "write") AccessLevel.Write else AccessLevel.Read
-            if (g.principalType == "user" && g.principalId == "*") {
-                everyone = maxOf(everyone ?: level, level)
-            } else if (g.principalType == "user" || g.principalType == "group") {
-                val key = g.principalType to g.principalId
-                entries[key] = maxOf(entries[key] ?: level, level)
+    /** The note's access to the dialog's model; names come from each grant's read-only `principal`. */
+    fun shareOf(access: AccessControl?): ShareState {
+        if (access == null) return ShareState()
+        val entries =
+            access.grants.map { g ->
+                val p = g.principal
+                val name = p.string("name") ?: if (g.principalType == "group") "Unknown group" else "Unknown person"
+                val sub =
+                    if (g.principalType == "group") {
+                        groupSub(p?.get("memberCount")?.let { (it as? JsonPrimitive)?.intOrNull })
+                    } else {
+                        p.string("email") ?: ""
+                    }
+                ShareEntry(g.principalType, g.principalId, name, sub, g.level)
             }
-        }
-        return AccessState(everyone, entries.map { (k, level) -> AccessEntry(k.first, k.second, level) })
+        return ShareState(access.everyone, entries)
     }
 
-    /** The dialog's model to grants: "can edit" is a read grant plus a write grant. */
-    fun grantsOf(state: AccessState): List<AccessGrant> {
-        fun forPrincipal(
-            type: String,
-            id: String,
-            level: AccessLevel,
-        ) = listOfNotNull(
-            AccessGrant(principalType = type, principalId = id, permission = "read"),
-            if (level == AccessLevel.Write) AccessGrant(principalType = type, principalId = id, permission = "write") else null,
-        )
-        val out = mutableListOf<AccessGrant>()
-        state.everyone?.let { out += forPrincipal("user", "*", it) }
-        for (e in state.entries) out += forPrincipal(e.type, e.id, e.level)
-        return out
-    }
+    /** The dialog's model to the `access` the server stores. */
+    fun accessOf(state: ShareState): AccessControl =
+        AccessControl(state.everyone, state.entries.map { AccessGrant(principalType = it.type, principalId = it.id, level = it.level) })
 
     /** Add [entry] (or change its level when the principal is already in the list). */
     fun withEntry(
-        state: AccessState,
-        entry: AccessEntry,
-    ): AccessState {
-        val existing = state.entries.indexOfFirst { it.type == entry.type && it.id == entry.id }
-        val entries = if (existing >= 0) state.entries.toMutableList().also { it[existing] = entry } else state.entries + entry
+        state: ShareState,
+        entry: ShareEntry,
+    ): ShareState {
+        val i = state.entries.indexOfFirst { it.type == entry.type && it.id == entry.id }
+        val entries = if (i >= 0) state.entries.toMutableList().also { it[i] = entry } else state.entries + entry
         return state.copy(entries = entries)
     }
 
     fun withoutEntry(
-        state: AccessState,
+        state: ShareState,
         type: String,
         id: String,
-    ): AccessState = state.copy(entries = state.entries.filterNot { it.type == type && it.id == id })
+    ): ShareState = state.copy(entries = state.entries.filterNot { it.type == type && it.id == id })
 
-    /** A short summary for the editor's header: "Private", "Shared with 3", "Everyone can read". */
-    fun accessSummary(grants: List<AccessGrant>): String {
-        val s = accessOf(grants)
-        return when {
-            s.everyone == AccessLevel.Write -> "Everyone can edit"
-            s.everyone == AccessLevel.Read -> "Everyone can read"
-            s.entries.isEmpty() -> "Private"
-            else -> "Shared with ${s.entries.size}"
+    /** A short summary for the editor's header and list rows: "Private", "Shared with 3", "Everyone can read". */
+    fun accessSummary(
+        everyone: EveryoneAccess,
+        grants: Int?,
+        shared: Boolean,
+    ): String =
+        when {
+            everyone == EveryoneAccess.Write -> "Everyone can edit"
+            everyone == EveryoneAccess.Read -> "Everyone can read"
+            grants != null && grants > 0 -> if (grants == 1) "Shared with 1" else "Shared with $grants"
+            shared -> "Shared"
+            else -> "Private"
         }
-    }
 
-    // ---- collaboration -----------------------------------------------------------------------------------------
-
-    /** The Yjs document id of a note. */
-    fun documentId(noteId: String): String = "note:$noteId"
+    fun groupSub(members: Int?): String =
+        when (members) {
+            null -> "Group"
+            1 -> "Group · 1 member"
+            else -> "Group · $members members"
+        }
 
     /**
-     * The Yjs client id that writes a note's initial text. Every tab that finds the shared document empty seeds it
-     * with the same text under the same client id, so the seeds are identical and merge into one copy instead of
-     * duplicating the text. (FNV-1a over the text; never 0.)
+     * Field problems of a refused access change (permissions.md §4.3: `access.everyone`, `access.grants[i]`, code
+     * `not_allowed` or `not_found`), as messages by grant index; `-1` is `everyone`.
      */
-    fun seedClientId(markdown: String): Int {
-        var h = 0x811c9dc5.toInt()
-        for (c in markdown) {
-            h = h xor c.code
-            h *= 0x01000193
+    fun shareErrors(problem: ApiProblem): Map<Int, String> {
+        val out = LinkedHashMap<Int, String>()
+        val grant = Regex("^access\\.grants\\[(\\d+)\\]")
+        for (e in problem.errors) {
+            val index =
+                when {
+                    e.field == "access.everyone" -> {
+                        -1
+                    }
+
+                    else -> {
+                        grant
+                            .find(e.field)
+                            ?.groupValues
+                            ?.get(1)
+                            ?.toIntOrNull() ?: continue
+                    }
+                }
+            out[index] =
+                when (e.code) {
+                    "not_allowed" -> {
+                        if (index <
+                            0
+                        ) {
+                            "Your account can't share notes with everyone."
+                        } else {
+                            "Your account can't share with them."
+                        }
+                    }
+
+                    "not_found" -> {
+                        "This person or group no longer exists."
+                    }
+
+                    else -> {
+                        e.message
+                    }
+                }
         }
-        val positive = h and 0x3fffffff
-        return if (positive == 0) 1 else positive
+        return out
     }
 
-    /** The smallest change that turns [old] into [new]: replace `[from, from + remove)` with [insert]. */
-    data class TextChange(
-        val from: Int,
-        val remove: Int,
-        val insert: String,
-    )
+    // ---- live session ------------------------------------------------------------------------------------------
 
-    fun diff(
-        old: String,
-        new: String,
-    ): TextChange? {
-        if (old == new) return null
-        var start = 0
-        val max = minOf(old.length, new.length)
-        while (start < max && old[start] == new[start]) start++
-        var endOld = old.length
-        var endNew = new.length
-        while (endOld > start && endNew > start && old[endOld - 1] == new[endNew - 1]) {
-            endOld--
-            endNew--
-        }
-        return TextChange(start, endOld - start, new.substring(start, endNew))
-    }
+    /** The topic of a note on the realtime socket. */
+    fun topic(noteId: String): String = "note:$noteId"
 
-    /**
-     * Whether a note event's text (an edit made outside the live session, e.g. by a tool) should be written into the
-     * shared document by this tab: only by a tab that may write, is the session's leader (so one tab applies it), and
-     * hasn't seen document traffic for [quietMs] (a save of the live text itself arrives a moment after the edit).
-     */
-    fun shouldApplyExternal(
-        incoming: String,
-        current: String,
-        msSinceLastUpdate: Double,
-        leader: Boolean,
+    /** What the save indicator shows. */
+    fun saveState(
+        gone: Boolean,
         canWrite: Boolean,
-        quietMs: Double = 2500.0,
-    ): Boolean = canWrite && leader && incoming != current && msSinceLastUpdate >= quietMs
+        joined: Boolean,
+        /** Synced over HTTP while the socket can't be used. */
+        httpSynced: Boolean,
+        socketDown: Boolean,
+        unsaved: Boolean,
+        failed: Boolean,
+        /** The browser says it is offline (`navigator.onLine`): changes wait here whatever the socket thinks. */
+        browserOffline: Boolean = false,
+    ): SaveState =
+        when {
+            gone -> {
+                SaveState.Gone
+            }
 
-    /** The tab that applies outside edits: the one with the smallest socket id in the document's room. */
-    fun isLeader(
-        mySid: String?,
-        sessions: List<String>,
-    ): Boolean = mySid != null && (sessions.isEmpty() || sessions.minOrNull() == mySid)
+            browserOffline -> {
+                SaveState.Offline
+            }
+
+            !canWrite -> {
+                if (joined) {
+                    SaveState.ReadOnly
+                } else if (socketDown) {
+                    SaveState.Offline
+                } else {
+                    SaveState.Connecting
+                }
+            }
+
+            failed -> {
+                SaveState.Failed
+            }
+
+            joined || httpSynced -> {
+                if (unsaved) SaveState.Saving else SaveState.Saved
+            }
+
+            socketDown || unsaved -> {
+                SaveState.Offline
+            }
+
+            else -> {
+                SaveState.Connecting
+            }
+        }
+
+    /** A `ref` for a sent update (1–64 visible ASCII characters, echoed in `yjs.saved` / `yjs.error`). */
+    fun ref(n: Int): String = "c-$n"
 
     /** Cursor colours for people in a note (readable on the dark theme), picked by user id. */
     val cursorColors = listOf("#46c7dc", "#e0b04a", "#4cc38a", "#ef6b6b", "#b48cf2", "#f08fc0", "#6aa8f0", "#f0a060")
@@ -251,12 +304,116 @@ object NotesLogic {
         return cursorColors[h % cursorColors.size]
     }
 
-    /** A file name for "Download": the title without characters file systems reject. */
+    /** The people in a note from awareness states: one per user (several tabs show once), sorted by name. */
+    fun peersOf(
+        states: List<NotePeer>,
+        ownClientId: Double,
+    ): List<NotePeer> =
+        states
+            .filter { it.clientId != ownClientId }
+            .distinctBy { it.userId.ifEmpty { "c${it.clientId}" } }
+            .sortedBy { it.name.lowercase() }
+
+    /** Names of users who left: in [before] but with no client left in [after]. */
+    fun leftNames(
+        before: List<NotePeer>,
+        after: List<NotePeer>,
+    ): List<String> {
+        val still = after.mapTo(HashSet()) { it.userId }
+        return before.filter { it.userId !in still }.map { it.name }
+    }
+
+    // ---- bytes -------------------------------------------------------------------------------------------------
+
+    /** Standard base64 with padding (RFC 4648 §4): every Yjs payload in socket frames. */
+    fun toBase64(bytes: ByteArray): String = Base64.Default.encode(bytes)
+
+    fun fromBase64(text: String): ByteArray = Base64.Default.decode(text)
+
+    /** base64url without padding: the `stateVector` query parameter. */
+    fun toBase64Url(bytes: ByteArray): String = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT).encode(bytes)
+
+    /** The empty Yjs update (`0x00 0x00`: no structs, no deletes), `AAA=` in base64. */
+    fun isEmptyUpdate(bytes: ByteArray): Boolean = bytes.size == 2 && bytes[0] == 0.toByte() && bytes[1] == 0.toByte()
+
+    // ---- AI help -----------------------------------------------------------------------------------------------
+
+    /** Why the AI help request can't be sent yet, or null. */
+    fun assistProblem(
+        choice: AssistChoice,
+        instruction: String,
+        language: String,
+    ): String? =
+        when {
+            choice == AssistChoice.Custom && instruction.isBlank() -> "Say what the model should do."
+            choice == AssistChoice.Translate && language.isBlank() -> "Name the language to translate into."
+            else -> null
+        }
+
+    /**
+     * The request body: `language` only with `translate` (anything else is refused), `instruction` trimmed or left
+     * out, `selection` left out when empty (the whole note), the model left to the server when null.
+     */
+    fun assistRequest(
+        choice: AssistChoice,
+        selection: String,
+        instruction: String,
+        language: String,
+        modelId: String?,
+    ): NoteAssistRequest =
+        NoteAssistRequest(
+            action = choice.action,
+            instruction = instruction.trim().takeIf { it.isNotEmpty() }?.take(2000),
+            selection = selection.takeIf { it.isNotEmpty() }?.take(20000),
+            language = if (choice == AssistChoice.Translate) language.trim().take(64) else null,
+            modelId = modelId,
+        )
+
+    /** Where an accepted suggestion goes: replace the range, or insert after it (`continue`, "Insert below"). */
+    fun insertion(
+        suggestion: String,
+        textBefore: String,
+        continuing: Boolean,
+    ): String =
+        when {
+            continuing || textBefore.isEmpty() -> suggestion
+            textBefore.endsWith("\n\n") -> suggestion
+            textBefore.endsWith("\n") -> "\n" + suggestion
+            else -> "\n\n" + suggestion
+        }
+
+    // ---- files -------------------------------------------------------------------------------------------------
+
+    /** The Markdown for an uploaded file (rule 24): an image, or a link for anything else. */
+    fun fileMarkdown(
+        name: String,
+        fileId: String,
+        mediaType: String,
+    ): String {
+        val url = "/api/v1/files/$fileId/content"
+        val label =
+            name
+                .replace(Regex("[\\[\\]]"), "")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+                .ifEmpty { "file" }
+        return if (mediaType.startsWith("image/")) "![$label]($url)" else "[$label]($url)"
+    }
+
+    /** A download name when the server sends none: the title with characters file systems reject replaced. */
     fun fileName(title: String): String =
         titleOf(title)
-            .replace(Regex("[\\\\/:*?\"<>|\\u0000-\\u001f]+"), " ")
-            .replace(spaces, " ")
-            .trim()
-            .take(120)
-            .ifEmpty { "note" } + ".md"
+            .replace(Regex("[^\\p{L}\\p{N} _-]+"), "_")
+            .take(100) + ".md"
+
+    private fun JsonObject?.string(key: String): String? = (this?.get(key) as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotEmpty() }
 }
+
+/** Someone else with the note open (from their awareness state). */
+data class NotePeer(
+    /** Yjs client ids are unsigned 32-bit: kept as a JS number (an Int would wrap). */
+    val clientId: Double,
+    val userId: String,
+    val name: String,
+    val color: String,
+)

@@ -15,9 +15,6 @@ import kotlin.js.Promise
 external interface NoteCodeEditorProps : Props {
     var session: CollabSession
 
-    /** [CollabState.generation]: the editor rebinds when the session replaces its document. */
-    var generation: Int
-
     /** Read-only for people without edit access. */
     var readOnly: Boolean
 
@@ -33,15 +30,18 @@ external interface NoteCodeEditorProps : Props {
 val NoteCodeEditor =
     FC<NoteCodeEditorProps>("NoteCodeEditor") { props ->
         val host = useRef<HTMLDivElement>(null)
-        useEffect(props.session, props.generation, props.readOnly) {
+        val viewRef = useRef<dynamic>(null)
+        useEffect(props.session, props.readOnly) {
             val cm = Lazy.codeMirror()
             val highlight = importLezerHighlight().await()
             val parent = host.current ?: return@useEffect
             val view = createView(cm, highlight, props.session, props.readOnly, parent)
+            viewRef.current = view
             props.onReady?.invoke(view)
             try {
                 kotlinx.coroutines.awaitCancellation()
             } finally {
+                viewRef.current = null
                 view.destroy()
             }
         }
@@ -49,6 +49,14 @@ val NoteCodeEditor =
             ref = host
             className = cx("notes-cm")
             asDynamic()["data-testid"] = "notes-editor"
+            // Focus leaving the editor: remember the selection before the click elsewhere collapses it.
+            onBlur = {
+                val v = viewRef.current
+                if (v != null) {
+                    val sel = v.state.selection.main
+                    props.session.rememberSelection(sel.from.unsafeCast<Int>(), sel.to.unsafeCast<Int>())
+                }
+            }
         }
     }
 

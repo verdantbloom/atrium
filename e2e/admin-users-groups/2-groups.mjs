@@ -1,219 +1,218 @@
-// Admin → Groups: list, create, rename, members, permissions, default permissions, delete.
-import { apiToken, api, axe, finish, launch, noSidewaysScroll, shots, signIn, sleep, waitFor } from '../lib.mjs';
-import { SHOTS, TAG, addUser, adminApi, dialog, dialogGone, expectNoText, expectText, expectToast, fill, press } from './helpers.js';
+// Admin › Groups on Atrium API v1: create with members and permissions, rename, permissions (and what everyone
+// already has), members one by one and in bulk, a stale edit (412), a SCIM group (managed elsewhere), the default
+// permissions with the built-in reset, delete.
+//
+//   node e2e/admin-users-groups/2-groups.mjs http://127.0.0.1:22460
+import { axe, finish, launch, noSidewaysScroll, seeder, shots, signIn, sleep, waitFor } from '../lib.mjs';
+import { SHOTS, click, confirm, expectText, expectToast, fill, gone } from './helpers.js';
 
 const s = await launch(process.argv[2], { tag: 'admin-groups', out: SHOTS });
 const { page } = s;
-const mail = (who) => `${who}-g${TAG}@atrium.test`;
-const gil = { name: `Gil ${TAG}`, email: mail('gil') };
-const hana = { name: `Hana ${TAG}`, email: mail('hana') };
-const GROUP = `Research ${TAG}`;
-let call;
-let originalDefaults;
-let groupId;
+const perm = (key) => `[data-perm="${key}"] button[role="switch"]`;
+const permOn = (key) => page.$eval(perm(key), (b) => b.getAttribute('aria-checked') === 'true');
+const memberRow = (email) => `[data-testid="aug-member-row"][data-email="${email}"]`;
 
-/** The switch of `section.key` inside the editor with test id `editor`. */
-const toggleSel = (editor, perm) => `[data-testid="${editor}"] [data-perm="${perm}"] [role="switch"]`;
-const isOn = (editor, perm) => page.$eval(toggleSel(editor, perm), (b) => b.getAttribute('aria-checked') === 'true');
-const effective = async (who) => api(s.BASE, await apiToken(s.BASE, { email: who.email, password: 'pass-1234' }), 'GET', '/api/v1/users/permissions');
+async function openGroup(id, tab = 'details') {
+  await s.goto(`/admin/groups?group=${id}&tab=${tab}`, { waitFor: '[data-testid="aug-group-title"]' });
+  await s.idle();
+}
 
 try {
-  await s.step('seed two people and remember the default permissions', async () => {
-    call = await adminApi(s.BASE);
-    gil.id = (await addUser(call, gil)).id;
-    hana.id = (await addUser(call, hana)).id;
-    originalDefaults = await call('GET', '/api/v1/users/default/permissions');
-  });
+  const seed = await seeder(s.BASE);
+  await seed.shareModels(['mock']);
+  const ann = await seed.user({ name: 'Ann Archer' });
+  const bob = await seed.user({ name: 'Bob Baker' });
+  const cyd = await seed.user({ name: 'Cyd Carter' });
+  const dee = await seed.user({ name: 'Dee Dalton' });
+  const eve = await seed.user({ name: 'Eve Evans' });
+  let research;
 
-  await s.step('sign in and open Admin → Groups', async () => {
-    await signIn(s);
+  await signIn(s);
+
+  await s.step('GROUP-1 create a group with two members and a permission', async () => {
     await s.goto('/admin/groups', { waitFor: '[data-testid="aug-groups"]' });
-    await page.waitForSelector('[data-testid="aug-defaults-open"]', { visible: true });
-    await expectText(s, /Default permissions/);
-    const existing = await call('GET', '/api/v1/groups/');
-    if (existing.length === 0) {
-      await expectText(s, /No groups yet/);
-      await shots(s, SHOTS, 'groups-empty');
-      await page.waitForSelector('[data-testid="aug-groups"]', { visible: true });
-      await axe(s, 'groups-empty');
+    await click(s, '[data-testid="aug-new-group"]');
+    await page.waitForSelector('[data-testid="aug-new-group-dialog"]', { visible: true });
+    await fill(s, 'aug-group-name', 'Research');
+    await fill(s, 'aug-group-description', 'Builds the knowledge bases');
+    for (const u of [ann, bob]) {
+      await fill(s, 'aug-group-members-search', u.name.split(' ')[0]);
+      await click(s, `[data-testid="aug-pick"][data-email="${u.email}"]`);
+    }
+    await waitFor(() => page.$eval('[data-testid="aug-picked"]', (p) => /Ann Archer/.test(p.innerText) && /Bob Baker/.test(p.innerText)), { what: 'two picked' });
+    await click(s, '[data-testid="aug-new-group-perms-toggle"]');
+    await page.waitForSelector(perm('workspace.knowledge'));
+    await page.$eval(perm('workspace.knowledge'), (b) => b.click());
+    await waitFor(() => permOn('workspace.knowledge'), { what: 'knowledge on' });
+    await click(s, '[data-testid="aug-new-group-submit"]');
+    await gone(s, '[data-testid="aug-new-group-dialog"]');
+    await expectToast(s, /Created Research/);
+    await page.waitForSelector('[data-testid="aug-member-list"]');
+    const groups = (await seed.call('GET', '/api/v1/groups?limit=50')).items;
+    research = groups.find((g) => g.name === 'Research');
+    if (!research || research.memberCount !== 2 || research.source !== 'manual' || research.version !== 1 || research.permissions['workspace.knowledge'] !== true) {
+      throw new Error(`created: ${JSON.stringify(research)}`);
     }
   });
 
-  await s.step('create a group (name required)', async () => {
-    await page.click('[data-testid="aug-new-group"]');
-    await dialog(s, 'aug-new-group-dialog');
-    await page.click('[data-testid="aug-new-group-submit"]');
-    await expectText(s, /Give the group a name\./);
-    await page.type('#aug-group-name', GROUP);
-    await page.type('#aug-group-description', 'People who try things first');
-    await shots(s, SHOTS, 'groups-new', {
+  await s.step('GROUP-2 a name that differs only in letter case is taken', async () => {
+    s.expectHttp(409, /^\/api\/v1\/groups$/, 'POST');
+    await s.goto('/admin/groups', { waitFor: '[data-testid="aug-groups"]' });
+    await click(s, '[data-testid="aug-new-group"]');
+    await fill(s, 'aug-group-name', 'research');
+    await click(s, '[data-testid="aug-new-group-submit"]');
+    await waitFor(() => page.$eval('[data-testid="aug-new-group-dialog"]', (d) => /already has this name/.test(d.innerText)), { what: 'name taken' });
+    await page.keyboard.press('Escape');
+    await gone(s, '[data-testid="aug-new-group-dialog"]');
+    await page.waitForSelector(`[data-testid="aug-group-row"][data-group-id="${research.id}"]`);
+    await shots(s, SHOTS, 'admin-users-groups-groups');
+    await axe(s, 'groups list');
+    await noSidewaysScroll(s, 'groups list');
+  });
+
+  await s.step('rename and describe the group', async () => {
+    await click(s, `[data-testid="aug-group-row"][data-group-id="${research.id}"]`);
+    await page.waitForSelector('[data-testid="aug-group-title"]');
+    await click(s, '#aug-group-tab-details');
+    await fill(s, 'aug-edit-group-name', 'Research team');
+    await click(s, '[data-testid="aug-group-save"]');
+    await expectToast(s, /Group saved/);
+    await waitFor(() => page.$eval('[data-testid="aug-group-title"]', (h) => h.textContent === 'Research team'), { what: 'renamed' });
+  });
+
+  await s.step('GROUP-5 a stale save is refused (412) and the latest version is shown', async () => {
+    s.expectHttp(412, new RegExp(`^/api/v1/groups/${research.id}$`), 'PATCH');
+    await fill(s, 'aug-edit-group-description', 'My edit');
+    const g = await seed.call('GET', `/api/v1/groups/${research.id}`);
+    await seed.call('PATCH', `/api/v1/groups/${research.id}`, { description: 'Their edit' }, undefined, { headers: { 'If-Match': `"${g.version}"` } });
+    await click(s, '[data-testid="aug-group-save"]');
+    await expectToast(s, /Someone else changed this group/);
+    await waitFor(async () => (await page.$eval('#aug-edit-group-description', (e) => e.value)) === 'Their edit', { what: 'latest shown' });
+  });
+
+  await s.step('GROUP-3 a permission given to the group lets members build models', async () => {
+    const before = await seed.call('POST', '/api/v1/models', { kind: 'custom', id: `helper-${Date.now()}`, name: 'Helper', baseModelId: 'mock' }, ann).then(() => 'ok', (e) => e.code);
+    if (before !== 'permission_denied') throw new Error(`before: ${before}`);
+    await click(s, '#aug-group-tab-permissions');
+    await page.waitForSelector('[data-testid="aug-group-perms"]');
+    // keys the defaults already grant are marked
+    await waitFor(() => page.$eval('[data-perm="chat.share"]', (el) => /Everyone has this/.test(el.innerText)), { what: 'Everyone has this' });
+    await page.$eval(perm('workspace.models'), (b) => b.click());
+    await waitFor(() => permOn('workspace.models'), { what: 'models on' });
+    await shots(s, SHOTS, 'admin-users-groups-group-permissions', {
       prepare: async () => {
-        if (await page.$('[data-testid="aug-new-group-dialog"]')) return;
-        await page.waitForSelector('[data-testid="aug-new-group"]', { visible: true });
-        await page.click('[data-testid="aug-new-group"]');
-        await dialog(s, 'aug-new-group-dialog');
-        await page.type('#aug-group-name', GROUP);
-        await page.type('#aug-group-description', 'People who try things first');
+        await page.waitForSelector('[data-testid="aug-group-perms"]');
       },
     });
-    if (!(await page.$('[data-testid="aug-new-group-dialog"]'))) {
-      await page.waitForSelector('[data-testid="aug-new-group"]', { visible: true });
-      await page.click('[data-testid="aug-new-group"]');
-      await dialog(s, 'aug-new-group-dialog');
-      await page.type('#aug-group-name', GROUP);
-      await page.type('#aug-group-description', 'People who try things first');
-    }
-    await axe(s, 'groups-new');
-    await page.click('[data-testid="aug-new-group-submit"]');
-    await dialogGone(s, 'aug-new-group-dialog');
-    await expectToast(s, new RegExp(`Created ${GROUP}`));
-    // lands on the new group's members
-    await waitFor(() => new URL(page.url()).searchParams.get('tab') === 'members', { what: 'members tab' });
-    groupId = new URL(page.url()).searchParams.get('group');
-    const g = (await call('GET', '/api/v1/groups/')).find((x) => x.id === groupId);
-    if (!g || g.name !== GROUP || g.description !== 'People who try things first') throw new Error(`created: ${JSON.stringify(g)}`);
-  });
-
-  const membersView = async () => {
-    await page.waitForSelector('[data-testid="aug-group-title"]', { visible: true });
-    if ((await page.$eval('#aug-members-search', (e) => e.value).catch(() => null)) === null) {
-      await page.click('#aug-group-tab-members');
-    }
-    await page.waitForSelector('#aug-members-search', { visible: true });
-    if ((await page.$eval('#aug-members-search', (e) => e.value)) !== TAG) await fill(s, '#aug-members-search', TAG);
-    await waitFor(async () => (await page.$$('[data-testid="aug-member-row"]')).length >= 2, { what: 'member rows' });
-    await s.idle(300);
-  };
-  const memberSwitch = (email) => `[data-testid="aug-member-row"][data-email="${email}"] [role="switch"]`;
-
-  await s.step('add and remove members', async () => {
-    await membersView();
-    await page.click(memberSwitch(gil.email));
-    await waitFor(async () => (await page.$eval(memberSwitch(gil.email), (b) => b.getAttribute('aria-checked'))) === 'true', { what: 'gil on' });
-    await page.click(memberSwitch(hana.email));
-    await waitFor(async () => (await page.$eval(memberSwitch(hana.email), (b) => b.getAttribute('aria-checked'))) === 'true', { what: 'hana on' });
-    await expectText(s, /2 people in this group/);
-    await waitFor(async () => (await call('GET', '/api/v1/groups/')).find((x) => x.id === groupId)?.member_count === 2, { what: 'server: 2 members' });
-    await page.click(memberSwitch(hana.email));
-    await expectText(s, /1 person in this group/);
-    await waitFor(async () => (await call('GET', '/api/v1/groups/')).find((x) => x.id === groupId)?.member_count === 1, { what: 'server: 1 member' });
-    // members come first once the list reloads
-    await page.reload({ waitUntil: 'domcontentloaded' });
-    await membersView();
-    const first = await page.$eval('[data-testid="aug-member-row"]', (r) => r.getAttribute('data-email'));
-    if (first !== gil.email) throw new Error(`first row ${first}`);
-    await shots(s, SHOTS, 'group-members', { prepare: membersView });
-    await membersView();
-    await axe(s, 'group-members');
-    await noSidewaysScroll(s, 'group-members');
-  });
-
-  await s.step('rename the group and change its description', async () => {
-    await page.click('#aug-group-tab-details');
-    await page.waitForSelector('#aug-edit-group-name', { visible: true });
-    await fill(s, '#aug-edit-group-name', `${GROUP} lab`);
-    await fill(s, '#aug-edit-group-description', 'Early access to new things');
-    await page.click('[data-testid="aug-group-save"]');
-    await expectToast(s, /Group saved/);
-    await waitFor(async () => (await page.$eval('[data-testid="aug-group-title"]', (e) => e.textContent)) === `${GROUP} lab`, { what: 'title' });
-    const g = (await call('GET', '/api/v1/groups/')).find((x) => x.id === groupId);
-    if (g.name !== `${GROUP} lab` || g.description !== 'Early access to new things') throw new Error(`renamed: ${JSON.stringify(g)}`);
-    const open = async () => {
-      await page.waitForSelector('[data-testid="aug-group-title"]', { visible: true });
-      if (!(await page.$('#aug-edit-group-name'))) await page.click('#aug-group-tab-details');
-      await page.waitForSelector('#aug-edit-group-name', { visible: true });
-    };
-    await shots(s, SHOTS, 'group-details', { prepare: open });
-    await open();
-    await axe(s, 'group-details');
-  });
-
-  await s.step("group permissions add to the members' rights", async () => {
-    const open = async () => {
-      await page.waitForSelector('[data-testid="aug-group-title"]', { visible: true });
-      if (!(await page.$('[data-testid="aug-group-perms"]'))) await page.click('#aug-group-tab-permissions');
-      await page.waitForSelector('[data-testid="aug-group-perms"]', { visible: true });
-    };
-    await open();
-    if (await isOn('aug-group-perms', 'workspace.models')) throw new Error('new group already grants models');
-    // switches everyone has are marked
-    await page.waitForSelector('[data-testid="aug-group-perms"] [data-perm="chat.delete"] .admin-users-groups-perm-note');
-    await page.click(toggleSel('aug-group-perms', 'workspace.models'));
-    await page.click(toggleSel('aug-group-perms', 'workspace.prompts'));
-    await expectText(s, /Unsaved changes/);
-    // discard brings the saved state back
-    await page.click('[data-testid="aug-discard"]');
-    await expectNoText(s, /Unsaved changes/);
-    if (await isOn('aug-group-perms', 'workspace.models')) throw new Error('discard kept the change');
-    await page.click(toggleSel('aug-group-perms', 'workspace.models'));
-    await page.focus(toggleSel('aug-group-perms', 'workspace.knowledge'));
-    await page.keyboard.press('Space');
-    await waitFor(() => isOn('aug-group-perms', 'workspace.knowledge'), { what: 'keyboard toggle' });
-    await press(s, '[data-testid="aug-save"]');
+    // the screenshots reloaded the page: switch it on again and save
+    if (!(await permOn('workspace.models'))) await page.$eval(perm('workspace.models'), (b) => b.click());
+    await axe(s, 'group permissions');
+    await click(s, '[data-testid="aug-save"]');
     await expectToast(s, /Permissions saved/);
-    const g = (await call('GET', '/api/v1/groups/')).find((x) => x.id === groupId);
-    if (g.permissions?.workspace?.models !== true || g.permissions?.workspace?.knowledge !== true || g.permissions?.workspace?.prompts !== false) {
-      throw new Error(`group permissions: ${JSON.stringify(g.permissions?.workspace)}`);
-    }
-    if ((await effective(gil)).workspace.models !== true) throw new Error('member did not get workspace.models');
-    if ((await effective(hana)).workspace.models === true && originalDefaults.workspace.models !== true) throw new Error('non-member got workspace.models');
-    await shots(s, SHOTS, 'group-permissions', { prepare: open });
-    await open();
-    await axe(s, 'group-permissions');
-    await noSidewaysScroll(s, 'group-permissions');
+    const g = await seed.call('GET', `/api/v1/groups/${research.id}`);
+    if (g.permissions['workspace.models'] !== true || g.permissions['workspace.knowledge'] !== true) throw new Error(`perms ${JSON.stringify(g.permissions)}`);
+    await waitFor(
+      () => seed.call('POST', '/api/v1/models', { kind: 'custom', id: `helper-${Date.now()}`, name: 'Helper', baseModelId: 'mock' }, ann).then(() => true, () => false),
+      { timeout: 65000, interval: 1000, what: 'member can build a model' },
+    );
   });
 
-  await s.step('default permissions for everyone', async () => {
-    const open = async () => {
-      if (!(await page.$('[data-testid="aug-defaults-editor"]'))) await s.goto('/admin/groups?group=default');
-      await page.waitForSelector('[data-testid="aug-defaults-editor"]', { visible: true });
-    };
+  await s.step('GROUP-6 members: switch someone on and off', async () => {
+    await click(s, '#aug-group-tab-members');
+    await page.waitForSelector(memberRow(cyd.email));
+    await page.$eval(`${memberRow(cyd.email)} button[role="switch"]`, (b) => b.click());
+    await waitFor(() => page.$eval(memberRow(cyd.email), (r) => r.dataset.member === 'true'), { what: 'cyd in' });
+    await waitFor(async () => (await seed.call('GET', `/api/v1/groups/${research.id}`)).memberCount === 3, { what: '3 members' });
+    await page.$eval(`${memberRow(cyd.email)} button[role="switch"]`, (b) => b.click());
+    await waitFor(async () => (await seed.call('GET', `/api/v1/groups/${research.id}`)).memberCount === 2, { what: '2 members' });
+  });
+
+  await s.step('GROUP-9 everyone is listed, members first', async () => {
+    await s.goto(`/admin/groups?group=${research.id}&tab=members`, { waitFor: '[data-testid="aug-member-list"]' });
+    const flags = await page.$$eval('[data-testid="aug-member-row"]', (rs) => rs.map((r) => r.dataset.member));
+    const firstOut = flags.indexOf('false');
+    if (flags.slice(0, 2).some((f) => f !== 'true') || flags.slice(firstOut).includes('true')) throw new Error(`order ${flags}`);
+  });
+
+  await s.step('GROUP-7 add several people at once', async () => {
+    for (const u of [dee, eve]) await page.$eval(`${memberRow(u.email)} input[type="checkbox"]`, (c) => c.click());
+    await page.waitForSelector('[data-testid="aug-bulk"]');
+    await click(s, '[data-testid="aug-bulk-add"]');
+    await expectToast(s, /Added 2 people/);
+    await waitFor(async () => (await seed.call('GET', `/api/v1/groups/${research.id}`)).memberCount === 4, { what: '4 members' });
+    await expectText(s, /4 people in this group/);
+    await shots(s, SHOTS, 'admin-users-groups-group-members');
+    await axe(s, 'group members');
+    await noSidewaysScroll(s, 'group members');
+  });
+
+  await s.step('GROUP-8 a SCIM group: name and members belong to the provider, permissions stay editable', async () => {
+    await seed.settings('scim', { enabled: true });
+    const tok = await seed.call('POST', '/api/v1/admin/scim-tokens', { name: 'IdP' });
+    const r = await fetch(`${s.BASE}/scim/v2/Groups`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tok.secret}`, 'Content-Type': 'application/scim+json' },
+      body: JSON.stringify({ schemas: ['urn:ietf:params:scim:schemas:core:2.0:Group'], displayName: 'Sales (IdP)', members: [] }),
+    });
+    if (r.status !== 201) throw new Error(`SCIM group: ${r.status} ${await r.text()}`);
+    const scimGroup = (await seed.call('GET', '/api/v1/groups?limit=50')).items.find((g) => g.name === 'Sales (IdP)');
+    await openGroup(scimGroup.id);
+    await expectText(s, /kept in step by SCIM/);
+    if (!(await page.$eval('#aug-edit-group-name', (e) => e.disabled))) throw new Error('name is editable');
+    await click(s, '#aug-group-tab-members');
+    await page.waitForSelector('[data-testid="aug-member-list"]');
+    const toggles = await page.$$eval('[data-testid="aug-member-row"] button[role="switch"]', (bs) => bs.every((b) => b.getAttribute('aria-disabled') === 'true'));
+    if (!toggles) throw new Error('member switches are enabled');
+    await click(s, '#aug-group-tab-permissions');
+    await page.$eval(perm('workspace.prompts'), (b) => b.click());
+    await click(s, '[data-testid="aug-save"]');
+    await expectToast(s, /Permissions saved/);
+  });
+
+  await s.step('GROUP-12 default permissions: switch one off for everyone', async () => {
     await s.goto('/admin/groups', { waitFor: '[data-testid="aug-defaults-open"]' });
-    await expectText(s, new RegExp(`${GROUP} lab`));
-    await expectText(s, /1 member/);
-    await shots(s, SHOTS, 'groups-list');
-    await page.waitForSelector('[data-testid="aug-defaults-open"]', { visible: true });
-    await axe(s, 'groups-list');
-    await noSidewaysScroll(s, 'groups-list');
-    await page.click('[data-testid="aug-defaults-open"]');
-    await open();
-    await expectText(s, /Admins can always do everything/);
-    const before = await isOn('aug-defaults-editor', 'chat.delete');
-    if (before !== originalDefaults.chat.delete) throw new Error('editor does not show the stored value');
-    await page.click(toggleSel('aug-defaults-editor', 'chat.delete'));
-    await press(s, '[data-testid="aug-save"]');
+    await click(s, '[data-testid="aug-defaults-open"]');
+    await page.waitForSelector('[data-testid="aug-defaults-editor"]');
+    await expectText(s, /of \d+ on/);
+    await page.$eval(perm('chat.temporary'), (b) => b.click());
+    await waitFor(async () => !(await permOn('chat.temporary')), { what: 'temporary off' });
+    await click(s, '[data-testid="aug-save"]');
     await expectToast(s, /Default permissions saved/);
-    const after = await call('GET', '/api/v1/users/default/permissions');
-    if (after.chat.delete !== !before) throw new Error('chat.delete not saved');
-    if ((await effective(hana)).chat.delete !== !before) throw new Error('a user without groups did not follow the default');
-    // "All off" for a section, then the built-in defaults, then save
-    const featuresAllOff = '[data-section="features"] .admin-users-groups-perm-head .ui-btn:last-of-type';
-    await page.click(featuresAllOff);
-    if (await isOn('aug-defaults-editor', 'features.notes')) throw new Error('all off left notes on');
-    await page.click('[data-testid="aug-defaults-builtin"]');
-    const builtin = await call('GET', '/api/v1/users/default/permissions/defaults');
-    await waitFor(async () => (await isOn('aug-defaults-editor', 'features.notes')) === builtin.features.notes, { what: 'built-in values' });
-    await shots(s, SHOTS, 'defaults', { prepare: open });
-    await open();
-    await axe(s, 'defaults');
-    await noSidewaysScroll(s, 'defaults');
+    await waitFor(async () => (await seed.call('GET', '/api/v1/me', undefined, cyd)).permissions['chat.temporary'] === false, { what: '/me shows it off' });
+    await shots(s, SHOTS, 'admin-users-groups-defaults');
+    await axe(s, 'default permissions');
   });
 
-  await s.step('delete the group', async () => {
-    await s.goto(`/admin/groups?group=${groupId}`, { waitFor: '[data-testid="aug-group-title"]' });
-    await page.click('#aug-group-tab-details');
-    await page.click('[data-testid="aug-group-delete"]');
-    await page.waitForSelector('[role="dialog"]', { visible: true });
-    await expectText(s, new RegExp(`Delete ${GROUP} lab\\?`));
-    await press(s, '[role="dialog"] .ui-btn--danger');
-    await expectToast(s, new RegExp(`Deleted ${GROUP} lab`));
-    await page.waitForSelector('[data-testid="aug-defaults-open"]', { visible: true });
-    if ((await call('GET', '/api/v1/groups/')).some((x) => x.id === groupId)) throw new Error('group still exists');
-    if ((await effective(gil)).workspace.models === true && originalDefaults.workspace.models !== true) throw new Error('ex-member kept workspace.models');
+  await s.step('GROUP-11 back to the built-in defaults', async () => {
+    await page.waitForSelector('[data-testid="aug-defaults-builtin"]');
+    await click(s, '[data-testid="aug-defaults-builtin"]');
+    await waitFor(() => permOn('chat.temporary'), { what: 'built-in loaded' });
+    await click(s, '[data-testid="aug-save"]');
+    await expectToast(s, /Default permissions saved/);
+    const builtIn = (await seed.call('GET', '/api/v1/permissions/defaults?builtIn=true')).permissions;
+    const now = (await seed.call('GET', '/api/v1/permissions/defaults')).permissions;
+    const diff = Object.keys(builtIn).filter((k) => builtIn[k] !== now[k]);
+    if (diff.length) throw new Error(`differs from built-in: ${diff}`);
   });
-} catch (err) {
-  if (call && originalDefaults) await call('POST', '/api/v1/users/default/permissions', originalDefaults).catch(() => {});
-  await finish(s, err);
+
+  await s.step('GROUP-10 delete the group: its permissions go with it', async () => {
+    await openGroup(research.id);
+    await click(s, '[data-testid="aug-group-delete"]');
+    await confirm(s);
+    await expectToast(s, /Deleted Research team/);
+    await page.waitForSelector('[data-testid="aug-groups"]');
+    await gone(s, `[data-testid="aug-group-row"][data-group-id="${research.id}"]`);
+    const missing = await seed.call('GET', `/api/v1/groups/${research.id}`).then(() => false, (e) => e.status === 404);
+    if (!missing) throw new Error('group still there');
+  });
+
+  await s.step('a deleted group shows "doesn\'t exist"', async () => {
+    s.expectHttp(404, new RegExp(`^/api/v1/groups/${research.id}$`), 'GET');
+    await s.goto(`/admin/groups?group=${research.id}`);
+    await expectText(s, /This group doesn't exist/);
+    await sleep(200);
+  });
+} catch (e) {
+  await finish(s, e);
 }
-await call('POST', '/api/v1/users/default/permissions', originalDefaults);
 await finish(s);

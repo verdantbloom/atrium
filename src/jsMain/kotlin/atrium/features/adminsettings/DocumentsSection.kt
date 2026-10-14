@@ -1,291 +1,410 @@
 package atrium.features.adminsettings
 
-import atrium.core.api.ApiError
 import atrium.core.i18n.t
+import atrium.core.server.ApiProblem
+import atrium.core.server.Job
+import atrium.core.server.JobStatus
+import atrium.core.server.RetrievalCheckResult
+import atrium.core.server.Server
 import atrium.core.state.AppScope
 import atrium.core.ui.Button
 import atrium.core.ui.ButtonVariant
 import atrium.core.ui.ConfirmDialog
 import atrium.core.ui.IconName
+import atrium.core.ui.Notice
+import atrium.core.ui.NoticeKind
 import atrium.core.ui.SelectOption
-import atrium.core.ui.ToastKind
 import atrium.core.ui.cx
-import atrium.core.ui.toast
+import atrium.core.ui.role
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.intOrNull
 import react.FC
 import react.Props
 import react.dom.html.ReactHTML.div
+import react.dom.html.ReactHTML.li
+import react.dom.html.ReactHTML.span
+import react.dom.html.ReactHTML.ul
+import react.useEffect
 import react.useState
 
-// ---- embedding ----------------------------------------------------------------------------------------------------
+// Admin › Settings › Documents: the `retrieval` section (embedding, chunks, search, reranking, context) with its
+// check, reindexing every knowledge base, and the external vector stores (VectorConnections.kt).
 
-private val ENGINE = path("RAG_EMBEDDING_ENGINE")
-private val MODEL = path("RAG_EMBEDDING_MODEL")
+private fun emb(k: String) = path("embedding", k)
 
-val EMBEDDING_RULES =
+private fun chunk(k: String) = path("chunking", k)
+
+private fun search(k: String) = path("search", k)
+
+private fun rerank(k: String) = path("search", "reranker", k)
+
+val RETRIEVAL_RULES =
     listOf(
-        NumberRule(path("RAG_EMBEDDING_BATCH_SIZE"), "Batch size", min = 1.0),
-        NumberRule(path("RAG_EMBEDDING_CONCURRENT_REQUESTS"), "Parallel requests", min = 0.0),
+        NumberRule(emb("batchSize"), "Batch size", min = 1.0, max = 2048.0),
+        NumberRule(emb("concurrency"), "Parallel requests", min = 0.0, max = 64.0),
+        NumberRule(emb("dimensions"), "Dimensions", min = 1.0, empty = kotlinx.serialization.json.JsonNull),
+        NumberRule(chunk("chunkSize"), "Chunk size", min = 50.0, max = 20000.0),
+        NumberRule(chunk("chunkOverlap"), "Chunk overlap", min = 0.0),
+        NumberRule(search("topK"), "Results", min = 1.0, max = 100.0),
+        NumberRule(search("keywordWeight"), "Keyword weight", min = 0.0, max = 1.0, integer = false),
+        NumberRule(search("topKAfterRerank"), "Results after reranking", min = 1.0, max = 100.0),
+        NumberRule(search("relevanceThreshold"), "Minimum relevance", min = 0.0, max = 1.0, integer = false),
+        NumberRule(search("wholeDocumentMaxChars"), "Whole-document budget", min = 1.0),
     )
 
-fun checkEmbedding(d: JsonObject): FieldErrors =
+val RETRIEVAL_SECRETS =
+    listOf(
+        SecretRule(emb("apiKey"), listOf(emb("baseUrl"), emb("engine"))),
+        SecretRule(rerank("apiKey"), listOf(rerank("url"), rerank("engine"))),
+    )
+
+val EMBEDDING_ENGINES =
+    listOf(
+        SelectOption("local_onnx", "Built in (runs on the server)"),
+        SelectOption("openai", "OpenAI-compatible API"),
+        SelectOption("ollama", "Ollama"),
+        SelectOption("azure_openai", "Azure OpenAI"),
+    )
+
+/** Retrieval checks the server would refuse anyway, shown under the field before anything is sent. */
+fun checkRetrieval(d: JsonObject): FieldErrors =
     buildMap {
-        if (d.text(MODEL).isBlank()) put(pathKey(MODEL), "Enter the embedding model.")
-        val urlPath =
-            when (d.text(ENGINE)) {
-                "openai" -> path("openai_config", "url")
-                "ollama" -> path("ollama_config", "url")
-                "azure_openai" -> path("azure_openai_config", "url")
-                else -> null
-            }
-        if (urlPath != null) checkUrl(d.text(urlPath), optional = false)?.let { put(pathKey(urlPath), it) }
+        if (d.text(emb("model")).isBlank()) put(pathKey(emb("model")), "Enter the embedding model.")
+        if (d.text(emb("engine")) != "local_onnx") {
+            checkUrl(d.text(emb("baseUrl")), optional = false)?.let { put(pathKey(emb("baseUrl")), it) }
+        }
+        checkOverlap(d.text(chunk("chunkSize")), d.text(chunk("chunkOverlap")))?.let { put(pathKey(chunk("chunkOverlap")), it) }
+        val template = d.text(path("contextTemplate"))
+        if (template.isNotBlank() && "{{SOURCES}}" !in template && "{{CONTEXT}}" !in template) {
+            put("contextTemplate", "Include {{SOURCES}} where the found text goes.")
+        }
+        if (d.flag(search("hybrid")) && d.text(rerank("engine")) == "external") {
+            checkUrl(d.text(rerank("url")), optional = false)?.let { put(pathKey(rerank("url")), it) }
+        }
     }
 
-/** Drop the response-only `status` flag. */
-fun withoutStatus(o: JsonObject): JsonObject = JsonObject(o - "status")
+/** The lines of a retrieval check (embedding, reranker, vector store). */
+fun retrievalCheckLines(r: RetrievalCheckResult): List<CheckLine> =
+    listOf(
+        CheckLine(
+            "Embedding model",
+            r.embedding.ok,
+            checkText(r.embedding.ok, r.embedding.latencyMs, r.embedding.error?.message()) +
+                (r.embedding.dimensions?.let { " ($it dimensions)" } ?: ""),
+        ),
+        CheckLine("Reranker", r.reranker?.ok, checkText(r.reranker?.ok, r.reranker?.latencyMs, r.reranker?.error?.message())),
+        CheckLine("Vector store", r.vectorStore.ok, checkText(r.vectorStore.ok, r.vectorStore.latencyMs, r.vectorStore.error?.message())),
+    )
 
-private val EmbeddingForm =
-    FC<Props>("AdminSettingsEmbedding") {
-        val form = useConfigForm("embedding", EMBEDDING_RULES, prepare = ::withoutStatus) { AdminSettingsApi.embedding() }
-        val engine = form.text(ENGINE)
+external interface KnobFormProps : Props {
+    var form: ConfigForm
+}
+
+private val RetrievalStatus =
+    FC<KnobFormProps>("AdminSettingsRetrievalStatus") { props ->
+        val o = props.form.state.original ?: return@FC
+        val store = o["vectorStore"] as? JsonObject
+        val state = o["state"] as? JsonObject
+        Section {
+            title = t("admin-settings.docs.status", "Status")
+            testId = "as-retrieval-status"
+            ul {
+                className = cx("admin-settings-status")
+                statusRow(
+                    "Vector store",
+                    listOfNotNull(store?.text(path("backend")), store?.text(path("url"))?.ifEmpty { null }).joinToString(" · "),
+                )
+                statusRow(
+                    "Embedding size",
+                    state?.text(path("embeddingDimensions"))?.ifEmpty { null }?.let { "$it dimensions" } ?: "Not known yet",
+                )
+                statusRow("Knowledge bases needing reindex", state?.text(path("knowledgeBasesNeedingReindex")) ?: "0")
+                statusRow(
+                    "Reranker",
+                    listOfNotNull(
+                        state?.text(path("rerankerStatus"))?.replace('_', ' '),
+                        state?.text(path("rerankerError"))?.ifEmpty { null },
+                    ).joinToString(": "),
+                )
+            }
+            note("The vector store is chosen by the server's environment; switching it needs a restart and a full reindex.")
+        }
+        warningsText(o)?.let {
+            Notice {
+                kind = NoticeKind.Warn
+                +it
+            }
+        }
+    }
+
+private fun react.ChildrenBuilder.statusRow(
+    label: String,
+    value: String,
+) {
+    li {
+        className = cx("admin-settings-status-row")
+        span {
+            className = cx("admin-settings-status-text")
+            +label
+        }
+        span {
+            className = cx("admin-settings-check-detail")
+            +value
+        }
+    }
+}
+
+private val RetrievalForm =
+    FC<KnobFormProps>("AdminSettingsRetrieval") { props ->
+        val form = props.form
+        val engine = form.text(emb("engine"))
+        val hybrid = form.flag(search("hybrid"))
+        val (checking, setChecking) = useState(false)
+        val (checkResult, setCheckResult) = useState<RetrievalCheckResult?>(null)
+        val (checkError, setCheckError) = useState<ApiProblem?>(null)
         FormFrame {
             this.form = form
-            testId = "as-embedding-form"
+            testId = "as-retrieval-form"
             onSave = {
-                form.save(::checkEmbedding) { body, original ->
-                    val saved = withoutStatus(AdminSettingsApi.saveEmbedding(body))
-                    if (saved.text(ENGINE) != original.text(ENGINE) || saved.text(MODEL) != original.text(MODEL)) {
-                        toast("Reindex your knowledge so search uses the new model.", ToastKind.Info)
-                    }
-                    saved
-                }
+                form.saveKnob(RETRIEVAL_SECRETS, check = ::checkRetrieval, after = { _, saved -> warningsText(saved) })
             }
+            RetrievalStatus { this.form = form }
             Section {
                 title = t("admin-settings.embedding", "Embedding")
                 description = t("admin-settings.embedding-desc", "The model that turns documents into vectors for search.")
-                selectInput(
+                selectInput(form, emb("engine"), "Engine", EMBEDDING_ENGINES)
+                textInput(
                     form,
-                    ENGINE,
-                    "Engine",
-                    listOf(
-                        SelectOption("", "Built in (runs on the server)"),
-                        SelectOption("openai", "OpenAI-compatible API"),
-                        SelectOption("ollama", "Ollama"),
-                        SelectOption("azure_openai", "Azure OpenAI"),
-                    ),
+                    emb("model"),
+                    if (engine == "azure_openai") "Deployment" else "Model",
+                    hint = "Changing it means existing documents need reindexing.",
                 )
-                textInput(form, MODEL, "Model", hint = "Changing it means existing documents need reindexing.")
-                when (engine) {
-                    "openai" -> {
-                        FieldGrid {
-                            textInput(
-                                form,
-                                path("openai_config", "url"),
-                                "API URL",
-                                type = "url",
-                                placeholder = "https://api.openai.com/v1",
-                            )
-                            secretInput(form, path("openai_config", "key"), "API key")
-                        }
-                    }
-
-                    "ollama" -> {
-                        FieldGrid {
-                            textInput(
-                                form,
-                                path("ollama_config", "url"),
-                                "Ollama URL",
-                                type = "url",
-                                placeholder = "http://localhost:11434",
-                            )
-                            secretInput(form, path("ollama_config", "key"), "API key", hint = "Only if your Ollama needs one.")
-                        }
-                    }
-
-                    "azure_openai" -> {
-                        FieldGrid {
-                            textInput(form, path("azure_openai_config", "url"), "Endpoint", type = "url")
-                            secretInput(form, path("azure_openai_config", "key"), "API key")
-                            textInput(form, path("azure_openai_config", "version"), "API version", placeholder = "2024-02-01")
-                        }
+                if (engine != "local_onnx") {
+                    FieldGrid {
+                        textInput(
+                            form,
+                            emb("baseUrl"),
+                            "API URL",
+                            type = "url",
+                            placeholder = if (engine == "ollama") "http://localhost:11434" else "https://api.openai.com/v1",
+                        )
+                        knobSecret(form, emb("apiKey"), "API key")
+                        if (engine == "azure_openai") textInput(form, emb("apiVersion"), "API version", placeholder = "2024-02-01")
                     }
                 }
                 FieldGrid {
-                    numberInput(form, path("RAG_EMBEDDING_BATCH_SIZE"), "Batch size")
-                    numberInput(form, path("RAG_EMBEDDING_CONCURRENT_REQUESTS"), "Parallel requests", hint = "0 = no limit.")
+                    numberInput(form, emb("batchSize"), "Batch size", hint = "Texts per request.")
+                    numberInput(form, emb("concurrency"), "Parallel requests", hint = "When embedding in the background. 0 = 32.")
+                    numberInput(
+                        form,
+                        emb("dimensions"),
+                        "Dimensions",
+                        hint = "Shorter vectors, where the model supports it. Empty = the model's own.",
+                    )
                 }
-                toggleRow(
-                    form,
-                    path("ENABLE_ASYNC_EMBEDDING"),
-                    "Embed in the background",
-                    "Uploads finish sooner; search catches up shortly after.",
-                )
-            }
-        }
-    }
-
-// ---- retrieval ----------------------------------------------------------------------------------------------------
-
-private val HYBRID = path("ENABLE_RAG_HYBRID_SEARCH")
-private val RERANK_ENGINE = path("RAG_RERANKING_ENGINE")
-private val CHUNK_SIZE = path("CHUNK_SIZE")
-private val CHUNK_OVERLAP = path("CHUNK_OVERLAP")
-private val EXTENSIONS = path("ALLOWED_FILE_EXTENSIONS")
-
-/** The server skips `null` in a partial update; `""` is how a limit is removed (it then reads back as null). */
-private val NO_LIMIT = JsonPrimitive("")
-
-val DOCUMENT_RULES =
-    listOf(
-        NumberRule(path("TOP_K"), "Results", min = 1.0),
-        NumberRule(CHUNK_SIZE, "Chunk size", min = 1.0),
-        NumberRule(CHUNK_OVERLAP, "Chunk overlap", min = 0.0),
-        NumberRule(path("TOP_K_RERANKER"), "Results after reranking", min = 1.0),
-        NumberRule(path("RELEVANCE_THRESHOLD"), "Minimum relevance", min = 0.0, max = 1.0, integer = false),
-        NumberRule(path("HYBRID_BM25_WEIGHT"), "Keyword weight", min = 0.0, max = 1.0, integer = false),
-        NumberRule(path("FILE_MAX_SIZE"), "Largest file", min = 0.0, exclusiveMin = true, integer = false, empty = NO_LIMIT),
-        NumberRule(path("FILE_MAX_COUNT"), "Files per upload", min = 1.0, empty = NO_LIMIT),
-    )
-
-val DOCUMENT_LISTS: ListRules = mapOf(EXTENSIONS to ::parseExtensions)
-
-fun checkDocuments(d: JsonObject): FieldErrors =
-    buildMap {
-        checkOverlap(d.text(CHUNK_SIZE), d.text(CHUNK_OVERLAP))?.let { put(pathKey(CHUNK_OVERLAP), it) }
-        if (d.flag(HYBRID) && d.text(RERANK_ENGINE) == "external") {
-            checkUrl(d.text(path("RAG_EXTERNAL_RERANKER_URL")), optional = false)?.let { put("RAG_EXTERNAL_RERANKER_URL", it) }
-        }
-    }
-
-/** The body of a documents save: only the top-level settings that changed (the server keeps the rest). */
-fun documentsUpdate(
-    original: JsonObject,
-    body: JsonObject,
-): JsonObject = JsonObject(changedKeys(original, body).filter { it != "web" && it in body }.associateWith { body[it]!! })
-
-/** Warn when the server turned hybrid search back off (it does when the reranker can't be loaded). */
-fun hybridNote(
-    sent: JsonObject,
-    saved: JsonObject,
-): String? =
-    if (sent.flag(HYBRID) && !saved.flag(HYBRID)) {
-        "Hybrid search was turned off: the server couldn't load the reranking model. Check the model name or the reranker URL."
-    } else {
-        null
-    }
-
-private val RetrievalForm =
-    FC<Props>("AdminSettingsRetrieval") {
-        val form = useConfigForm("documents", DOCUMENT_RULES, DOCUMENT_LISTS, ::withoutStatus) { AdminSettingsApi.retrieval() }
-        val hybrid = form.flag(HYBRID)
-        FormFrame {
-            this.form = form
-            testId = "as-documents-form"
-            onSave = {
-                form.save(::checkDocuments, ::hybridNote) { body, original ->
-                    withoutStatus(AdminSettingsApi.saveRetrieval(documentsUpdate(original, body)))
-                }
+                toggleRow(form, emb("async"), "Embed in the background", "Send a file's batches in parallel.")
             }
             Section {
                 title = t("admin-settings.docs.search", "Search")
                 description = t("admin-settings.docs.search-desc", "How chats find the right parts of attached documents and knowledge.")
-                numberInput(form, path("TOP_K"), "Results", hint = "How many chunks are given to the model.")
+                FieldGrid {
+                    numberInput(form, search("topK"), "Results", hint = "How many chunks are given to the model.")
+                    numberInput(form, search("relevanceThreshold"), "Minimum relevance", hint = "0 to 1. 0 keeps everything.")
+                    numberInput(
+                        form,
+                        search("wholeDocumentMaxChars"),
+                        "Whole-document budget",
+                        hint = "Characters per reply when documents go in whole.",
+                    )
+                }
                 toggleRow(
                     form,
-                    path("RAG_FULL_CONTEXT"),
+                    search("fullContext"),
                     "Use whole documents",
-                    "Give the model every document in full instead of searching. Needs a long context.",
+                    "Give the model every attached document in full instead of searching. Needs a long context.",
                 )
                 toggleRow(
                     form,
-                    path("BYPASS_EMBEDDING_AND_RETRIEVAL"),
+                    search("bypassEmbedding"),
                     "Skip embedding",
-                    "Send extracted text as is, without vector search.",
+                    "Uploads are only read, never split or embedded; sources go in whole.",
                 )
             }
             Section {
                 title = t("admin-settings.docs.chunks", "Chunks")
                 selectInput(
                     form,
-                    path("TEXT_SPLITTER"),
+                    chunk("splitter"),
                     "Split by",
                     listOf(
-                        SelectOption("", "Characters"),
-                        SelectOption("token", "Tokens"),
-                        SelectOption("token_transformers", "Tokens (model tokenizer)"),
+                        SelectOption("characters", "Characters"),
+                        SelectOption("tokens", "Tokens"),
+                        SelectOption("model_tokenizer", "Tokens (model tokenizer)"),
                     ),
                 )
                 FieldGrid {
-                    numberInput(form, CHUNK_SIZE, "Chunk size")
-                    numberInput(form, CHUNK_OVERLAP, "Chunk overlap")
+                    numberInput(form, chunk("chunkSize"), "Chunk size")
+                    numberInput(form, chunk("chunkOverlap"), "Chunk overlap")
                 }
-                toggleRow(form, path("ENABLE_MARKDOWN_HEADER_TEXT_SPLITTER"), "Split Markdown at headings first")
+                toggleRow(form, chunk("markdownHeaders"), "Split Markdown at headings first")
             }
             Section {
                 title = t("admin-settings.docs.hybrid", "Hybrid search and reranking")
-                toggleRow(form, HYBRID, "Hybrid search", "Combine keyword and vector search, then rerank the results.")
+                toggleRow(form, search("hybrid"), "Hybrid search", "Combine keyword and vector search, then rerank the results.")
                 if (hybrid) {
+                    numberInput(form, search("keywordWeight"), "Keyword weight", hint = "0 to 1: how much keyword matches count.")
                     selectInput(
                         form,
-                        RERANK_ENGINE,
+                        rerank("engine"),
                         "Reranker",
-                        listOf(SelectOption("", "Built in (runs on the server)"), SelectOption("external", "External API")),
+                        listOf(
+                            SelectOption("none", "None"),
+                            SelectOption("local_onnx", "Built in (runs on the server)"),
+                            SelectOption("external", "External API"),
+                        ),
                     )
-                    textInput(form, path("RAG_RERANKING_MODEL"), "Reranking model", hint = "Leave empty to rank by vector similarity only.")
-                    if (form.text(RERANK_ENGINE) == "external") {
+                    val rr = form.text(rerank("engine"))
+                    if (rr != "none") {
+                        textInput(form, rerank("model"), "Reranking model", placeholder = "ms-marco-MiniLM-L-6-v2")
+                    }
+                    if (rr == "external") {
                         FieldGrid {
-                            textInput(
-                                form,
-                                path("RAG_EXTERNAL_RERANKER_URL"),
-                                "Reranker URL",
-                                type = "url",
-                                error = form.state.errors["RAG_EXTERNAL_RERANKER_URL"],
-                            )
-                            secretInput(form, path("RAG_EXTERNAL_RERANKER_API_KEY"), "Reranker API key")
+                            textInput(form, rerank("url"), "Reranker URL", type = "url")
+                            knobSecret(form, rerank("apiKey"), "Reranker API key")
                         }
                     }
-                    FieldGrid {
-                        numberInput(form, path("TOP_K_RERANKER"), "Results after reranking")
-                        numberInput(form, path("RELEVANCE_THRESHOLD"), "Minimum relevance", hint = "0 to 1. 0 keeps everything.")
-                        numberInput(form, path("HYBRID_BM25_WEIGHT"), "Keyword weight", hint = "0 to 1: how much keyword matches count.")
-                    }
+                    if (rr != "none") numberInput(form, search("topKAfterRerank"), "Results after reranking")
                 }
             }
             Section {
-                title = t("admin-settings.docs.uploads", "Uploads")
-                FieldGrid {
-                    numberInput(form, path("FILE_MAX_SIZE"), "Largest file (MB)", hint = "Empty = no limit.")
-                    numberInput(form, path("FILE_MAX_COUNT"), "Files per upload", hint = "Empty = no limit.")
-                }
-                listInput(
-                    form,
-                    EXTENSIONS,
-                    "Allowed file types",
-                    hint = "Extensions, comma-separated (pdf, docx, md). Empty allows every type.",
-                    placeholder = "pdf, docx, md",
-                )
-            }
-            Section {
-                title = t("admin-settings.docs.template", "Prompt")
+                title = t("admin-settings.docs.template", "Context")
                 textAreaInput(
                     form,
-                    path("RAG_TEMPLATE"),
+                    path("contextTemplate"),
                     "Context template",
-                    hint = "How found text is given to the model. {{CONTEXT}} is replaced with it.",
+                    hint =
+                        "How found text is given to the model. {{SOURCES}} is replaced with it, {{QUERY}} with the question. " +
+                            "Empty uses the built-in template.",
                     rows = 6,
                 )
+                selectInput(
+                    form,
+                    path("contextPlacement"),
+                    "Put the context in",
+                    listOf(SelectOption("system", "The system message"), SelectOption("user", "The last user message")),
+                )
+            }
+            Section {
+                title = t("admin-settings.docs.check", "Test the setup")
+                description =
+                    t(
+                        "admin-settings.docs.check-desc",
+                        "Embeds a short text, reranks two passages and pings the vector store, with the values above (saved or not).",
+                    )
+                div {
+                    className = cx("admin-settings-actions", "admin-settings-actions--start")
+                    Button {
+                        variant = ButtonVariant.Secondary
+                        icon = IconName.Check
+                        loading = checking
+                        testId = "as-retrieval-check"
+                        onClick = {
+                            setChecking(true)
+                            setCheckError(null)
+                            AppScope.launch {
+                                try {
+                                    val patch = form.unsavedPatch(RETRIEVAL_SECRETS)
+                                    setCheckResult(
+                                        postJson(RetrievalCheckResult.serializer(), "/api/v1/admin/retrieval/check", patch.ifEmptyNull()),
+                                    )
+                                } catch (e: ApiProblem) {
+                                    setCheckResult(null)
+                                    setCheckError(e)
+                                    if (e.errors.isNotEmpty()) form.fail(e.fieldErrors(), e.text)
+                                }
+                                setChecking(false)
+                            }
+                        }
+                        +t("admin-settings.docs.check-run", "Run the check")
+                    }
+                }
+                checkResult?.let { r ->
+                    CheckResult {
+                        lines = retrievalCheckLines(r)
+                        testId = "as-retrieval-check-result"
+                    }
+                }
+                problemNotice(checkError, "as-retrieval-check-error")
             }
         }
     }
 
+/** An empty patch means "use the stored settings": send no body. */
+fun JsonObject.ifEmptyNull(): JsonObject? = takeIf { it.isNotEmpty() }
+
 // ---- reindex ------------------------------------------------------------------------------------------------------
 
+/** "Reindexed 3 knowledge bases (12 files)." from a finished reindex job. */
+fun reindexSummary(job: Job): String =
+    when (job.status) {
+        JobStatus.Succeeded -> {
+            val bases = (job.result?.get("knowledgeBases") as? JsonPrimitive)?.intOrNull ?: 0
+            val files = (job.result?.get("files") as? JsonPrimitive)?.intOrNull ?: 0
+            "Reindexed $bases knowledge ${if (bases == 1) "base" else "bases"} ($files ${if (files == 1) "file" else "files"})."
+        }
+
+        JobStatus.Failed -> {
+            "Reindexing failed: " + (job.error?.message() ?: "unknown error")
+        }
+
+        JobStatus.Cancelled -> {
+            "Reindexing was cancelled."
+        }
+
+        else -> {
+            val p = job.progress
+            if (p?.total != null) "Reindexing: ${p.done} of ${p.total} files…" else "Reindexing…"
+        }
+    }
+
+val Job.finished: Boolean get() = status == JobStatus.Succeeded || status == JobStatus.Failed || status == JobStatus.Cancelled
+
+external interface ReindexProps : Props {
+    var runningJobId: String?
+    var needing: Int
+    var onDone: () -> Unit
+}
+
 private val ReindexPanel =
-    FC<Props>("AdminSettingsReindex") {
+    FC<ReindexProps>("AdminSettingsReindex") { props ->
         val (confirm, setConfirm) = useState(false)
-        val (busy, setBusy) = useState(false)
+        val (starting, setStarting) = useState(false)
+        val (jobId, setJobId) = useState(props.runningJobId)
+        val (job, setJob) = useState<Job?>(null)
+        val (error, setError) = useState<ApiProblem?>(null)
+        useEffect(props.runningJobId) { if (props.runningJobId != null && jobId == null) setJobId(props.runningJobId) }
+        // Follow the job until it ends (it is short on small servers; progress counts files).
+        useEffect(jobId) {
+            val id = jobId ?: return@useEffect
+            for (attempt in 0 until 1800) {
+                try {
+                    val j = Server.platform.getJob(id)
+                    setJob(j)
+                    if (j.finished) {
+                        props.onDone()
+                        break
+                    }
+                } catch (e: ApiProblem) {
+                    setError(e)
+                    break
+                }
+                delay(if (attempt < 10) 300L else 1000L)
+            }
+        }
+        val running = job?.finished == false || (jobId != null && job == null)
         Section {
             title = t("admin-settings.reindex", "Reindex knowledge")
             description =
@@ -294,48 +413,74 @@ private val ReindexPanel =
                     "Rebuild the search index of every knowledge base, for example after changing the embedding model. Large collections take a while.",
                 )
             testId = "as-reindex"
+            if (props.needing > 0) {
+                Notice {
+                    kind = NoticeKind.Warn
+                    val what = if (props.needing == 1) "base needs" else "bases need"
+                    +"${props.needing} knowledge $what reindexing to use the current embedding model."
+                }
+            }
             div {
-                className = cx("admin-settings-actions")
+                className = cx("admin-settings-actions", "admin-settings-actions--start")
                 Button {
                     variant = ButtonVariant.Secondary
                     icon = IconName.Refresh
-                    loading = busy
+                    loading = starting || running
                     testId = "as-reindex-start"
                     onClick = { setConfirm(true) }
                     +t("admin-settings.reindex-start", "Reindex all knowledge")
                 }
             }
+            job?.let { j ->
+                div {
+                    className = cx("admin-settings-text")
+                    role = role("status")
+                    asDynamic()["data-testid"] = "as-reindex-result"
+                    +reindexSummary(j)
+                }
+            }
+            problemNotice(error, "as-reindex-error")
         }
         ConfirmDialog {
             open = confirm
             title = t("admin-settings.reindex-title", "Reindex all knowledge?")
-            message = "Every file in every knowledge base is processed again. Search may miss documents until it's done."
+            message = "Every file in every knowledge base is embedded again. Search may miss documents until it's done."
             confirmLabel = "Reindex"
-            this.busy = busy
+            busy = starting
             onCancel = { setConfirm(false) }
             onConfirm = {
-                setBusy(true)
+                setStarting(true)
+                setError(null)
                 AppScope.launch {
                     try {
-                        AdminSettingsApi.reindexKnowledge()
-                        toast("Knowledge reindexed", ToastKind.Ok)
-                    } catch (e: ApiError) {
-                        toast(e.detail, ToastKind.Error)
+                        val j = Server.knowledge.reindexAllKnowledge()
+                        setJob(j)
+                        setJobId(j.id)
+                    } catch (e: ApiProblem) {
+                        setError(e)
                     }
-                    setBusy(false)
+                    setStarting(false)
                     setConfirm(false)
                 }
             }
         }
     }
 
-/** Admin › Settings › Documents: embedding, search, chunks, hybrid search, uploads, reindex. */
+/** Admin › Settings › Documents: embedding, search, chunks, reranking, context, check, reindex, vector stores. */
 val DocumentsSection =
     FC<Props>("AdminSettingsDocuments") {
+        val form = useKnobForm("retrieval", "retrieval", RETRIEVAL_RULES)
+        val state = form.state.original?.get("state") as? JsonObject
         div {
             className = cx("admin-settings-stack")
-            EmbeddingForm {}
-            RetrievalForm {}
-            ReindexPanel {}
+            RetrievalForm { this.form = form }
+            if (form.loaded) {
+                ReindexPanel {
+                    runningJobId = state?.text(path("reindexJobId"))?.ifEmpty { null }
+                    needing = state?.text(path("knowledgeBasesNeedingReindex"))?.toIntOrNull() ?: 0
+                    onDone = { if (!form.dirty) form.reload() }
+                }
+                VectorConnectionsPanel {}
+            }
         }
     }

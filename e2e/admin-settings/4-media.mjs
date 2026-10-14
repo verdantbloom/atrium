@@ -1,131 +1,150 @@
-// Admin › Settings › Audio (engines, a voice is required, the server's voice list), Images (engine, model, size
-// rules the server enforces), Code execution (Jupyter URL, sign-in, time limit).
-import { launch, signIn, shots, axe, noSidewaysScroll, apiToken, finish, waitFor } from '../lib.mjs';
-import { SHOTS, expectText, openSection, fill, setToggle, choose, chosen, saveForm, saveRejected, apiWait, scrollTo, apiOf } from './helpers.js';
+// Admin › Settings › Audio and Images on Atrium API v1: every audio knob (engines, defaults, allowed voices, limits,
+// output format, sample rate, phrase cache, the built-in engine's workers, threads, unloading, style row, model file
+// and its server paths), keys that never follow a new address, image generation and editing with ComfyUI workflows.
+//
+//   node e2e/admin-settings/4-media.mjs http://127.0.0.1:22460
+import { axe, finish, launch, noSidewaysScroll, seeder, shots, signIn, waitFor } from '../lib.mjs';
+import { SHOTS, choose, click, fieldError, fill, openSection, save, setSwitch } from './helpers.js';
 
-const base = process.argv[2];
-const port = Number(new URL(base).port);
-const mockUrl = `http://127.0.0.1:${port + 1}/v1`;
-const s = await launch(base, { tag: 'admin-settings:media', out: SHOTS });
+const s = await launch(process.argv[2], { tag: 'admin-media', out: SHOTS });
 const { page } = s;
-const AUDIO = '[data-testid="as-audio-form"]';
-const IMAGES = '[data-testid="as-images-form"]';
-const CODE = '[data-testid="as-code-form"]';
+const mock = `http://127.0.0.1:${Number(new URL(s.BASE).port) + 1}/v1`;
+const FORM = '[data-testid="as-audio-form"]';
 
-let err;
-let call;
-let audioBefore;
-let imagesBefore;
-let codeBefore;
 try {
-  call = apiOf(base, await apiToken(base));
-  audioBefore = await call('GET', '/api/v1/audio/config');
-  imagesBefore = await call('GET', '/api/v1/images/config');
-  codeBefore = await call('GET', '/api/v1/configs/code_execution');
-  const publicFeatures = async () =>
-    (await (await fetch(`${base}/api/config`, { headers: { Authorization: `Bearer ${await apiToken(base)}` } })).json()).features;
+  const seed = await seeder(s.BASE);
+  await signIn(s);
 
-  await s.step('sign in and open Audio', async () => {
-    await signIn(s);
+  await s.step('AUDIO-31 / AUDIO-32 the built-in engine: its state, and server paths set by the environment', async () => {
     await openSection(s, 'audio');
-    await expectText(s, /Speech to text/);
-    await expectText(s, /Replies aren't read aloud by the server/);
-  });
-
-  await s.step('audio: a remote speech engine needs a voice', async () => {
-    await choose(s, AUDIO, 'Engine', 'openai'); // the first "Engine" select is speech to text
-    await page.waitForSelector('#as-audio-stt-openai_api_base_url', { visible: true });
-    await fill(s, '#as-audio-stt-openai_api_base_url', mockUrl);
-    await fill(s, '#as-audio-stt-model', 'whisper-1');
-    // the text-to-speech engine select is the second one labelled "Engine"
-    const ttsId = await page.$$eval(`${AUDIO} label`, (ls) => ls.filter((l) => l.textContent.trim() === 'Engine')[1].htmlFor);
-    await page.select(`[id="${ttsId}"]`, 'openai');
-    await page.waitForSelector('#as-audio-tts-openai_api_base_url', { visible: true });
-    await fill(s, '#as-audio-tts-openai_api_base_url', mockUrl);
-    await fill(s, '#as-audio-tts-openai_api_key', 'mock');
-    await fill(s, '#as-audio-tts-voice', '');
-    await expectText(s, /Save to load this engine's voices/);
-    await saveRejected(s, 'audio', '#as-audio-tts-voice', /Choose a voice/);
-  });
-
-  await s.step('audio: save; the voice list of the saved engine is offered', async () => {
-    await fill(s, '#as-audio-tts-voice', 'nova');
-    await saveForm(s, 'audio');
-    const a = await apiWait(() => call('GET', '/api/v1/audio/config'), (x) => x.tts.ENGINE === 'openai' && x.stt.ENGINE === 'openai', 'audio saved');
-    if (a.tts.VOICE !== 'nova' || a.tts.OPENAI_API_BASE_URL !== mockUrl || a.stt.MODEL !== 'whisper-1') throw new Error(JSON.stringify(a).slice(0, 400));
-    // untouched settings went back unchanged
-    if (JSON.stringify(a.stt.ALLOWED_EXTENSIONS) !== JSON.stringify(audioBefore.stt.ALLOWED_EXTENSIONS)) throw new Error('stt extensions changed');
-    // after saving, the server lists the engine's voices: the voice becomes a choice
-    await waitFor(async () => (await chosen(s, AUDIO, 'Voice')) === 'nova', { what: 'voice select shows nova' });
-    const options = await page.$$eval(`${AUDIO} select option`, (os) => os.map((o) => o.value));
-    if (!options.includes('alloy')) throw new Error(`voices: ${options.join(',')}`);
-    await shots(s, SHOTS, 'audio');
-    await openSection(s, 'audio');
+    await page.waitForSelector('[data-testid="as-audio-state"]');
+    await waitFor(() => page.$eval('[data-testid="as-audio-state"]', (e) => /Model files/.test(e.innerText) && /espeak-ng/.test(e.innerText)), { what: 'state' });
+    for (const k of ['modeldir', 'optimizedmodelcachedir', 'espeakpath', 'espeakdatapath']) {
+      const disabled = await page.$eval(`#as-audio-tts-kokoro-${k}`, (e) => e.disabled);
+      if (!disabled) throw new Error(`${k} is editable`);
+    }
+    await page.waitForSelector('[data-testid="as-audio-allowed"] input[type="checkbox"]');
+    await shots(s, SHOTS, 'admin-settings-audio');
     await axe(s, 'audio');
     await noSidewaysScroll(s, 'audio');
   });
 
-  await s.step('images: size rules the server enforces are checked first', async () => {
-    await openSection(s, 'images');
-    await setToggle(s, IMAGES, 'Image creation', true);
-    await choose(s, IMAGES, 'Engine', 'openai');
-    await fill(s, '#as-images-image_generation_model', 'dall-e-3');
-    await fill(s, '#as-images-image_size', 'auto');
-    await saveRejected(s, 'images', '#as-images-image_size', /only works with gpt-image/);
-    await fill(s, '#as-images-image_size', '512 x 512');
-    await saveRejected(s, 'images', '#as-images-image_size', /without spaces/);
-    if ((await call('GET', '/api/v1/images/config')).ENABLE_IMAGE_GENERATION) throw new Error('an invalid form was sent');
+  await s.step('every reading-aloud knob is saved', async () => {
+    await fill(s, 'as-audio-tts-speed', '1.25');
+    await choose(s, 'as-audio-tts-language', 'en-GB');
+    await choose(s, 'as-audio-tts-spliton', 'paragraphs');
+    await choose(s, 'as-audio-tts-format', 'opus');
+    await choose(s, 'as-audio-tts-samplerate', '16000');
+    await fill(s, 'as-audio-tts-maxcharsperrequest', '2000');
+    await fill(s, 'as-audio-tts-dailycharsperuser', '5000');
+    await setSwitch(s, FORM, 'Phrase cache', false);
+    await fill(s, 'as-audio-tts-cachedays', '10');
+    await choose(s, 'as-audio-tts-kokoro-precision', 'fp16');
+    await choose(s, 'as-audio-tts-kokoro-unloadafter', 'after_2_minutes');
+    await fill(s, 'as-audio-tts-kokoro-workers', '2');
+    await fill(s, 'as-audio-tts-kokoro-onnxthreads', '4');
+    await fill(s, 'as-audio-tts-kokoro-styleindex', '7');
+    const voices = await page.$$eval('[data-testid="as-audio-allowed"] input[type="checkbox"]', (cs) => cs.slice(0, 2).map((c) => c.dataset.voice));
+    for (const v of voices) await page.$eval(`[data-testid="as-audio-allowed"] input[data-voice="${v}"]`, (c) => c.click());
+    await fill(s, 'as-audio-stt-maxdurationseconds', '300');
+    await save(s, 'audio');
+    const a = await seed.call('GET', '/api/v1/admin/settings/audio');
+    const t = a.tts;
+    const want = {
+      speed: 1.25,
+      language: 'en-GB',
+      splitOn: 'paragraphs',
+      format: 'opus',
+      sampleRate: 16000,
+      maxCharsPerRequest: 2000,
+      dailyCharsPerUser: 5000,
+      cacheEnabled: false,
+      cacheDays: 10,
+    };
+    for (const [k, v] of Object.entries(want)) if (t[k] !== v) throw new Error(`tts.${k} = ${JSON.stringify(t[k])}, want ${v}`);
+    const k = t.kokoro;
+    if (k.precision !== 'fp16' || k.unloadAfter !== 'after_2_minutes' || k.workers !== 2 || k.onnxThreads !== 4 || k.styleIndex !== 7) throw new Error(JSON.stringify(k));
+    if (JSON.stringify(t.allowedVoices) !== JSON.stringify(voices)) throw new Error(`allowed ${t.allowedVoices} want ${voices}`);
+    if (a.stt.maxDurationSeconds !== 300) throw new Error('stt duration');
   });
 
-  await s.step('images: save; image creation shows up in the public config', async () => {
-    await fill(s, '#as-images-image_size', '1024x1024');
-    await fill(s, '#as-images-images_openai_api_base_url', mockUrl);
-    await saveForm(s, 'images');
-    const i = await apiWait(() => call('GET', '/api/v1/images/config'), (x) => x.ENABLE_IMAGE_GENERATION === true, 'images saved');
-    if (i.IMAGE_SIZE !== '1024x1024' || i.IMAGE_GENERATION_MODEL !== 'dall-e-3' || i.IMAGES_OPENAI_API_BASE_URL !== mockUrl) throw new Error(JSON.stringify(i).slice(0, 300));
-    if (i.COMFYUI_WORKFLOW !== imagesBefore.COMFYUI_WORKFLOW) throw new Error('the ComfyUI workflow changed');
-    await apiWait(publicFeatures, (f) => f.enable_image_generation === true, 'public config');
-    await shots(s, SHOTS, 'images');
+  await s.step('the style row can be cleared again (automatic)', async () => {
+    await fill(s, 'as-audio-tts-kokoro-styleindex', '');
+    await save(s, 'audio');
+    if ((await seed.call('GET', '/api/v1/admin/settings/audio')).tts.kokoro.styleIndex !== null) throw new Error('style row not cleared');
+  });
+
+  await s.step('AUDIO-27 a speech service needs a default voice; with one it is saved, the key masked', async () => {
+    await choose(s, 'as-audio-tts-engine', 'openai');
+    await click(s, '[data-testid="as-audio-save"]');
+    await waitFor(async () => /default voice/.test((await fieldError(s, 'as-audio-tts-voice')) || ''), { what: 'voice needed' });
+    await fill(s, 'as-audio-tts-openai-baseurl', mock);
+    await fill(s, 'as-audio-tts-openai-apikey', 'sk-speech');
+    await fill(s, 'as-audio-tts-voice', 'alloy');
+    await fill(s, 'as-audio-tts-openai-voices', 'alloy, verse');
+    await save(s, 'audio');
+    const t = (await seed.call('GET', '/api/v1/admin/settings/audio')).tts;
+    if (t.engine !== 'openai' || t.voice !== 'alloy' || t.openai.apiKey !== '********' || JSON.stringify(t.openai.voices) !== '["alloy","verse"]') throw new Error(JSON.stringify(t.openai));
+  });
+
+  await s.step('AUDIO-30 the stored key does not follow a new service address', async () => {
+    s.expectHttp(422, /^\/api\/v1\/admin\/settings\/audio$/, 'PATCH');
+    await fill(s, 'as-audio-tts-openai-baseurl', 'https://speech.example.com/v1');
+    await click(s, '[data-testid="as-audio-save"]');
+    await waitFor(async () => !!(await fieldError(s, 'as-audio-tts-openai-apikey')), { what: 'secret_required' });
+    if ((await seed.call('GET', '/api/v1/admin/settings/audio')).tts.openai.baseUrl !== mock) throw new Error('changed anyway');
+    await click(s, '[data-testid="as-audio-discard"]');
+  });
+
+  await s.step('dictation through a transcription service', async () => {
+    await choose(s, 'as-audio-stt-engine', 'openai');
+    await fill(s, 'as-audio-stt-openai-baseurl', mock);
+    await fill(s, 'as-audio-stt-openai-apikey', 'sk-stt');
+    await fill(s, 'as-audio-stt-model', 'whisper-1');
+    await fill(s, 'as-audio-stt-models', 'whisper-large, whisper-small');
+    await save(s, 'audio');
+    const st = (await seed.call('GET', '/api/v1/admin/settings/audio')).stt;
+    if (st.engine !== 'openai' || st.model !== 'whisper-1' || st.models.length !== 2) throw new Error(JSON.stringify(st));
+    const features = (await (await fetch(`${s.BASE}/api/v1/instance`)).json()).features;
+    if (!features.speech_to_text) throw new Error('speech_to_text not on');
+  });
+
+  await s.step('image generation: the size rule, then saved with the key masked', async () => {
     await openSection(s, 'images');
+    await setSwitch(s, '[data-testid="as-images-generation"]', 'Image generation', true);
+    await choose(s, 'as-images-generation-engine', 'openai');
+    await fill(s, 'as-images-generation-model', 'gpt-image-1');
+    await fill(s, 'as-images-generation-size', '1024 x 1024');
+    await fill(s, 'as-images-generation-openai-baseurl', mock);
+    await fill(s, 'as-images-generation-openai-apikey', 'sk-img');
+    await click(s, '[data-testid="as-images-save"]');
+    await waitFor(async () => /without spaces/.test((await fieldError(s, 'as-images-generation-size')) || ''), { what: 'size rule' });
+    await fill(s, 'as-images-generation-size', '1536x1024');
+    await save(s, 'images');
+    const g = (await seed.call('GET', '/api/v1/admin/settings/images')).generation;
+    if (!g.enabled || g.size !== '1536x1024' || g.openai.apiKey !== '********') throw new Error(JSON.stringify(g));
+    await shots(s, SHOTS, 'admin-settings-images');
     await axe(s, 'images');
-    await noSidewaysScroll(s, 'images');
   });
 
-  await s.step('code execution: Jupyter needs a URL, its token and a sane time limit', async () => {
-    await openSection(s, 'code');
-    await choose(s, CODE, 'Runs in', 'jupyter'); // the first "Runs in" is code execution
-    await page.waitForSelector('#as-code-code_execution_jupyter_url', { visible: true });
-    await choose(s, CODE, 'Sign-in', 'token');
-    await page.waitForSelector('#as-code-code_execution_jupyter_auth_token', { visible: true });
-    await fill(s, '#as-code-code_execution_jupyter_timeout', '0');
-    await saveRejected(s, 'code', '#as-code-code_execution_jupyter_url', /Enter a URL/);
-    await expectText(s, /Enter the token\./);
-    await expectText(s, /Must be 1 or more\./);
-    await fill(s, '#as-code-code_execution_jupyter_url', `http://127.0.0.1:${port + 9}`);
-    await fill(s, '#as-code-code_execution_jupyter_auth_token', 'jupyter-token');
-    await fill(s, '#as-code-code_execution_jupyter_timeout', '30');
-    await saveForm(s, 'code');
-    const c = await apiWait(() => call('GET', '/api/v1/configs/code_execution'), (x) => x.CODE_EXECUTION_ENGINE === 'jupyter', 'code saved');
-    if (c.CODE_EXECUTION_JUPYTER_TIMEOUT !== 30 || c.CODE_EXECUTION_JUPYTER_AUTH_TOKEN !== 'jupyter-token') throw new Error(JSON.stringify(c));
-    if (c.CODE_INTERPRETER_ENGINE !== codeBefore.CODE_INTERPRETER_ENGINE) throw new Error('interpreter changed');
-    await shots(s, SHOTS, 'code');
-    await openSection(s, 'code');
-    await scrollTo(s, CODE);
-    await axe(s, 'code');
-    await noSidewaysScroll(s, 'code');
+  await s.step('IMG-21 image editing with ComfyUI: the JSON fields are checked, the node map against the workflow', async () => {
+    s.expectHttp(422, /^\/api\/v1\/admin\/settings\/images$/, 'PATCH');
+    await setSwitch(s, '[data-testid="as-images-edit"]', 'Image editing', true);
+    await choose(s, 'as-images-edit-engine', 'comfyui');
+    await fill(s, 'as-images-edit-comfyui-baseurl', 'http://127.0.0.1:8188');
+    await fill(s, 'as-images-edit-comfyui-workflow', '{ not json');
+    await click(s, '[data-testid="as-images-save"]');
+    await waitFor(async () => /valid JSON/.test((await fieldError(s, 'as-images-edit-comfyui-workflow')) || ''), { what: 'json check' });
+    await fill(s, 'as-images-edit-comfyui-workflow', '{"6": {"class_type": "CLIPTextEncode", "inputs": {"text": ""}}}');
+    await fill(s, 'as-images-edit-comfyui-nodes', '[{"input": "prompt", "nodeIds": ["99"]}]');
+    await click(s, '[data-testid="as-images-save"]');
+    await waitFor(() => page.$eval('[data-testid="as-images-form"]', (f) => /need attention|99/.test(f.innerText)), { what: 'unknown node refused' });
+    await fill(s, 'as-images-edit-comfyui-nodes', '[{"input": "prompt", "nodeIds": ["6"]}]');
+    await save(s, 'images');
+    const e = (await seed.call('GET', '/api/v1/admin/settings/images')).edit;
+    if (!e.enabled || e.engine !== 'comfyui' || e.comfyui.nodes[0].nodeIds[0] !== '6') throw new Error(JSON.stringify(e));
   });
 } catch (e) {
-  err = e;
-} finally {
-  try {
-    if (audioBefore) await call('POST', '/api/v1/audio/config/update', audioBefore);
-    if (imagesBefore) {
-      const { USER_PERMISSIONS, ...img } = imagesBefore;
-      await call('POST', '/api/v1/images/config/update', img);
-    }
-    if (codeBefore) await call('POST', '/api/v1/configs/code_execution', codeBefore);
-  } catch (e) {
-    console.error(`[admin-settings:media] cleanup failed: ${e}`);
-  }
+  await finish(s, e);
 }
-await finish(s, err);
+await finish(s);

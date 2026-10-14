@@ -1,81 +1,339 @@
 package atrium.features.adminsettings
 
-import atrium.core.api.ApiError
-import atrium.core.api.Banner
-import atrium.core.config.Config
 import atrium.core.i18n.t
-import atrium.core.state.AppScope
-import atrium.core.state.useStore
 import atrium.core.ui.Button
 import atrium.core.ui.ButtonSize
 import atrium.core.ui.ButtonVariant
 import atrium.core.ui.IconButton
 import atrium.core.ui.IconName
-import atrium.core.ui.Notice
-import atrium.core.ui.NoticeKind
 import atrium.core.ui.SelectField
 import atrium.core.ui.SelectOption
-import atrium.core.ui.Skeleton
 import atrium.core.ui.TextArea
 import atrium.core.ui.TextField
-import atrium.core.ui.ToastKind
-import atrium.core.ui.Toggle
 import atrium.core.ui.cx
-import atrium.core.ui.toast
-import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import react.ChildrenBuilder
 import react.FC
 import react.Props
 import react.dom.html.ReactHTML.div
-import react.dom.html.ReactHTML.form
 import react.dom.html.ReactHTML.li
 import react.dom.html.ReactHTML.ol
 import react.dom.html.ReactHTML.span
-import react.useEffect
-import react.useState
-import kotlin.js.Date
+import react.dom.html.ReactHTML.ul
 
-val BANNER_TYPES =
-    listOf(
-        SelectOption("info", "Information"),
-        SelectOption("success", "Good news"),
-        SelectOption("warning", "Warning"),
-        SelectOption("error", "Problem"),
-    )
+private val SUGGESTIONS = path("promptSuggestions")
+private val DEFAULTS = path("defaultUserSettings")
 
-/** Banner checks by index: `"<i>.content"`. */
-fun checkBanners(items: List<Banner>): FieldErrors =
-    buildMap {
-        items.forEachIndexed { i, b ->
-            if (b.content.isBlank() && b.title.isNullOrBlank()) put("$i.content", "Write the announcement, or remove it.")
-        }
+/** Limits of rule G4. */
+const val MAX_SUGGESTIONS = 20
+const val SUGGESTION_TITLE_MAX = 80
+const val SUGGESTION_SUBTITLE_MAX = 120
+const val SUGGESTION_PROMPT_MAX = 4000
+
+/** One prompt suggestion of the `interface` section. */
+data class PromptSuggestion(
+    val title: String = "",
+    val subtitle: String? = null,
+    val prompt: String = "",
+)
+
+/** The suggestions in a section value (anything unexpected is skipped). */
+fun suggestionsOf(value: JsonElement?): List<PromptSuggestion> =
+    (value as? JsonArray).orEmpty().mapNotNull { item ->
+        val o = item as? JsonObject ?: return@mapNotNull null
+        PromptSuggestion(o["title"].str.orEmpty(), o["subtitle"].str, o["prompt"].str.orEmpty())
     }
 
-/** Suggestion checks by index: `"<i>.title"`, `"<i>.content"`. */
+/** The suggestions as the section stores them (an empty subtitle is null). */
+fun suggestionsJson(items: List<PromptSuggestion>): JsonArray =
+    JsonArray(
+        items.map { s ->
+            buildJsonObject {
+                put("title", s.title)
+                put("subtitle", s.subtitle?.takeIf { it.isNotEmpty() }?.let { JsonPrimitive(it) } ?: JsonNull)
+                put("prompt", s.prompt)
+            }
+        },
+    )
+
+/** Rule G4 on the list being saved, keyed like the server's field paths (`promptSuggestions.2.title`). */
 fun checkSuggestions(items: List<PromptSuggestion>): FieldErrors =
     buildMap {
+        if (items.size > MAX_SUGGESTIONS) put(pathKey(SUGGESTIONS), "At most $MAX_SUGGESTIONS suggestions.")
         items.forEachIndexed { i, s ->
-            if (s.title.firstOrNull().isNullOrBlank()) put("$i.title", "Give it a title.")
-            if (s.content.isBlank()) put("$i.content", "Write the prompt.")
+            val at = "promptSuggestions.$i"
+            checkLength(s.title, "The title", SUGGESTION_TITLE_MAX, min = 1)?.let { put("$at.title", it) }
+            checkLength(s.subtitle.orEmpty(), "The second line", SUGGESTION_SUBTITLE_MAX)?.let { put("$at.subtitle", it) }
+            when {
+                s.prompt.isBlank() -> {
+                    put("$at.prompt", "Write the prompt.")
+                }
+
+                s.prompt.length > SUGGESTION_PROMPT_MAX -> {
+                    put(
+                        "$at.prompt",
+                        "At most $SUGGESTION_PROMPT_MAX characters (now ${s.prompt.length}).",
+                    )
+                }
+            }
         }
     }
 
-/** A suggestion as sent: titles trimmed, an empty second line dropped. */
-fun PromptSuggestion.cleaned(): PromptSuggestion = PromptSuggestion(title.map { it.trim() }.filter { it.isNotEmpty() }, content.trim())
+fun checkInterface(d: JsonObject): FieldErrors = checkSuggestions(suggestionsOf(d.at(SUGGESTIONS)))
 
-fun newBanner(): Banner =
-    Banner(
-        id = atrium.core.chat.newId(),
-        type = "info",
-        title = null,
-        content = "",
-        dismissible = true,
-        timestamp =
-            (
-                Date.now() /
-                    1000
-            ).toLong(),
+/** A default of `/me/settings` the page offers a control for (rule G5). */
+data class UserDefault(
+    val key: String,
+    val label: String,
+    val kind: String,
+    val options: List<SelectOption> = emptyList(),
+)
+
+private val ON_OFF = listOf(SelectOption("true", "On"), SelectOption("false", "Off"))
+
+val USER_DEFAULTS =
+    listOf(
+        UserDefault("sendWithEnter", "Enter sends the message", "bool", ON_OFF),
+        UserDefault("memoriesEnabled", "Use memories in replies", "bool", ON_OFF),
+        UserDefault("notificationSound", "Sound for notifications", "bool", ON_OFF),
+        UserDefault(
+            "chatSort",
+            "Order of the chat list",
+            "enum",
+            listOf(SelectOption("updated", "Last updated"), SelectOption("created", "Created"), SelectOption("title", "Title")),
+        ),
+        UserDefault("systemPrompt", "Personal system prompt", "text"),
     )
+
+/** The select value of a default (`""` = not set). */
+fun defaultChoice(
+    defaults: JsonObject,
+    key: String,
+): String {
+    val v = defaults[key] as? JsonPrimitive ?: return ""
+    if (v is JsonNull) return ""
+    return v.booleanOrNull?.toString() ?: v.content
+}
+
+/** [defaults] with [key] set from a select value (`""` removes it, which the patch sends as `null`). */
+fun withDefault(
+    defaults: JsonObject,
+    def: UserDefault,
+    choice: String,
+): JsonObject {
+    val value: JsonElement? =
+        when {
+            choice.isEmpty() -> null
+            def.kind == "bool" -> JsonPrimitive(choice == "true")
+            else -> JsonPrimitive(choice)
+        }
+    return JsonObject(if (value == null) defaults - def.key else defaults + (def.key to value))
+}
+
+/** Admin › Settings › Interface: the suggestions of a new chat and the defaults of people's own settings. */
+val InterfaceSection =
+    FC<Props>("AdminSettingsInterface") {
+        val form = useSectionForm("interface", "interface")
+        FormFrame {
+            this.form = form
+            testId = "as-interface-form"
+            onSave = { form.saveSection(::checkInterface) }
+            SuggestionsEditor { this.form = form }
+            UserDefaults { this.form = form }
+        }
+    }
+
+private external interface InterfaceProps : Props {
+    var form: ConfigForm
+}
+
+private val SuggestionsEditor =
+    FC<InterfaceProps>("AdminSettingsSuggestions") { props ->
+        val form = props.form
+        val items = suggestionsOf(form.draft?.at(SUGGESTIONS))
+        val locked = form.locked(SUGGESTIONS)
+
+        fun write(next: List<PromptSuggestion>) = form.set(SUGGESTIONS, suggestionsJson(next))
+
+        fun edit(
+            i: Int,
+            f: (PromptSuggestion) -> PromptSuggestion,
+        ) = write(items.mapIndexed { j, s -> if (j == i) f(s) else s })
+        Section {
+            title = t("admin-settings.suggestions", "Prompt suggestions")
+            description =
+                t(
+                    "admin-settings.suggestions-desc",
+                    "Starters shown under the composer of a new chat, for everyone, in this order. A model's own suggestions replace them.",
+                )
+            testId = "as-suggestions"
+            form.lockedHint(SUGGESTIONS)?.let { note(it) }
+            if (items.isEmpty()) note(t("admin-settings.suggestions-empty", "No suggestions: a new chat shows only the composer."))
+            form.error(SUGGESTIONS)?.let { fieldProblem(it) }
+            ol {
+                className = cx("admin-settings-cards")
+                items.forEachIndexed { i, s ->
+                    li {
+                        key = react.Key("s$i")
+                        className = cx("admin-settings-card")
+                        asDynamic()["data-testid"] = "as-suggestion-$i"
+                        div {
+                            className = cx("admin-settings-card-head")
+                            span {
+                                className = cx("admin-settings-card-title")
+                                +"Suggestion ${i + 1}"
+                            }
+                            IconButton {
+                                icon = IconName.Up
+                                label = "Move suggestion ${i + 1} up"
+                                disabled = i == 0 || locked
+                                onClick = { write(items.moved(i, -1)) }
+                            }
+                            IconButton {
+                                icon = IconName.Down
+                                label = "Move suggestion ${i + 1} down"
+                                disabled = i == items.lastIndex || locked
+                                onClick = { write(items.moved(i, 1)) }
+                            }
+                            IconButton {
+                                icon = IconName.Trash
+                                label = "Remove suggestion ${i + 1}"
+                                disabled = locked
+                                testId = "as-suggestion-$i-remove"
+                                onClick = { write(items.filterIndexed { j, _ -> j != i }) }
+                            }
+                        }
+                        div {
+                            className = cx("admin-settings-grid")
+                            TextField {
+                                label = "Title"
+                                value = s.title
+                                inputId = "as-suggestion-$i-title"
+                                disabled = locked
+                                hint = "${s.title.trim().length}/$SUGGESTION_TITLE_MAX"
+                                error = form.error(path("promptSuggestions", "$i", "title"))
+                                onChange = { v -> edit(i) { it.copy(title = v) } }
+                            }
+                            TextField {
+                                label = "Second line"
+                                value = s.subtitle.orEmpty()
+                                inputId = "as-suggestion-$i-subtitle"
+                                disabled = locked
+                                hint = "Optional."
+                                error = form.error(path("promptSuggestions", "$i", "subtitle"))
+                                onChange = { v -> edit(i) { it.copy(subtitle = v.ifEmpty { null }) } }
+                            }
+                        }
+                        TextArea {
+                            label = "Prompt"
+                            value = s.prompt
+                            inputId = "as-suggestion-$i-prompt"
+                            rows = 2
+                            disabled = locked
+                            hint = "Put in the composer when chosen. ${s.prompt.length}/$SUGGESTION_PROMPT_MAX"
+                            error = form.error(path("promptSuggestions", "$i", "prompt"))
+                            onChange = { v -> edit(i) { it.copy(prompt = v) } }
+                        }
+                    }
+                }
+            }
+            div {
+                className = cx("admin-settings-actions")
+                if (items.size >= MAX_SUGGESTIONS) {
+                    span {
+                        className = cx("admin-settings-text")
+                        +"$MAX_SUGGESTIONS suggestions is the most a new chat shows."
+                    }
+                }
+                Button {
+                    variant = ButtonVariant.Secondary
+                    size = ButtonSize.Sm
+                    icon = IconName.Plus
+                    testId = "as-suggestion-add"
+                    disabled = locked || items.size >= MAX_SUGGESTIONS
+                    onClick = { write(items + PromptSuggestion()) }
+                    +"Add suggestion"
+                }
+            }
+        }
+    }
+
+private val UserDefaults =
+    FC<InterfaceProps>("AdminSettingsUserDefaults") { props ->
+        val form = props.form
+        val defaults = form.draft?.at(DEFAULTS) as? JsonObject ?: JsonObject(emptyMap())
+        val locked = form.locked(DEFAULTS)
+        val known = USER_DEFAULTS.map { it.key }.toSet()
+        Section {
+            title = t("admin-settings.defaults", "Defaults for everyone")
+            description =
+                t(
+                    "admin-settings.defaults-desc",
+                    "What people's own settings start as. Someone who chose a value keeps theirs; a change here applies at once to everyone else.",
+                )
+            testId = "as-user-defaults"
+            form.lockedHint(DEFAULTS)?.let { note(it) }
+            FieldGrid {
+                for (def in USER_DEFAULTS.filter { it.kind != "text" }) {
+                    SelectField {
+                        key = react.Key(def.key)
+                        label = def.label
+                        value = defaultChoice(defaults, def.key)
+                        options = listOf(SelectOption("", "Not set (built-in default)")) + def.options
+                        inputId = "as-default-${def.key}"
+                        disabled = locked
+                        error = form.error(path("defaultUserSettings", def.key))
+                        onChange = { v -> form.set(DEFAULTS, withDefault(defaults, def, v)) }
+                    }
+                }
+            }
+            TextArea {
+                label = "Personal system prompt"
+                value = defaults["systemPrompt"].str.orEmpty()
+                inputId = "as-default-systemPrompt"
+                rows = 3
+                disabled = locked
+                hint = "Added to every chat of people who wrote none. Empty means none."
+                error = form.error(path("defaultUserSettings", "systemPrompt"))
+                onChange = { v -> form.set(DEFAULTS, withDefault(defaults, USER_DEFAULTS.last(), v)) }
+            }
+            val others = defaults.keys.filter { it !in known }
+            if (others.isNotEmpty()) {
+                note("Also set through the API: ${others.joinToString(", ")}.")
+            }
+            val otherErrors =
+                form.state.errors.filterKeys {
+                    it.startsWith("defaultUserSettings.") &&
+                        it.removePrefix("defaultUserSettings.") !in known
+                }
+            if (otherErrors.isNotEmpty()) {
+                ul {
+                    className = cx("admin-settings-problems")
+                    for ((k, msg) in otherErrors) {
+                        li {
+                            key = react.Key(k)
+                            +"${k.removePrefix("defaultUserSettings.")}: $msg"
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+/** A problem with a whole list (not one field). */
+internal fun ChildrenBuilder.fieldProblem(text: String) {
+    div {
+        className = cx("ui-field-error")
+        +text
+    }
+}
 
 /** Move item [i] by [delta] places. */
 fun <T> List<T>.moved(
@@ -89,389 +347,3 @@ fun <T> List<T>.moved(
     m.add(j, x)
     return m
 }
-
-/** Admin › Settings › Interface: announcement banners and the prompt suggestions on the new-chat screen. */
-val InterfaceSection =
-    FC<Props>("AdminSettingsInterface") {
-        div {
-            className = cx("admin-settings-stack")
-            BannersEditor {}
-            SuggestionsEditor {}
-        }
-    }
-
-private fun ChildrenBuilder.saveBar(
-    id: String,
-    dirty: Boolean,
-    saving: Boolean,
-    onDiscard: () -> Unit,
-) {
-    div {
-        className = cx("admin-settings-savebar", "admin-settings-savebar--dirty".takeIf { dirty })
-        span {
-            className = cx("admin-settings-savebar-text")
-            role = atrium.core.ui.role("status")
-            +(if (dirty) "Unsaved changes" else "All changes saved")
-        }
-        Button {
-            variant = ButtonVariant.Ghost
-            disabled = !dirty || saving
-            testId = "as-$id-discard"
-            onClick = onDiscard
-            +"Discard"
-        }
-        Button {
-            variant = ButtonVariant.Primary
-            submit = true
-            loading = saving
-            disabled = !dirty
-            testId = "as-$id-save"
-            +"Save"
-        }
-    }
-}
-
-private val BannersEditor =
-    FC<Props>("AdminSettingsBanners") {
-        val (original, setOriginal) = useState<List<Banner>?>(null)
-        val (items, setItems) = useState<List<Banner>>(emptyList())
-        val (loadError, setLoadError) = useState<ApiError?>(null)
-        val (errors, setErrors) = useState<FieldErrors>(emptyMap())
-        val (formError, setFormError) = useState<String?>(null)
-        val (saving, setSaving) = useState(false)
-        val (reload, setReload) = useState(0)
-        val dirty = original != null && items != original
-        useUnsavedMark("banners", dirty)
-
-        useEffect(reload) {
-            try {
-                val b = AdminSettingsApi.banners()
-                setOriginal(b)
-                setItems(b)
-                setLoadError(null)
-            } catch (e: ApiError) {
-                setLoadError(e)
-            }
-        }
-
-        fun edit(
-            i: Int,
-            f: (Banner) -> Banner,
-        ) {
-            setItems { list -> list.mapIndexed { j, b -> if (j == i) f(b) else b } }
-            setErrors { it - "$i.content" }
-            setFormError(null)
-        }
-
-        if (loadError != null) {
-            LoadProblem {
-                error = loadError
-                onRetry = { setReload { it + 1 } }
-            }
-            return@FC
-        }
-        if (original == null) {
-            div {
-                className = cx("admin-settings-section")
-                Skeleton { lines = 3 }
-            }
-            return@FC
-        }
-        form {
-            className = cx("admin-settings-form")
-            noValidate = true
-            asDynamic()["data-testid"] = "as-banners-form"
-            onSubmit = { e ->
-                e.preventDefault()
-                val errs = checkBanners(items)
-                setErrors(errs)
-                if (errs.isNotEmpty()) {
-                    setFormError(ConfigForm.FIX_FIELDS)
-                } else if (!saving) {
-                    setSaving(true)
-                    AppScope.launch {
-                        try {
-                            val saved =
-                                AdminSettingsApi.saveBanners(
-                                    items.map { it.copy(title = it.title?.trim()?.ifEmpty { null }, content = it.content.trim()) },
-                                )
-                            setOriginal(saved)
-                            setItems(saved)
-                            toast("Banners saved", ToastKind.Ok)
-                        } catch (e: ApiError) {
-                            setFormError(e.detail)
-                        }
-                        setSaving(false)
-                    }
-                }
-            }
-            Section {
-                title = t("admin-settings.banners", "Banners")
-                description = t("admin-settings.banners-desc", "Announcements shown above every page. Markdown works in the text.")
-                testId = "as-banners"
-                if (items.isEmpty()) note("No banners. Add one to tell everyone about maintenance or news.")
-                ol {
-                    className = cx("admin-settings-cards")
-                    items.forEachIndexed { i, b ->
-                        li {
-                            key = react.Key(b.id)
-                            className = cx("admin-settings-card")
-                            asDynamic()["data-testid"] = "as-banner-$i"
-                            div {
-                                className = cx("admin-settings-card-head")
-                                span {
-                                    className = cx("admin-settings-card-title")
-                                    +"Banner ${i + 1}"
-                                }
-                                IconButton {
-                                    icon = IconName.Up
-                                    label = "Move banner ${i + 1} up"
-                                    disabled = i == 0
-                                    onClick = { setItems { it.moved(i, -1) } }
-                                }
-                                IconButton {
-                                    icon = IconName.Down
-                                    label = "Move banner ${i + 1} down"
-                                    disabled = i == items.lastIndex
-                                    onClick = { setItems { it.moved(i, 1) } }
-                                }
-                                IconButton {
-                                    icon = IconName.Trash
-                                    label = "Remove banner ${i + 1}"
-                                    testId = "as-banner-$i-remove"
-                                    onClick = {
-                                        setItems { list -> list.filterIndexed { j, _ -> j != i } }
-                                        setErrors(emptyMap())
-                                    }
-                                }
-                            }
-                            div {
-                                className = cx("admin-settings-grid")
-                                SelectField {
-                                    label = "Kind"
-                                    value = b.type
-                                    options =
-                                        if (BANNER_TYPES.any { it.value == b.type }) {
-                                            BANNER_TYPES
-                                        } else {
-                                            BANNER_TYPES +
-                                                SelectOption(b.type, b.type)
-                                        }
-                                    onChange = { v -> edit(i) { it.copy(type = v) } }
-                                }
-                                TextField {
-                                    label = "Title"
-                                    value = b.title.orEmpty()
-                                    inputId = "as-banner-$i-title"
-                                    hint = "Optional."
-                                    onChange = { v -> edit(i) { it.copy(title = v) } }
-                                }
-                            }
-                            TextArea {
-                                label = "Text"
-                                value = b.content
-                                inputId = "as-banner-$i-content"
-                                rows = 2
-                                error = errors["$i.content"]
-                                onChange = { v -> edit(i) { it.copy(content = v) } }
-                            }
-                            Toggle {
-                                label = "People can close it"
-                                checked = b.dismissible
-                                onChange = { v -> edit(i) { it.copy(dismissible = v) } }
-                            }
-                        }
-                    }
-                }
-                div {
-                    className = cx("admin-settings-actions")
-                    Button {
-                        variant = ButtonVariant.Secondary
-                        size = ButtonSize.Sm
-                        icon = IconName.Plus
-                        testId = "as-banner-add"
-                        onClick = { setItems { it + newBanner() } }
-                        +"Add banner"
-                    }
-                }
-            }
-            formError?.let {
-                div {
-                    asDynamic()["data-testid"] = "as-banners-error"
-                    Notice {
-                        kind = NoticeKind.Error
-                        +it
-                    }
-                }
-            }
-            saveBar("banners", dirty, saving) {
-                setItems(original)
-                setErrors(emptyMap())
-                setFormError(null)
-            }
-        }
-    }
-
-private val SuggestionsEditor =
-    FC<Props>("AdminSettingsSuggestions") {
-        val config = useStore(Config)
-        val loaded = suggestionsOf(config?.defaultPromptSuggestions)
-        val (original, setOriginal) = useState<List<PromptSuggestion>?>(null)
-        val (items, setItems) = useState<List<PromptSuggestion>>(emptyList())
-        val (errors, setErrors) = useState<FieldErrors>(emptyMap())
-        val (formError, setFormError) = useState<String?>(null)
-        val (saving, setSaving) = useState(false)
-        val dirty = original != null && items != original
-        useUnsavedMark("suggestions", dirty)
-
-        // Read the current list fresh from /api/config when the section opens.
-        react.useEffectOnce {
-            val fresh =
-                try {
-                    suggestionsOf(Config.load().defaultPromptSuggestions)
-                } catch (_: ApiError) {
-                    loaded
-                }
-            setOriginal(fresh)
-            setItems(fresh)
-        }
-
-        fun edit(
-            i: Int,
-            f: (PromptSuggestion) -> PromptSuggestion,
-        ) {
-            setItems { list -> list.mapIndexed { j, s -> if (j == i) f(s) else s } }
-            setErrors { it - "$i.title" - "$i.content" }
-            setFormError(null)
-        }
-
-        if (original == null) {
-            div {
-                className = cx("admin-settings-section")
-                Skeleton { lines = 3 }
-            }
-            return@FC
-        }
-        form {
-            className = cx("admin-settings-form")
-            noValidate = true
-            asDynamic()["data-testid"] = "as-suggestions-form"
-            onSubmit = { e ->
-                e.preventDefault()
-                val cleaned = items.map { it.cleaned() }
-                val errs = checkSuggestions(cleaned)
-                setErrors(errs)
-                if (errs.isNotEmpty()) {
-                    setFormError(ConfigForm.FIX_FIELDS)
-                } else if (!saving) {
-                    setSaving(true)
-                    AppScope.launch {
-                        try {
-                            AdminSettingsApi.saveSuggestions(cleaned)
-                            val fresh = runCatching { suggestionsOf(Config.load().defaultPromptSuggestions) }.getOrDefault(cleaned)
-                            setOriginal(fresh)
-                            setItems(fresh)
-                            toast("Suggestions saved", ToastKind.Ok)
-                        } catch (e: ApiError) {
-                            setFormError(e.detail)
-                        }
-                        setSaving(false)
-                    }
-                }
-            }
-            Section {
-                title = t("admin-settings.suggestions", "Prompt suggestions")
-                description = t("admin-settings.suggestions-desc", "Starters shown under the composer of a new chat, for everyone.")
-                testId = "as-suggestions"
-                if (items.isEmpty()) note("No suggestions. A new chat shows only the composer.")
-                ol {
-                    className = cx("admin-settings-cards")
-                    items.forEachIndexed { i, s ->
-                        li {
-                            key = react.Key("s$i")
-                            className = cx("admin-settings-card")
-                            asDynamic()["data-testid"] = "as-suggestion-$i"
-                            div {
-                                className = cx("admin-settings-card-head")
-                                span {
-                                    className = cx("admin-settings-card-title")
-                                    +"Suggestion ${i + 1}"
-                                }
-                                IconButton {
-                                    icon = IconName.Up
-                                    label = "Move suggestion ${i + 1} up"
-                                    disabled = i == 0
-                                    onClick = { setItems { it.moved(i, -1) } }
-                                }
-                                IconButton {
-                                    icon = IconName.Down
-                                    label = "Move suggestion ${i + 1} down"
-                                    disabled = i == items.lastIndex
-                                    onClick = { setItems { it.moved(i, 1) } }
-                                }
-                                IconButton {
-                                    icon = IconName.Trash
-                                    label = "Remove suggestion ${i + 1}"
-                                    testId = "as-suggestion-$i-remove"
-                                    onClick = {
-                                        setItems { list -> list.filterIndexed { j, _ -> j != i } }
-                                        setErrors(emptyMap())
-                                    }
-                                }
-                            }
-                            div {
-                                className = cx("admin-settings-grid")
-                                TextField {
-                                    label = "Title"
-                                    value = s.title.getOrElse(0) { "" }
-                                    inputId = "as-suggestion-$i-title"
-                                    error = errors["$i.title"]
-                                    onChange = { v -> edit(i) { it.copy(title = listOf(v, it.title.getOrElse(1) { "" })) } }
-                                }
-                                TextField {
-                                    label = "Second line"
-                                    value = s.title.getOrElse(1) { "" }
-                                    inputId = "as-suggestion-$i-subtitle"
-                                    hint = "Optional."
-                                    onChange = { v -> edit(i) { it.copy(title = listOf(it.title.getOrElse(0) { "" }, v)) } }
-                                }
-                            }
-                            TextArea {
-                                label = "Prompt"
-                                value = s.content
-                                inputId = "as-suggestion-$i-content"
-                                rows = 2
-                                error = errors["$i.content"]
-                                onChange = { v -> edit(i) { it.copy(content = v) } }
-                            }
-                        }
-                    }
-                }
-                div {
-                    className = cx("admin-settings-actions")
-                    Button {
-                        variant = ButtonVariant.Secondary
-                        size = ButtonSize.Sm
-                        icon = IconName.Plus
-                        testId = "as-suggestion-add"
-                        onClick = { setItems { it + PromptSuggestion(listOf("", ""), "") } }
-                        +"Add suggestion"
-                    }
-                }
-            }
-            formError?.let {
-                div {
-                    asDynamic()["data-testid"] = "as-suggestions-error"
-                    Notice {
-                        kind = NoticeKind.Error
-                        +it
-                    }
-                }
-            }
-            saveBar("suggestions", dirty, saving) {
-                setItems(original)
-                setErrors(emptyMap())
-                setFormError(null)
-            }
-        }
-    }

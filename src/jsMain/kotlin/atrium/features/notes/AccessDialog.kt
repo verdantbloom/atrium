@@ -1,10 +1,13 @@
 package atrium.features.notes
 
-import atrium.core.api.ApiError
-import atrium.core.api.bool
-import atrium.core.api.path
-import atrium.core.auth.Session
 import atrium.core.i18n.t
+import atrium.core.server.AccessLevel
+import atrium.core.server.ApiProblem
+import atrium.core.server.EveryoneAccess
+import atrium.core.server.Note
+import atrium.core.server.NoteUpdate
+import atrium.core.server.Server
+import atrium.core.session.Auth
 import atrium.core.state.AppScope
 import atrium.core.ui.Button
 import atrium.core.ui.ButtonSize
@@ -47,124 +50,99 @@ external interface AccessDialogProps : Props {
     var onSaved: (Note) -> Unit
 }
 
-/** How a person or group is shown in the dialog. */
-private data class Principal(
-    val name: String,
-    val sub: String,
-)
-
-private const val PRIVATE = "private"
-
 /**
- * Who may open and edit a note: everyone signed in (when the account may share publicly), and people and groups
- * with "can read" or "can edit". Saved with `access/update`; the server drops grants the account may not give.
+ * Who may open and edit a note (owner only, rule 3): everyone signed in (with `sharing.notes_public`), and people
+ * (`sharing.with_users`) and groups you belong to (`sharing.with_groups`) with "Can read" or "Can edit", all with
+ * `sharing.notes`. Saved with `PATCH /notes/{id}` (`access`, `If-Match`); a grant the server refuses is shown on its row.
  */
 val AccessDialog =
     FC<AccessDialogProps>("NotesAccessDialog") { props ->
-        val user = Session.user
-        val allowPublic = user?.can("sharing", "public_notes") == true
-        // Missing keys count as allowed (the server's default); the server drops anything the account may not give.
-        val allowUsers = user != null && (user.isAdmin || user.permissions.path("access_grants", "allow_users").bool != false)
-        val allowGroups = user != null && (user.isAdmin || user.permissions.path("access_grants", "allow_groups").bool != false)
-        val (state, setState) = useState(AccessState())
-        val (names, setNames) = useState<Map<String, Principal>>(emptyMap())
-        val (groups, setGroups) = useState<List<NoteGroup>>(emptyList())
+        val allowPublic = Auth.can("sharing.notes_public")
+        val allowUsers = Auth.can("sharing.notes") && Auth.can("sharing.with_users")
+        val allowGroups = Auth.can("sharing.notes") && Auth.can("sharing.with_groups")
+        val (state, setState) = useState(ShareState())
         val (query, setQuery) = useState("")
-        val (results, setResults) = useState<List<AccessEntryCandidate>?>(null)
+        val (results, setResults) = useState<List<ShareEntry>?>(null)
         val (searching, setSearching) = useState(false)
         val (saving, setSaving) = useState(false)
+        val (errors, setErrors) = useState<Map<Int, String>>(emptyMap())
 
-        // Fresh state from the note each time the dialog opens; resolve names of the people and groups in it.
+        // Fresh state from the note each time the dialog opens.
         useEffect(props.open) {
             if (!props.open) return@useEffect
-            val initial = NotesLogic.accessOf(props.note.accessGrants.orEmpty())
-            setState(initial)
+            setState(NotesLogic.shareOf(props.note.access))
             setQuery("")
             setResults(null)
-            val known = mutableMapOf<String, Principal>()
-            val shareable =
-                if (allowGroups) {
-                    try {
-                        NotesApi.groups()
-                    } catch (_: ApiError) {
-                        emptyList()
-                    }
-                } else {
-                    emptyList()
-                }
-            setGroups(shareable)
-            for (g in shareable) known["group:${g.id}"] = groupPrincipal(g)
-            for (e in initial.entries) {
-                val key = "${e.type}:${e.id}"
-                if (key in known) continue
-                known[key] =
-                    try {
-                        if (e.type == "user") {
-                            val u = NotesApi.userInfo(e.id)
-                            Principal(u.name.ifBlank { u.email }, u.email)
-                        } else {
-                            groupPrincipal(NotesApi.groupInfo(e.id))
-                        }
-                    } catch (_: ApiError) {
-                        Principal(if (e.type == "user") "Unknown person" else "Unknown group", e.id.take(8))
-                    }
-            }
-            setNames(known.toMap())
+            setErrors(emptyMap())
         }
 
-        // Search people (server) and groups (already loaded) as the user types.
+        // Search people and groups as the user types (`GET /directory`; `q` needs 2 characters).
         useEffect(query, props.open) {
             val q = query.trim()
-            if (!props.open || q.isEmpty()) {
+            if (!props.open || !NotesLogic.searchable(q)) {
                 setResults(null)
                 return@useEffect
             }
             delay(250)
             setSearching(true)
-            val found = mutableListOf<AccessEntryCandidate>()
-            if (allowUsers) {
+            val found = mutableListOf<ShareEntry>()
+            for (kind in listOfNotNull("user".takeIf { allowUsers }, "group".takeIf { allowGroups })) {
                 try {
-                    NotesApi.searchUsers(q).users.forEach { u ->
-                        if (u.id != props.note.ownerId && u.role != "pending") {
-                            found += AccessEntryCandidate("user", u.id, Principal(u.name.ifBlank { u.email }, u.email))
-                        }
+                    Server.usersGroups.searchDirectory(kind, q = q, limit = 8).items.forEach { d ->
+                        if (d.id == props.note.owner.id) return@forEach
+                        val sub = if (d.kind == "group") NotesLogic.groupSub(d.memberCount) else d.email.orEmpty()
+                        found += ShareEntry(d.kind, d.id, d.name, sub, AccessLevel.Read)
                     }
-                } catch (_: ApiError) {
+                } catch (e: ApiProblem) {
+                    if (e.status != 403) toastError(e)
                 }
             }
-            groups
-                .filter { it.name.contains(q, ignoreCase = true) }
-                .forEach { found += AccessEntryCandidate("group", it.id, groupPrincipal(it)) }
-            setResults(found.filterNot { c -> state.entries.any { it.type == c.type && it.id == c.id } }.take(8))
+            setResults(found.filterNot { c -> state.entries.any { it.type == c.type && it.id == c.id } }.take(10))
             setSearching(false)
         }
 
-        fun add(c: AccessEntryCandidate) {
-            setNames(names + ("${c.type}:${c.id}" to c.principal))
-            setState(NotesLogic.withEntry(state, AccessEntry(c.type, c.id, AccessLevel.Read)))
+        fun add(entry: ShareEntry) {
+            setState(NotesLogic.withEntry(state, entry))
             setQuery("")
             setResults(null)
         }
 
         fun save() {
             setSaving(true)
+            setErrors(emptyMap())
             AppScope.launch {
                 try {
-                    val wanted = NotesLogic.grantsOf(state)
-                    val saved = NotesApi.updateAccess(props.note.id, wanted)
-                    props.onSaved(saved)
-                    val kept = saved.accessGrants.orEmpty().size
-                    if (kept < wanted.size) {
-                        Toasts.show(
-                            t("notes.share-partial", "Some sharing wasn't saved: your account isn't allowed to share that way."),
-                            ToastKind.Info,
+                    val saved =
+                        Server.notes.updateNote(
+                            props.note.id,
+                            NoteUpdate(access = NotesLogic.accessOf(state)),
+                            ifMatch = props.note.version,
                         )
-                    } else {
-                        Toasts.show(t("notes.share-saved", "Sharing updated"), ToastKind.Ok)
-                    }
+                    props.onSaved(saved)
+                    NotesSignal.bump()
+                    Toasts.show(t("notes.share-saved", "Sharing updated"), ToastKind.Ok)
                     props.onClose()
-                } catch (e: ApiError) {
-                    toastError(e)
+                } catch (e: ApiProblem) {
+                    when (e.code) {
+                        ApiProblem.VALIDATION_FAILED -> {
+                            setErrors(NotesLogic.shareErrors(e))
+                        }
+
+                        ApiProblem.VERSION_MISMATCH -> {
+                            // Renamed or shared elsewhere meanwhile: start again from the current sharing.
+                            try {
+                                val fresh = Server.notes.getNote(props.note.id)
+                                props.onSaved(fresh)
+                                setState(NotesLogic.shareOf(fresh.access))
+                            } catch (_: ApiProblem) {
+                            }
+                            Toasts.show(t("notes.share-stale", "Sharing changed in the meantime. Check it and save again."), ToastKind.Info)
+                        }
+
+                        else -> {
+                            toastError(e)
+                        }
+                    }
                 } finally {
                     setSaving(false)
                 }
@@ -174,16 +152,14 @@ val AccessDialog =
         val canAdd = allowUsers || allowGroups
         val everyoneOptions =
             listOfNotNull(
-                SelectOption(PRIVATE, t("notes.access-private", "Only the people below")),
-                if (allowPublic ||
-                    state.everyone != null
-                ) {
-                    SelectOption(AccessLevel.Read.name, t("notes.access-all-read", "Everyone signed in can read"))
+                SelectOption(EveryoneAccess.None.value, t("notes.access-private", "Only the people below")),
+                if (allowPublic || state.everyone != EveryoneAccess.None) {
+                    SelectOption(EveryoneAccess.Read.value, t("notes.access-all-read", "Everyone signed in can read"))
                 } else {
                     null
                 },
-                if (allowPublic || state.everyone == AccessLevel.Write) {
-                    SelectOption(AccessLevel.Write.name, t("notes.access-all-write", "Everyone signed in can edit"))
+                if (allowPublic || state.everyone == EveryoneAccess.Write) {
+                    SelectOption(EveryoneAccess.Write.value, t("notes.access-all-write", "Everyone signed in can edit"))
                 } else {
                     null
                 },
@@ -214,16 +190,18 @@ val AccessDialog =
                 className = cx("notes-access")
                 SelectField {
                     label = t("notes.access-general", "General access")
-                    value = state.everyone?.name ?: PRIVATE
+                    value = state.everyone.value
                     options = everyoneOptions
-                    disabled = !allowPublic && state.everyone == null
+                    inputId = "notes-access-everyone"
+                    disabled = !allowPublic && state.everyone == EveryoneAccess.None
+                    error = errors[-1]
                     hint =
                         if (allowPublic) {
                             null
                         } else {
                             t("notes.access-no-public", "Your account can't share notes with everyone.")
                         }
-                    onChange = { v -> setState(state.copy(everyone = if (v == PRIVATE) null else AccessLevel.valueOf(v))) }
+                    onChange = { v -> setState(state.copy(everyone = EveryoneAccess(v))) }
                 }
                 h3 {
                     className = cx("ui-section-label", "notes-access-label")
@@ -241,7 +219,7 @@ val AccessDialog =
                                 when {
                                     allowUsers && allowGroups -> t("notes.access-add-ph", "Search by name or email, or a group")
                                     allowUsers -> t("notes.access-add-ph-users", "Search by name or email")
-                                    else -> t("notes.access-add-ph-groups", "Search groups")
+                                    else -> t("notes.access-add-ph-groups", "Search your groups")
                                 }
                             inputId = "notes-access-search"
                         }
@@ -267,11 +245,11 @@ val AccessDialog =
                                                 Icon { name = if (c.type == "group") IconName.Users else IconName.User }
                                                 span {
                                                     className = cx("notes-access-name", "truncate")
-                                                    +c.principal.name
+                                                    +c.name
                                                 }
                                                 span {
                                                     className = cx("notes-access-sub", "truncate")
-                                                    +c.principal.sub
+                                                    +c.sub
                                                 }
                                             }
                                         }
@@ -289,14 +267,19 @@ val AccessDialog =
                 if (state.entries.isEmpty()) {
                     EmptyState {
                         icon = IconName.Lock
-                        title = t("notes.access-only-you", "Only you (and administrators) can open this note")
+                        heading = 4
+                        title =
+                            if (state.everyone == EveryoneAccess.None) {
+                                t("notes.access-only-you", "Only you can open this note")
+                            } else {
+                                t("notes.access-no-people", "No one else has been added")
+                            }
                     }
                 } else {
                     ul {
                         className = cx("notes-access-list")
                         ariaLabel = t("notes.access-people", "People and groups")
-                        for (e in state.entries) {
-                            val p = names["${e.type}:${e.id}"]
+                        state.entries.forEachIndexed { index, e ->
                             li {
                                 key = react.Key("${e.type}:${e.id}")
                                 className = cx("notes-access-row")
@@ -306,26 +289,37 @@ val AccessDialog =
                                     className = cx("notes-access-who")
                                     span {
                                         className = cx("notes-access-name", "truncate")
-                                        +(p?.name ?: "…")
+                                        +e.name
                                     }
                                     span {
                                         className = cx("notes-access-sub", "truncate")
-                                        +(p?.sub ?: "")
+                                        +e.sub
+                                    }
+                                    errors[index]?.let { msg ->
+                                        span {
+                                            className = cx("notes-access-error")
+                                            asDynamic()["data-testid"] = "notes-access-error"
+                                            +msg
+                                        }
                                     }
                                 }
                                 div {
                                     className = cx("notes-access-level")
                                     SelectField {
-                                        label = t("notes.access-level-for", "Access for {name}", "name" to (p?.name ?: e.id))
+                                        label = t("notes.access-level-for", "Access for {name}", "name" to e.name)
                                         hideLabel = true
-                                        value = e.level.name
-                                        options = AccessLevel.entries.map { SelectOption(it.name, it.label) }
-                                        onChange = { v -> setState(NotesLogic.withEntry(state, e.copy(level = AccessLevel.valueOf(v)))) }
+                                        value = e.level.value
+                                        options =
+                                            listOf(
+                                                SelectOption(AccessLevel.Read.value, t("notes.can-read", "Can read")),
+                                                SelectOption(AccessLevel.Write.value, t("notes.can-edit", "Can edit")),
+                                            )
+                                        onChange = { v -> setState(NotesLogic.withEntry(state, e.copy(level = AccessLevel(v)))) }
                                     }
                                 }
                                 IconButton {
                                     icon = IconName.Close
-                                    label = t("notes.access-remove", "Remove {name}", "name" to (p?.name ?: e.id))
+                                    label = t("notes.access-remove", "Remove {name}", "name" to e.name)
                                     size = ButtonSize.Sm
                                     testId = "notes-access-remove"
                                     onClick = { setState(NotesLogic.withoutEntry(state, e.type, e.id)) }
@@ -337,16 +331,3 @@ val AccessDialog =
             }
         }
     }
-
-/** A search result that can be added. */
-private data class AccessEntryCandidate(
-    val type: String,
-    val id: String,
-    val principal: Principal,
-)
-
-private fun groupPrincipal(g: NoteGroup): Principal =
-    Principal(
-        g.name,
-        if (g.memberCount == 1) "Group · 1 member" else "Group · ${g.memberCount} members",
-    )

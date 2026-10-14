@@ -1,124 +1,100 @@
 package atrium.features.notes
 
-import atrium.core.api.ApiJson
-import atrium.core.js.Lazy
-import atrium.core.js.newDoc
-import kotlinx.coroutines.DelicateCoroutinesApi
-import kotlinx.coroutines.GlobalScope
-import kotlinx.coroutines.promise
-import kotlinx.serialization.builtins.ListSerializer
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonPrimitive
+import atrium.core.realtime.NoteChangedData
+import atrium.core.realtime.RealtimeEvents
+import atrium.core.server.AccessLevel
+import atrium.core.server.ApiProblem
+import atrium.core.server.EveryoneAccess
+import atrium.core.server.MyAccess
+import atrium.core.server.Note
+import atrium.core.server.NoteAssistCompleted
+import atrium.core.server.NoteAssistDelta
+import atrium.core.server.NoteAssistStarted
+import atrium.core.server.NotePage
+import atrium.core.server.NoteYjsApplyResult
+import atrium.core.server.ServerJson
+import atrium.core.server.SseParser
+import kotlinx.serialization.json.JsonObject
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** Responses from contract/fixtures/notes (crud, list, search, access) decode into the feature's models. */
+/** Real answers of atrium-server ([NotesRecorded]) decode into the generated models the feature uses. */
 class NotesModelsTest {
     @Test
-    fun fullNoteFromGet() {
-        val json =
-            """{"id":"90000000-0000-0000-0000-000000000001","user_id":"00000000-0000-0000-0000-000000000002","title":"Read",
-            "data":{},"meta":null,"is_pinned":false,"access_grants":[{"id":"a9000000-0000-0000-0000-000000000001",
-            "resource_type":"note","resource_id":"90000000-0000-0000-0000-000000000001","principal_type":"user",
-            "principal_id":"00000000-0000-0000-0000-000000000003","permission":"read","created_at":1700000000}],
-            "created_at":1700004100000000000,"updated_at":1700004100000000000,"write_access":false}"""
-        val note = ApiJson.decodeFromString(Note.serializer(), json)
-        assertEquals("Read", note.title)
-        assertEquals(false, note.writeAccess)
-        assertEquals("00000000-0000-0000-0000-000000000002", note.ownerId)
-        assertEquals(1700004100L, NotesLogic.seconds(note.updatedAt))
-        assertEquals(AccessGrant("a9000000-0000-0000-0000-000000000001", "user", "00000000-0000-0000-0000-000000000003", "read"), note.accessGrants!![0])
-        assertEquals("", NotesLogic.markdownOf(note.data))
+    fun noteWithGrants() {
+        val note = ServerJson.decodeFromString(Note.serializer(), NotesRecorded.note)
+        assertEquals("Weekly sync", note.title)
+        assertEquals("# Hello\n\n**World**", note.content)
+        assertEquals("Hello World", note.preview)
+        assertEquals(MyAccess.Owner, note.myAccess)
+        assertEquals(EveryoneAccess.Read, note.everyoneAccess)
+        assertTrue(note.shared)
+        assertEquals(2, note.version)
+        assertNull(note.lastEditedBy)
+        val share = NotesLogic.shareOf(note.access)
+        assertEquals(EveryoneAccess.Read, share.everyone)
+        assertEquals(listOf("Bea Fixture", "Crew"), share.entries.map { it.name }, "names from the grants' principals")
+        assertEquals(listOf(AccessLevel.Write, AccessLevel.Read), share.entries.map { it.level })
+        assertEquals("Group · 2 members", share.entries[1].sub)
+        assertEquals("Everyone can read", NotesLogic.accessSummary(note.everyoneAccess, note.access?.grants?.size, note.shared))
+        assertEquals(NotesRecorded.stateVector, note.yjsStateVector)
     }
 
     @Test
-    fun listRowsCarryTheOwner() {
-        val json =
-            """[{"id":"90000000-0000-0000-0000-000000000004","title":"No md","data":{"content":{"md":""}},"is_pinned":true,
-            "updated_at":1700004300000000000,"created_at":1700004300000000000,"user":{"id":"00000000-0000-0000-0000-000000000002",
-            "name":"User","role":"user","email":"user@example.com"}}]"""
-        val rows = ApiJson.decodeFromString(ListSerializer(Note.serializer()), json)
-        assertEquals(1, rows.size)
-        assertTrue(rows[0].isPinned)
-        assertEquals("User", rows[0].user?.name)
-        assertEquals("00000000-0000-0000-0000-000000000002", rows[0].ownerId)
-        assertNull(rows[0].writeAccess)
+    fun pageOfSummaries() {
+        val page = ServerJson.decodeFromString(NotePage.serializer(), NotesRecorded.page)
+        assertEquals(2, page.items.size)
+        assertNull(page.nextCursor)
+        assertEquals("Hello World", page.items[0].preview)
+        assertEquals("Admin", page.items[1].lastEditedBy?.name)
     }
 
     @Test
-    fun searchResult() {
-        val json =
-            """{"items":[{"id":"90000000-0000-0000-0000-000000000001","user_id":"00000000-0000-0000-0000-000000000002",
-            "title":"Shopping list","data":{"content":{"md":"Groceries: banana, apples"}},"meta":null,"is_pinned":false,
-            "access_grants":[],"created_at":1,"updated_at":2,"user":{"id":"00000000-0000-0000-0000-000000000002","name":"User",
-            "role":"user","email":"user@example.com"}}],"total":1}"""
-        val result = ApiJson.decodeFromString(NoteSearchResult.serializer(), json)
-        assertEquals(1, result.total)
-        assertEquals("Groceries: banana, apples", NotesLogic.markdownOf(result.items[0].data))
-        assertEquals(emptyList(), result.items[0].accessGrants)
-    }
-
-    @Test
-    fun usersAndGroups() {
-        val users =
-            ApiJson.decodeFromString(
-                NoteUserList.serializer(),
-                """{"users":[{"status_emoji":null,"id":"u3","name":"Other","email":"other@example.com","role":"user","bio":null,
-                "groups":[],"is_active":false}],"total":4}""",
+    fun httpYjsAnswerAndProblem() {
+        val applied = ServerJson.decodeFromString(NoteYjsApplyResult.serializer(), NotesRecorded.applied)
+        assertEquals(false, applied.changed, "the same bytes again change nothing")
+        assertEquals(NotesRecorded.stateVector, applied.stateVector)
+        val raw = ServerJson.parseToJsonElement(NotesRecorded.badGrant) as JsonObject
+        val problem =
+            ApiProblem(
+                422,
+                ApiProblem.VALIDATION_FAILED,
+                "x",
+                errors =
+                    ServerJson.decodeFromJsonElement(
+                        kotlinx.serialization.builtins.ListSerializer(
+                            atrium.core.server.FieldError
+                                .serializer(),
+                        ),
+                        raw["errors"]!!,
+                    ),
             )
-        assertEquals("Other", users.users[0].name)
-        assertEquals(4, users.total)
-        val group =
-            ApiJson.decodeFromString(
-                NoteGroup.serializer(),
-                """{"id":"g1","user_id":"u1","name":"Team","description":"","data":null,"meta":null,"permissions":null,
-                "created_at":1,"updated_at":1,"member_count":3}""",
+        assertEquals(mapOf(0 to "This person or group no longer exists."), NotesLogic.shareErrors(problem))
+    }
+
+    @Test
+    fun assistStream() {
+        val events = SseParser().feed(NotesRecorded.assist)
+        assertEquals("assist.started", events.first().event)
+        assertEquals("mock", ServerJson.decodeFromString(NoteAssistStarted.serializer(), events.first().data).modelId)
+        val deltas = events.filter { it.event == "assist.delta" }.map { ServerJson.decodeFromString(NoteAssistDelta.serializer(), it.data).text }
+        assertEquals(listOf("Stay", " token", " stay"), deltas)
+        val done = ServerJson.decodeFromString(NoteAssistCompleted.serializer(), events.last { it.event == "assist.completed" }.data)
+        assertTrue(done.text.startsWith(deltas.joinToString("")), "completed text is the concatenated deltas")
+        assertEquals(200, done.usage.outputTokens)
+    }
+
+    @Test
+    fun noteChangedEvent() {
+        val data =
+            ServerJson.decodeFromString(
+                NoteChangedData.serializer(),
+                """{"noteId":"n","title":"Weekly sync","version":4,"updatedAt":"2026-10-13T14:05:09.120Z","lastEditedBy":{"id":"u","name":"Ada Lovelace","avatarUrl":null},"lastEditedAt":"2026-10-13T14:05:09.120Z","changes":["title"]}""",
             )
-        assertEquals(3, group.memberCount)
+        assertEquals(listOf("title"), data.changes)
+        assertEquals("Ada Lovelace", data.lastEditedBy?.name)
+        assertEquals("note.changed", RealtimeEvents.NoteChanged.name)
     }
-
-    @Test
-    fun updateBytesRoundTrip() {
-        val json = JsonArray(listOf(1, 3, 233, 7, 0, 255).map { JsonPrimitive(it) })
-        val bytes = CollabSession.toBytes(json)
-        assertEquals(6, bytes.length.unsafeCast<Int>())
-        assertEquals(json, CollabSession.bytesToJson(bytes))
-        assertTrue(CollabSession.isEmptyUpdate(CollabSession.toBytes(JsonArray(listOf(JsonPrimitive(0), JsonPrimitive(0))))))
-        assertTrue(CollabSession.isEmptyUpdate(CollabSession.toBytes(null)))
-        assertFalse(CollabSession.isEmptyUpdate(bytes))
-    }
-
-    /** Two tabs that seed an empty shared document at the same time end up with one copy of the text, not two. */
-    @OptIn(DelicateCoroutinesApi::class)
-    @Test
-    fun concurrentSeedsMergeIntoOneCopy() =
-        GlobalScope.promise {
-            val y = Lazy.yjs()
-            val md = "Day one: harbour walk"
-
-            fun seedUpdate(): dynamic {
-                val d = y.newDoc()
-                d.asDynamic().clientID = NotesLogic.seedClientId(md)
-                d.getText(CollabSession.TEXT_NAME).insert(0, md)
-                val update = y.encodeStateAsUpdate(d)
-                d.destroy()
-                return update
-            }
-            val a = y.newDoc()
-            val b = y.newDoc()
-            y.applyUpdate(a, seedUpdate())
-            y.applyUpdate(b, seedUpdate())
-            // Each tab then edits and both exchange everything.
-            a.getText(CollabSession.TEXT_NAME).insert(0, "A: ")
-            b.getText(CollabSession.TEXT_NAME).insert(md.length, " (B)")
-            y.applyUpdate(a, y.encodeStateAsUpdate(b))
-            y.applyUpdate(b, y.encodeStateAsUpdate(a))
-            assertEquals("A: $md (B)", a.getText(CollabSession.TEXT_NAME).toString())
-            assertEquals(a.getText(CollabSession.TEXT_NAME).toString(), b.getText(CollabSession.TEXT_NAME).toString())
-            a.destroy()
-            b.destroy()
-        }
 }
