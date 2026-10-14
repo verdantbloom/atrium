@@ -1,82 +1,78 @@
-// Shared steps for the workspace-models e2e files (a .js module, so e2e.sh, which runs *.mjs, does not run it as a test).
-import { api, clickText, sleep, waitFor } from '../lib.mjs';
+// Shared steps of the workspace-models e2e files (a .js module, so e2e.sh, which runs *.mjs, does not run it as a test).
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { sleep, waitFor } from '../lib.mjs';
 
-export const SHOTS = process.env.ATRIUM_SHOTS || new URL('../../../reports/atrium-workspace-models', import.meta.url).pathname;
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+/** Screenshots: reports/ar-workspace/workspace-models-<screen>-<size>.png (override the folder with ATRIUM_SHOTS). */
+export const SHOTS = process.env.ATRIUM_SHOTS || path.resolve(HERE, '../../reports/ar-workspace');
+/** Failure screenshots go to a scratch folder, not the report. */
+export const FAILS = path.resolve(HERE, '../../build/e2e-fail/workspace-models');
+export const shotName = (screen) => `workspace-models-${screen}`;
+export const PICTURE = path.resolve(HERE, '../../design/shot-empty.png');
 
-export const bodyText = (s) => s.page.evaluate(() => document.body.innerText);
+/** The text of the main area. */
+export const mainText = (s, page = s.page) => page.evaluate(() => document.querySelector('#main')?.innerText || document.body.innerText);
 
-/** Wait until the page's text matches `re`. */
-export async function expectText(s, re, timeout = 15000) {
-  await waitFor(async () => re.test(await bodyText(s)), { timeout, what: `text ${re}` });
+export async function expectText(s, re, { timeout = 15000, page = s.page } = {}) {
+  await waitFor(async () => re.test(await mainText(s, page)), { timeout, what: `text ${re}` });
 }
 
-/** Wait until the page's text no longer matches `re`. */
-export async function expectNoText(s, re, timeout = 15000) {
-  await waitFor(async () => !re.test(await bodyText(s)), { timeout, what: `no text ${re}` });
+export async function expectNoText(s, re, { timeout = 15000, page = s.page } = {}) {
+  await waitFor(async () => !re.test(await mainText(s, page)), { timeout, what: `no text ${re}` });
 }
 
-/** Wait for a toast whose text matches `re`. */
+/** A toast whose text matches `re`. */
 export async function expectToast(s, re, timeout = 15000) {
-  await waitFor(() => s.page.$$eval('.ui-toast', (els, src) => els.some((e) => new RegExp(src).test(e.innerText)), re.source), {
-    timeout,
-    what: `toast ${re}`,
-  });
+  await waitFor(() => s.page.$$eval('.ui-toast', (els, src) => els.some((e) => new RegExp(src).test(e.innerText)), re.source), { timeout, what: `toast ${re}` });
 }
 
-/** Replace an input's text. */
-export async function fill(s, sel, text) {
-  await s.page.click(sel);
-  await s.page.keyboard.down('Control');
-  await s.page.keyboard.press('a');
-  await s.page.keyboard.up('Control');
-  await s.page.keyboard.press('Backspace');
-  if (text) await s.page.type(sel, text);
+/** Replace an input's or textarea's text by typing. */
+export async function fill(s, sel, text, page = s.page) {
+  await page.click(sel);
+  await page.keyboard.down('Control');
+  await page.keyboard.press('KeyA');
+  await page.keyboard.up('Control');
+  await page.keyboard.press('Backspace');
+  if (text) await page.type(sel, text);
 }
 
-/** The form control labelled `label` (exact text of its <label>). */
-export async function byLabel(s, label) {
-  const handle = await s.page.evaluateHandle((text) => {
-    const l = [...document.querySelectorAll('label')].find((x) => x.textContent.trim() === text);
-    return l ? document.getElementById(l.htmlFor) : null;
-  }, label);
-  const el = handle.asElement();
-  if (!el) throw new Error(`no control labelled "${label}"`);
-  return el;
+/** Pick `value` in the <select> `sel`. */
+export async function choose(s, sel, value, page = s.page) {
+  await page.waitForSelector(sel, { visible: true });
+  await page.select(sel, value);
+  await sleep(80);
 }
 
-/** Pick `value` in the <select> labelled `label`. */
-export async function choose(s, label, value) {
-  const el = await byLabel(s, label);
-  await el.select(value);
-  await sleep(100);
-}
-
-/** The value of the control labelled `label`. */
-export async function valueByLabel(s, label) {
-  const el = await byLabel(s, label);
-  return el.evaluate((e) => e.value);
-}
+export const valueOf = (s, sel, page = s.page) => page.$eval(sel, (e) => e.value);
 
 /** The switch inside the element with test id `testId`. */
-export const switchState = (s, testId) =>
-  s.page.$eval(`[data-testid="${testId}"] button[role="switch"]`, (e) => e.getAttribute('aria-checked') === 'true');
+export const switchState = (s, testId, page = s.page) =>
+  page.$eval(`[data-testid="${testId}"] button[role="switch"]`, (e) => e.getAttribute('aria-checked') === 'true');
 
-export async function flip(s, testId) {
-  const before = await switchState(s, testId);
-  await s.page.click(`[data-testid="${testId}"] button[role="switch"]`);
-  await waitFor(async () => (await switchState(s, testId)) !== before, { what: `switch ${testId} flips` });
+export async function setSwitch(s, testId, on, page = s.page) {
+  if ((await switchState(s, testId, page)) === on) return;
+  await page.click(`[data-testid="${testId}"] button[role="switch"]`);
+  await waitFor(async () => (await switchState(s, testId, page)) === on, { what: `switch ${testId} ${on}` });
 }
 
-/** The list row of model `id`. */
 export const rowSel = (id) => `[data-testid="workspace-models-row"][data-model-id="${id}"]`;
+export const rowIds = (s, page = s.page) => page.$$eval('[data-testid="workspace-models-row"]', (els) => els.map((e) => e.getAttribute('data-model-id')));
 
-/** Ids of the rows on the list, top to bottom. */
-export const rowIds = (s) => s.page.$$eval('[data-testid="workspace-models-row"]', (els) => els.map((e) => e.getAttribute('data-model-id')));
+/** Open the list and wait until it shows rows or an empty state. */
+export async function openList(s, page = s.page) {
+  if (page === s.page) await s.goto('/workspace/models', { waitFor: '[data-testid="workspace-models-page"]' });
+  else await page.goto(s.BASE + '/workspace/models', { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('[data-testid="workspace-models-page"]', { visible: true });
+  await waitFor(async () => !(await page.$('[data-testid="workspace-models-page"] .ui-skeleton')), { what: 'list loaded' });
+  if (page === s.page) await s.idle();
+}
 
-/** Open the list page and wait for it to settle. */
-export async function openList(s) {
-  await s.goto('/workspace/models', { waitFor: '[data-testid="workspace-models-page"]' });
-  await waitFor(async () => !(await s.page.$('.ui-skeleton')), { what: 'list loaded' });
+/** Open the editor of `id`. */
+export async function openEditor(s, id) {
+  await s.goto(`/workspace/models/edit/${encodeURIComponent(id)}`, { waitFor: '[data-testid="workspace-models-editor"]' });
+  await s.page.waitForSelector('#workspace-models-name', { visible: true });
   await s.idle();
 }
 
@@ -88,22 +84,47 @@ export async function rowAction(s, id, action) {
   await s.page.click(`[data-testid="workspace-models-action-${action}"]`);
 }
 
-/** Confirm the open confirm dialog. */
-export async function confirm(s) {
+/** The row menu of `id` offers these actions (test ids without the prefix). */
+export async function rowActions(s, id) {
+  await s.page.click(`${rowSel(id)} [data-testid="workspace-models-row-menu"]`);
+  await s.page.waitForSelector('[data-testid="workspace-models-action-edit"]', { visible: true });
+  const list = await s.page.$$eval('[data-testid^="workspace-models-action-"]', (els) => els.map((e) => e.dataset.testid.replace('workspace-models-action-', '')));
+  await s.page.keyboard.press('Escape');
+  await sleep(150);
+  return list;
+}
+
+export async function confirmDialog(s) {
   await s.page.waitForSelector('[data-testid="confirm-dialog-confirm"]', { visible: true });
   await sleep(200);
   await s.page.click('[data-testid="confirm-dialog-confirm"]');
   await waitFor(async () => !(await s.page.$('[data-testid="confirm-dialog-confirm"]')), { what: 'dialog closed' });
 }
 
-/** A regular user for the sharing and permission checks. */
-export const UMA = { name: 'Uma Reviewer', email: 'uma@atrium.test', password: 'uma-pass-123' };
+/** Click Save through the DOM (a toast in the corner may cover the button). */
+export const save = (s, page = s.page) => page.$eval('[data-testid="workspace-models-save"]', (b) => b.click());
 
-/** Create `user` (role "user") unless it exists; returns `{id, ...}`. */
-export async function ensureUser(base, adminToken, user) {
-  const found = (await api(base, adminToken, 'GET', `/api/v1/users/search?query=${encodeURIComponent(user.email)}`)).users.find((u) => u.email === user.email);
-  if (found) return found;
-  return api(base, adminToken, 'POST', '/api/v1/auths/add', { ...user, role: 'user' });
+/** Save and wait for the list. */
+export async function saveAndBack(s) {
+  await save(s);
+  await waitFor(async () => new URL(s.page.url()).pathname === '/workspace/models', { what: 'back on the list' });
+  await s.idle();
 }
 
-export { clickText };
+/** Allow downloads into `dir`; returns a function that waits for a new file there and returns its path. */
+export async function downloads(page, dir) {
+  fs.mkdirSync(dir, { recursive: true });
+  const cdp = await page.createCDPSession();
+  await cdp.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: dir });
+  return async (before = new Set()) =>
+    waitFor(
+      () => {
+        const f = fs.readdirSync(dir).find((n) => !before.has(n) && n.endsWith('.json'));
+        return f ? path.join(dir, f) : null;
+      },
+      { what: 'a downloaded file' },
+    );
+}
+
+/** Ids of models in a ModelPage-like list. */
+export const ids = (page) => page.items.map((m) => m.id);

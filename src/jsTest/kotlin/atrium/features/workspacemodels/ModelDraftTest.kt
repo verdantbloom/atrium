@@ -1,53 +1,62 @@
 package atrium.features.workspacemodels
 
-import atrium.core.api.ApiJson
-import atrium.core.api.arr
-import atrium.core.api.bool
-import atrium.core.api.jsonObject
-import atrium.core.api.obj
-import atrium.core.api.str
+import atrium.core.server.AccessControl
+import atrium.core.server.AccessGrant
+import atrium.core.server.AccessLevel
+import atrium.core.server.EveryoneAccess
+import atrium.core.server.Model
+import atrium.core.server.ModelBuiltinTool
+import atrium.core.server.ModelCreate
+import atrium.core.server.ServerJson
+import atrium.core.server.ServerJsonOut
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+/** A custom model as atrium-server returns it (`GET /api/v1/models/research-helper`, recorded). */
+internal val RECORDED_MODEL =
+    """
+    {"id":"research-helper","kind":"custom","name":"Research helper","description":"Finds papers","baseModelId":"mock",
+     "connection":null,"otherConnections":[],"upstreamId":null,"ownedBy":null,
+     "owner":{"id":"u1","name":"Admin","avatarUrl":null},"tags":["work"],"iconUrl":"/api/v1/models/research-helper/icon?v=2",
+     "enabled":true,"hidden":true,"available":true,"unavailableReason":null,"overridden":false,"isDefault":false,"position":3,
+     "capabilities":{"vision":true,"fileUpload":true,"fileContext":true,"webSearch":false,"imageGeneration":true,"codeInterpreter":true,
+       "citations":true,"statusUpdates":true,"builtinTools":true,"usage":false,"reasoning":true,"toolCalling":true},
+     "defaultFeatures":{"webSearch":false,"imageGeneration":true,"codeInterpreter":false},
+     "params":{"temperature":0.3,"maxTokens":512,"topP":null,"topK":null,"minP":null,"frequencyPenalty":null,"presencePenalty":null,
+       "seed":null,"stop":["###","END"],"reasoningEffort":"low","reasoningBudgetTokens":null,"functionCalling":null,"contextWindow":null,
+       "keepAlive":null,"extra":{"foo":1}},
+     "systemPrompt":"Be careful.","suggestions":[{"title":"Hi","subtitle":null,"prompt":"Say hi"}],
+     "knowledgeIds":["k1"],"toolServerIds":["t1"],"builtinTools":["web_search","notes"],"skillIds":["s1"],
+     "voice":{"voiceId":null,"blend":[{"voiceId":"af_heart","weight":0.6},{"voiceId":"bm_george","weight":0.4}],"speed":1.1},
+     "access":{"everyone":"read","grants":[
+       {"principalType":"group","principalId":"g1","level":"write","principal":{"id":"g1","name":"Reviewers","memberCount":3}},
+       {"principalType":"user","principalId":"u2","level":"read","principal":{"id":"u2","name":"Uma","email":"uma@atrium.test"}}]},
+     "accessInherited":false,"myAccess":"owner","arena":null,"contextWindowTokens":null,"maxOutputTokens":null,"meta":{},
+     "version":4,"createdAt":"2026-10-14T07:44:04.834Z","updatedAt":"2026-10-14T07:44:04.834Z"}
+    """.trimIndent()
+
 class ModelDraftTest {
-    /** A full record as `GET /api/v1/models/model` returns it (shape of contract/fixtures/models-workspace/get.json). */
-    private val record =
-        ApiJson.decodeFromString(
-            WorkspaceModel.serializer(),
-            """
-            {"id": "helper", "user_id": "u1", "base_model_id": "mock", "name": "Helper",
-             "params": {"system": "Be kind", "temperature": 0.5, "max_tokens": 256, "stop": ["###", "END"], "custom_thing": 7},
-             "meta": {"profile_image_url": "data:image/png;base64,AAAA", "background_image_url": null, "description": "A helper",
-                      "i18n": null, "capabilities": {"vision": true, "citations": false},
-                      "knowledge": [{"id": "kb", "name": "Docs", "type": "collection"}],
-                      "tags": [{"name": "work"}, {"name": "play"}], "suggestion_prompts": [{"content": "hi"}],
-                      "toolIds": ["weather"], "defaultFeatureIds": ["web_search"], "hidden": true, "extra": {"a": 1},
-                      "chat_variables_schema": {"fields": []}},
-             "access_grants": [
-               {"id": "g1", "resource_type": "model", "resource_id": "helper", "principal_type": "user", "principal_id": "*", "permission": "read", "created_at": 1},
-               {"id": "g2", "resource_type": "model", "resource_id": "helper", "principal_type": "group", "principal_id": "grp", "permission": "read", "created_at": 1},
-               {"id": "g3", "resource_type": "model", "resource_id": "helper", "principal_type": "group", "principal_id": "grp", "permission": "write", "created_at": 1},
-               {"id": "g4", "resource_type": "model", "resource_id": "helper", "principal_type": "user", "principal_id": "u2", "permission": "read", "created_at": 1}],
-             "is_active": false, "updated_at": 1700000000, "created_at": 1700000000, "user": null, "write_access": true}
-            """.trimIndent(),
-        )
+    private val model: Model = ServerJson.decodeFromString(Model.serializer(), RECORDED_MODEL)
 
     @Test
     fun idsAreSlugsOfTheName() {
         assertEquals("code-reviewer", ModelDraft.slugId("Code Reviewer"))
-        assertEquals("a-b-c", ModelDraft.slugId("  a/b:c!! "))
+        assertEquals("a-b-c", ModelDraft.slugId("  a/b c!! "))
         assertEquals("v1.2_beta", ModelDraft.slugId("v1.2_beta"))
-        assertEquals("café-bot", ModelDraft.slugId("Café Bot"))
+        assertEquals("cafe-bot", ModelDraft.slugId("Café Bot"))
         assertEquals("", ModelDraft.slugId("!!!"))
         assertEquals(64, ModelDraft.slugId("x".repeat(100)).length)
+        assertNull(ModelDraft.idProblem(ModelDraft.slugId("Research helper #2")))
     }
 
     @Test
@@ -60,193 +69,234 @@ class ModelDraftTest {
     }
 
     @Test
-    fun errorsNameEveryProblem() {
-        val empty = ModelDraft().errors(creating = true)
-        assertEquals(setOf("name", "id", "base"), empty.keys)
-        val spaced = ModelDraft(name = "x", baseModelId = "mock").withId("a b").errors(creating = true)
-        assertEquals("IDs can't contain spaces.", spaced["id"])
-        val long = ModelDraft(name = "x", baseModelId = "mock").withId("x".repeat(257)).errors(creating = true)
-        assertTrue(long["id"]!!.startsWith("Keep the ID under"))
-        val badParam = ModelDraft(name = "x", id = "x", baseModelId = "mock", params = mapOf("temperature" to "hot")).errors(creating = true)
-        assertEquals(mapOf("param.temperature" to "Enter a number."), badParam)
-        // editing: the id can't change, so it isn't checked
-        assertTrue(ModelDraft(name = "x", id = "", baseModelId = "mock").errors(creating = false).isEmpty())
-        assertTrue(ModelDraft(name = "Ok", id = "ok", baseModelId = "mock").errors(creating = true).isEmpty())
+    fun idRulesFollowTheSpec() {
+        assertNull(ModelDraft.idProblem("research-helper"))
+        assertNull(ModelDraft.idProblem("team.llama:70b@v2+x"))
+        assertNotNull(ModelDraft.idProblem(""))
+        assertNotNull(ModelDraft.idProblem("a b"))
+        assertNotNull(ModelDraft.idProblem("a/b"))
+        assertNotNull(ModelDraft.idProblem("my.thing"))
+        assertNotNull(ModelDraft.idProblem("order"))
+        assertNotNull(ModelDraft.idProblem("-leading"))
+        assertNotNull(ModelDraft.idProblem("x".repeat(201)))
     }
 
     @Test
-    fun parametersAreParsedAndChecked() {
-        val temp = PARAMS.first { it.key == "temperature" }
-        val maxTokens = PARAMS.first { it.key == "max_tokens" }
-        val stop = PARAMS.first { it.key == "stop" }
-        val effort = PARAMS.first { it.key == "reasoning_effort" }
-        val penalty = PARAMS.first { it.key == "frequency_penalty" }
-        assertEquals(ParamValue.Ok(null), parseParam(temp, "  "))
-        assertEquals(ParamValue.Ok(JsonPrimitive(0.7)), parseParam(temp, "0.7"))
-        assertEquals(ParamValue.Invalid("Use 2 or less."), parseParam(temp, "2.5"))
-        assertEquals(ParamValue.Invalid("Use 0 or more."), parseParam(temp, "-1"))
-        assertEquals(ParamValue.Ok(JsonPrimitive(-1.5)), parseParam(penalty, "-1.5"))
-        assertEquals(ParamValue.Ok(JsonPrimitive(512L)), parseParam(maxTokens, "512"))
-        assertEquals(ParamValue.Invalid("Enter a whole number."), parseParam(maxTokens, "1.5"))
-        assertEquals(ParamValue.Invalid("Use 1 or more."), parseParam(maxTokens, "0"))
-        assertEquals(ParamValue.Invalid("Enter a number."), parseParam(maxTokens, "lots"))
-        assertEquals(ParamValue.Ok(JsonArray(listOf(JsonPrimitive("###"), JsonPrimitive("END")))), parseParam(stop, "###, END,"))
-        assertEquals(ParamValue.Ok(null), parseParam(stop, " , "))
-        assertEquals(ParamValue.Ok(JsonPrimitive("high")), parseParam(effort, " high "))
-        val calling = PARAMS.first { it.key == "function_calling" }
-        assertEquals(ParamValue.Ok(JsonPrimitive("legacy")), parseParam(calling, " Legacy "))
-        assertEquals(ParamValue.Invalid("Use native or legacy."), parseParam(calling, "sometimes"))
-    }
-
-    @Test
-    fun aRecordBecomesADraft() {
-        val d = ModelDraft.fromModel(record)
-        assertEquals("helper", d.id)
-        assertTrue(d.idEdited)
+    fun readsAStoredModel() {
+        val d = ModelDraft.fromModel(model)
+        assertEquals("research-helper", d.id)
+        assertEquals("Research helper", d.name)
         assertEquals("mock", d.baseModelId)
-        assertEquals("A helper", d.description)
-        assertEquals("data:image/png;base64,AAAA", d.profileImageUrl)
-        assertEquals(listOf("work", "play"), d.tags)
-        assertEquals("Be kind", d.system)
-        assertEquals(mapOf("temperature" to "0.5", "max_tokens" to "256", "stop" to "###, END"), d.params)
-        assertEquals(listOf("hi"), d.suggestions)
-        assertEquals(listOf("kb"), d.knowledge.map { it["id"].str })
-        assertEquals(listOf("weather"), d.toolIds)
-        assertEquals(true, d.capabilities["vision"])
-        assertEquals(false, d.capabilities["citations"])
-        assertEquals(false, d.capabilities["web_search"], "stored capabilities: missing keys are off")
-        assertEquals(listOf("web_search"), d.defaultFeatures)
+        assertEquals("Finds papers", d.description)
+        assertEquals(listOf("work"), d.tags)
+        assertEquals("Be careful.", d.systemPrompt)
+        assertEquals("0.3", d.params["temperature"])
+        assertEquals("512", d.params["maxTokens"])
+        assertEquals("###, END", d.params["stop"])
+        assertEquals("low", d.params["reasoningEffort"])
+        assertNull(d.params["topP"])
+        assertEquals(JsonObject(mapOf("foo" to JsonPrimitive(1))), parseExtra(d.extra))
+        assertEquals(listOf(SuggestionDraft("Hi", "Say hi", "")), d.suggestions)
+        assertEquals(listOf("k1"), d.knowledgeIds)
+        assertEquals(listOf("t1"), d.toolServerIds)
+        assertEquals(listOf("s1"), d.skillIds)
+        assertFalse(d.allBuiltins)
+        assertEquals(listOf("web_search", "notes"), d.builtinTools)
+        assertEquals(false, d.capabilities["webSearch"])
+        assertEquals(setOf("imageGeneration"), d.defaultFeatures)
+        assertEquals(VoiceMode.Blend, d.voiceMode)
+        assertEquals(listOf(BlendPart("af_heart", "0.6"), BlendPart("bm_george", "0.4")), d.blend)
+        assertEquals("1.1", d.speed)
         assertTrue(d.hidden)
-        assertFalse(d.isActive)
-        assertTrue(d.isPublic)
-        assertEquals(listOf(Principal("group", "grp", canEdit = true), Principal("user", "u2", canEdit = false)), d.principals)
+        assertTrue(d.enabled)
+        assertEquals("read", d.everyone)
+        assertEquals(GrantDraft("group", "g1", "write", "Reviewers", "3 members"), d.grants[0])
+        assertEquals(GrantDraft("user", "u2", "read", "Uma", "uma@atrium.test"), d.grants[1])
+        assertTrue(d.errors(creating = false).isEmpty())
     }
 
     @Test
-    fun aDraftBecomesTheModelForm() {
-        val form =
-            ModelDraft
-                .fromModel(record)
-                .withCapability("web_search", true)
-                .withDefaultFeature("image_generation", true) // no capability: dropped
-                .copy(description = "  ", params = mapOf("temperature" to "", "top_k" to "4"), suggestions = listOf("a", " ", "b"))
-                .toForm()
-        assertEquals("helper", form["id"].str)
-        assertEquals("mock", form["base_model_id"].str)
-        assertEquals(false, form["is_active"].bool)
-        val meta = form["meta"].obj!!
-        assertEquals(JsonNull, meta["description"])
-        assertEquals("data:image/png;base64,AAAA", meta["profile_image_url"].str)
-        assertEquals(listOf("work", "play"), tagNames(meta["tags"]))
-        assertEquals(listOf("a", "b"), meta["suggestion_prompts"].arr!!.map { it.obj!!["content"].str })
-        assertEquals(listOf("web_search"), meta["defaultFeatureIds"].arr!!.map { it.str })
-        assertEquals(true, meta["hidden"].bool)
-        assertEquals(jsonObject("a" to 1), meta["extra"], "unknown meta keys are kept")
-        assertNull(meta["chat_variables_schema"], "derived keys are not sent back")
-        assertEquals(CAPABILITIES.size, meta["capabilities"].obj!!.size)
-        val params = form["params"].obj!!
-        assertEquals("Be kind", params["system"].str)
-        assertNull(params["temperature"], "an emptied field uses the default")
-        assertEquals(JsonPrimitive(4L), params["top_k"])
-        assertEquals(JsonPrimitive(7), params["custom_thing"], "unknown params are kept")
-        val grants = form["access_grants"].arr!!.map { g -> g.obj!!.let { "${it["principal_type"].str}:${it["principal_id"].str}:${it["permission"].str}" } }
-        assertEquals(listOf("user:*:read", "group:grp:read", "group:grp:write", "user:u2:read"), grants)
+    fun aReaderSeesNoPromptParamsOrAccess() {
+        val reader = model.copy(systemPrompt = null, params = null, access = null, myAccess = atrium.core.server.MyAccess.Read)
+        val d = ModelDraft.fromModel(reader)
+        assertEquals("", d.systemPrompt)
+        assertTrue(d.params.isEmpty())
+        assertEquals("none", d.everyone)
+        assertFalse(reader.canWrite())
+        assertTrue(model.canWrite())
+        assertTrue(model.isOwnerLevel())
     }
 
     @Test
-    fun aNewDraftHasSensibleDefaults() {
-        val form = ModelDraft(name = " Bot ", id = "bot", baseModelId = "mock").toForm()
-        assertEquals("Bot", form["name"].str)
-        assertEquals(true, form["is_active"].bool)
-        assertEquals(JsonNull, form["meta"].obj!!["profile_image_url"])
-        assertEquals(JsonArray(emptyList()), form["access_grants"])
-        val caps = form["meta"].obj!!["capabilities"].obj!!
-        assertEquals(true, caps["vision"].bool)
-        assertEquals(false, caps["usage"].bool)
-        assertEquals(JsonObject(emptyMap()), form["params"])
+    fun aNewModelHasTheServerDefaults() {
+        val create = ModelDraft().withName("Helper").copy(baseModelId = "mock").toCreate()
+        assertEquals("custom", create.kind)
+        assertEquals("helper", create.id)
+        assertEquals(true, create.capabilities?.vision)
+        assertEquals(false, create.capabilities?.usage)
+        assertNull(create.builtinTools)
+        assertNull(create.voice)
+        assertNull(create.systemPrompt)
+        assertEquals(AccessControl(EveryoneAccess.None, emptyList()), create.access)
+        // Unset parameters are left out of the request, so the server keeps its defaults.
+        val json = ServerJsonOut.encodeToJsonElement(ModelCreate.serializer(), create).jsonObject
+        assertEquals(JsonObject(emptyMap()), json["params"])
     }
 
     @Test
-    fun turningACapabilityOffDropsItsDefaultFeature() {
-        val d = ModelDraft().withDefaultFeature("web_search", true).withCapability("web_search", false)
-        assertEquals(emptyList(), d.defaultFeatures)
-    }
-
-    @Test
-    fun accessListEdits() {
+    fun createSendsWhatWasFilledIn() {
         val d =
             ModelDraft()
-                .withPrincipal(Principal("user", "u1"))
-                .withPrincipal(Principal("group", "g1"))
-                .withPrincipal(Principal("user", "u1", canEdit = true))
-        assertEquals(listOf(Principal("group", "g1"), Principal("user", "u1", canEdit = true)), d.principals)
-        assertEquals(listOf(Principal("group", "g1")), d.withoutPrincipal("user", "u1").principals)
-        assertEquals(
-            listOf("group:g1:read", "user:u1:read", "user:u1:write"),
-            d.grants.map { "${it.principalType}:${it.principalId}:${it.permission}" },
-        )
+                .withName("Research helper")
+                .copy(
+                    baseModelId = "mock",
+                    systemPrompt = "Cite sources.",
+                    params = mapOf("temperature" to "0.7", "stop" to "a, b", "seed" to "42", "functionCalling" to "prompt"),
+                    extra = """{"repeat_penalty": 1.1}""",
+                    suggestions = listOf(SuggestionDraft("Summarise", "Summarise this"), SuggestionDraft()),
+                    knowledgeIds = listOf("k1"),
+                    allBuiltins = false,
+                    builtinTools = listOf("web_search"),
+                    voiceMode = VoiceMode.Single,
+                    voiceId = "af_heart",
+                    speed = "1.25",
+                    grants = listOf(GrantDraft("user", "u2", "write")),
+                )
+        assertTrue(d.errors(creating = true).isEmpty())
+        val c = d.toCreate()
+        assertEquals(0.7, c.params?.temperature)
+        assertEquals(listOf("a", "b"), c.params?.stop)
+        assertEquals(42, c.params?.seed)
+        assertEquals("prompt", c.params?.functionCalling)
+        assertEquals(JsonPrimitive(1.1), c.params?.extra?.get("repeat_penalty"))
+        assertEquals(1, c.suggestions?.size)
+        assertEquals(listOf(ModelBuiltinTool.WebSearch), c.builtinTools)
+        assertEquals("af_heart", c.voice?.voiceId)
+        assertEquals(1.25, c.voice?.speed)
+        assertEquals(listOf(AccessGrant("user", "u2", AccessLevel.Write)), c.access?.grants)
     }
 
     @Test
-    fun aCloneIsPrivateWithANewId() {
-        val c = ModelDraft.cloneOf(record)
-        assertEquals("helper-copy", c.id)
-        assertEquals("Helper (copy)", c.name)
-        assertFalse(c.isPublic)
-        assertTrue(c.principals.isEmpty())
-        assertTrue(c.isActive)
-        assertEquals("Be kind", c.system)
+    fun updateClearsWhatWasEmptied() {
+        val d =
+            ModelDraft.fromModel(model).copy(
+                params = mapOf("temperature" to "", "maxTokens" to "1024"),
+                extra = "",
+                description = " ",
+                voiceMode = VoiceMode.Default,
+                speed = "",
+                allBuiltins = true,
+            )
+        val body = d.toUpdate(withAccess = false)
+        val params = body["params"]!!.jsonObject
+        assertEquals(JsonNull, params["temperature"])
+        assertEquals(1024, params["maxTokens"]!!.jsonPrimitive.content.toInt())
+        assertEquals(JsonNull, params["stop"])
+        assertEquals(JsonNull, params["extra"])
+        assertEquals(JsonNull, body["description"])
+        assertEquals(JsonNull, body["voice"])
+        assertEquals(JsonNull, body["builtinTools"])
+        assertEquals(JsonArray(listOf(JsonPrimitive("k1"))), body["knowledgeIds"])
+        // Only the owner sends access.
+        assertNull(body["access"])
+        val owner = d.toUpdate(withAccess = true)
+        assertEquals("read", owner["access"]!!.jsonObject["everyone"]!!.jsonPrimitive.content)
+        assertFalse("id" in body)
+        assertFalse("kind" in body)
     }
 
     @Test
-    fun hidingSendsOnlyTheHiddenFlagChange() {
-        val form = hiddenForm(record, hidden = false)
-        assertNull(form["access_grants"], "grants omitted: the server keeps them")
-        assertEquals(false, form["meta"].obj!!["hidden"].bool)
-        assertEquals("A helper", form["meta"].obj!!["description"].str)
-        assertNull(form["meta"].obj!!["chat_variables_schema"])
-        assertEquals(false, form["is_active"].bool)
-        assertEquals("Be kind", form["params"].obj!!["system"].str)
+    fun aCapabilityOffTurnsItsDefaultFeatureOff() {
+        val d = ModelDraft().withDefaultFeature("webSearch", true)
+        assertEquals(setOf("webSearch"), d.defaultFeatures)
+        val off = d.withCapability("webSearch", false)
+        assertTrue(off.defaultFeatures.isEmpty())
+        // and it can't be switched on again while the capability is off (capability_off)
+        assertTrue(off.withDefaultFeature("webSearch", true).defaultFeatures.isEmpty())
+        assertEquals(false, off.copy(defaultFeatures = setOf("webSearch")).defaultFeaturesInput().webSearch)
+    }
+
+    @Test
+    fun parametersAreChecked() {
+        fun p(key: String) = PARAMS.first { it.key == key }
+        assertNull(paramProblem(p("temperature"), ""))
+        assertNull(paramProblem(p("temperature"), "1.5"))
+        assertNotNull(paramProblem(p("temperature"), "2.5"))
+        assertNotNull(paramProblem(p("temperature"), "warm"))
+        assertNotNull(paramProblem(p("maxTokens"), "1.5"))
+        assertNotNull(paramProblem(p("maxTokens"), "0"))
+        assertNull(paramProblem(p("seed"), "-7"))
+        assertNotNull(paramProblem(p("stop"), "a,b,c,d,e"))
+        assertNull(paramProblem(p("reasoningEffort"), "high"))
+        assertNotNull(paramProblem(p("reasoningEffort"), "max"))
+        assertNotNull(paramProblem(p("reasoningBudgetTokens"), "100"))
+        assertNull(paramProblem(p("keepAlive"), "5m"))
+        assertNull(paramProblem(p("keepAlive"), "-1"))
+        assertNotNull(paramProblem(p("keepAlive"), "five minutes"))
+        val errors = ModelDraft(name = "x", id = "x", baseModelId = "mock", params = mapOf("topP" to "3")).errors(creating = true)
+        assertEquals(setOf("params.topP"), errors.keys)
+    }
+
+    @Test
+    fun extraMustBeAJsonObjectWithoutReservedFields() {
+        assertNull(extraProblem(""))
+        assertNull(extraProblem("""{"repeat_penalty": 1.1}"""))
+        assertNotNull(extraProblem("[1]"))
+        assertNotNull(extraProblem("{oops"))
+        assertNotNull(extraProblem("""{"model": "x", "stream": false}"""))
+        assertNull(parseExtra("{}"))
+    }
+
+    @Test
+    fun voiceAndSpeedAreChecked() {
+        assertNull(speedProblem(""))
+        assertNull(speedProblem("0.5"))
+        assertNull(speedProblem("2"))
+        assertNotNull(speedProblem("2.5"))
+        assertNotNull(speedProblem("fast"))
+        assertNull(blendProblem(listOf(BlendPart("af_heart", "0.6"), BlendPart("bm_george", "0.4"))))
+        assertNull(blendProblem(listOf(BlendPart("af_heart", "0.3334"), BlendPart("bm_george", "0.3333"), BlendPart("af_sky", "0.3333"))))
+        assertNotNull(blendProblem(listOf(BlendPart("af_heart", "1"))))
+        assertNotNull(blendProblem(listOf(BlendPart("af_heart", "0.5"), BlendPart("af_heart", "0.5"))))
+        assertNotNull(blendProblem(listOf(BlendPart("af_heart", "0.5"), BlendPart("bm_george", "0.6"))))
+        assertNotNull(blendProblem(listOf(BlendPart("af_heart", "0"), BlendPart("bm_george", "1"))))
+        assertNotNull(blendProblem(listOf(BlendPart("af_heart", "0.5"), BlendPart("", "0.5"))))
+        assertEquals(setOf("voice"), ModelDraft(name = "x", baseModelId = "m", voiceMode = VoiceMode.Single).errors(false).keys)
+        // Only a speed: the listener's own voice at this speed.
+        assertEquals(1.5, ModelDraft(speed = "1.5").voiceInput()?.speed)
+        assertNull(ModelDraft(speed = "1.5").voiceInput()?.voiceId)
+        assertNull(ModelDraft().voiceInput())
+        val blend = ModelDraft.fromModel(model).voiceInput()
+        assertEquals(listOf("af_heart", "bm_george"), blend?.blend?.map { it.voiceId })
+        assertNull(blend?.voiceId)
+        assertEquals("Heart 60 % + bm_george 40 %, 1.1×", ModelDraft.voiceSummary(model.voice, mapOf("af_heart" to "Heart")))
     }
 
     @Test
     fun tagsAreTrimmedAndUnique() {
-        assertEquals(listOf("work"), addTag(listOf("work"), " Work "))
-        assertEquals(listOf("work", "play"), addTag(listOf("work"), " play "))
-        assertEquals(listOf("work"), addTag(listOf("work"), "  "))
-        assertEquals(listOf("a", "b"), tagNames(ApiJson.parseToJsonElement("""[{"name": "a"}, "b", {"name": ""}, 3]""")))
+        var tags = addTag(emptyList(), " work ")
+        tags = addTag(tags, "WORK")
+        tags = addTag(tags, "")
+        tags = addTag(tags, "play,")
+        assertEquals(listOf("work", "play"), tags)
+        assertEquals(50, addTag(emptyList(), "x".repeat(80)).single().length)
+        assertEquals(MAX_TAGS, addTag((1..MAX_TAGS).map { "t$it" }, "one more").size)
     }
 
     @Test
-    fun importFilesAreChecked() {
-        assertEquals(listOf("a", "b"), parseImport("""[{"id": "a", "name": "A"}, {"id": "b", "name": "B", "meta": {"x": 1}}]""").map { it["id"].str })
-        assertEquals(listOf("a"), parseImport("""{"models": [{"id": "a", "name": "A"}]}""").map { it["id"].str })
-        val single = parseImport("""{"id": "a", "name": "A", "meta": null}""").single()
-        assertEquals(JsonObject(emptyMap()), single["meta"])
-        assertEquals(JsonObject(emptyMap()), single["params"])
-        assertEquals("This file isn't valid JSON.", assertFailsWith<ImportProblem> { parseImport("{nope") }.message)
-        assertEquals("Expected a list of models.", assertFailsWith<ImportProblem> { parseImport("""{"x": 1}""") }.message)
-        assertEquals("There are no models in this file.", assertFailsWith<ImportProblem> { parseImport("[]") }.message)
-        assertEquals("Item 2 is not a model.", assertFailsWith<ImportProblem> { parseImport("""[{"id": "a", "name": "A"}, 3]""") }.message)
-        assertEquals("Model 1 has no ID.", assertFailsWith<ImportProblem> { parseImport("""[{"name": "A"}]""") }.message)
-        assertEquals("Model “a” has no name.", assertFailsWith<ImportProblem> { parseImport("""[{"id": "a"}]""") }.message)
+    fun suggestionsNeedATitleAndAPrompt() {
+        val d = ModelDraft(name = "x", baseModelId = "m", suggestions = listOf(SuggestionDraft("Title", ""), SuggestionDraft()))
+        assertEquals(setOf("suggestions[0].prompt"), d.errors(false).keys)
+        assertTrue(d.copy(suggestions = listOf(SuggestionDraft())).suggestionList().isEmpty())
     }
 
     @Test
-    fun exportFilesAreNamedByDate() {
-        assertEquals("atrium-models-2026-03-07.json", exportFileName(2026, 3, 7))
-        assertEquals("atrium-models-2026-12-25.json", exportFileName(2026, 12, 25))
-    }
-
-    @Test
-    fun principalsMergeReadAndWrite() {
-        val grants =
-            listOf(
-                AccessGrant(principalType = "user", principalId = "u", permission = "write"),
-                AccessGrant(principalType = "user", principalId = "u", permission = "read"),
-                AccessGrant(principalType = "user", principalId = "*", permission = "read"),
-            )
-        assertEquals(listOf(Principal("user", "u", canEdit = true)), principalsOf(grants))
-        assertEquals(emptyList(), principalsOf(emptyList()))
+    fun accessComparisonIgnoresOrderAndDisplayData() {
+        val a = AccessControl(EveryoneAccess.None, listOf(AccessGrant("user", "u1", AccessLevel.Read), AccessGrant("group", "g", AccessLevel.Write)))
+        val b = AccessControl(EveryoneAccess.None, listOf(AccessGrant("group", "g", AccessLevel.Write, JsonObject(emptyMap())), AccessGrant("user", "u1", AccessLevel.Read)))
+        assertTrue(sameAccess(a, b))
+        assertFalse(sameAccess(a, a.copy(everyone = EveryoneAccess.Read)))
+        assertFalse(sameAccess(a, a.copy(grants = a.grants.drop(1))))
+        assertTrue(sameAccess(ModelDraft.fromModel(model).accessControl(), model.access))
     }
 }

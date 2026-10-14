@@ -1,128 +1,222 @@
 package atrium.features.workspacemodels
 
 import atrium.app.RouteProps
-import atrium.core.api.ApiError
-import atrium.core.api.Model
-import atrium.core.api.jsonObject
-import atrium.core.api.str
-import atrium.core.auth.Session
-import atrium.core.config.Models
+import atrium.core.i18n.plural
 import atrium.core.i18n.t
+import atrium.core.js.browser
 import atrium.core.nav.Link
 import atrium.core.nav.Nav
+import atrium.core.server.AccessControl
+import atrium.core.server.ApiProblem
+import atrium.core.server.Model
+import atrium.core.server.Server
+import atrium.core.session.Auth
+import atrium.core.session.ModelCatalog
 import atrium.core.state.AppScope
 import atrium.core.state.useStore
+import atrium.core.state.useSyncEffect
 import atrium.core.ui.Button
 import atrium.core.ui.ButtonSize
 import atrium.core.ui.ButtonVariant
-import atrium.core.ui.Chip
 import atrium.core.ui.ConfirmDialog
 import atrium.core.ui.EmptyState
 import atrium.core.ui.Icon
-import atrium.core.ui.IconButton
 import atrium.core.ui.IconName
 import atrium.core.ui.Notice
 import atrium.core.ui.NoticeKind
-import atrium.core.ui.SelectField
-import atrium.core.ui.SelectOption
 import atrium.core.ui.Skeleton
 import atrium.core.ui.TextArea
-import atrium.core.ui.TextField
 import atrium.core.ui.ToastKind
-import atrium.core.ui.Toggle
 import atrium.core.ui.cx
-import atrium.core.ui.id
 import atrium.core.ui.toast
 import kotlinx.coroutines.launch
 import react.FC
 import react.Props
-import react.PropsWithChildren
 import react.dom.html.ReactHTML.div
 import react.dom.html.ReactHTML.form
 import react.dom.html.ReactHTML.h1
-import react.dom.html.ReactHTML.h2
-import react.dom.html.ReactHTML.input
-import react.dom.html.ReactHTML.label
-import react.dom.html.ReactHTML.li
-import react.dom.html.ReactHTML.p
-import react.dom.html.ReactHTML.section
 import react.dom.html.ReactHTML.span
-import react.dom.html.ReactHTML.ul
 import react.useEffect
-import react.useRef
 import react.useState
-import web.html.HTMLInputElement
-import web.html.InputType
 
-/** `/workspace/models/new` (`?clone=<id>` copies a model) and `/workspace/models/edit/:id`. */
+/** The picked icon, not uploaded yet: the file and a preview URL. */
+private class PickedIcon(
+    val file: dynamic,
+    val previewUrl: String,
+)
+
+/** Same people, groups and levels (order does not matter). */
+fun sameAccess(
+    a: AccessControl?,
+    b: AccessControl?,
+): Boolean {
+    if (a == null || b == null) return a == b
+    if (a.everyone != b.everyone) return false
+
+    fun key(x: AccessControl) = x.grants.map { Triple(it.principalType, it.principalId, it.level.value) }.toSet()
+    return key(a) == key(b)
+}
+
+/** `/workspace/models/new` and `/workspace/models/edit/:id`. */
 val ModelEditorPage =
     FC<RouteProps>("WorkspaceModelsEditorPage") { props ->
         val editId = props.params["id"]
-        val cloneId = if (editId == null) props.location.query("clone") else null
         val creating = editId == null
-        val user = useStore(Session).user
-        val perms = ModelPerms.of(user)
-        val (draft, setDraft) = useState<ModelDraft?>(if (creating && cloneId == null) ModelDraft() else null)
-        val (original, setOriginal) = useState<WorkspaceModel?>(null)
-        val (loadError, setLoadError) = useState<String?>(null)
+        useStore(Auth)
+        val perms = ModelPerms.current()
+        val catalog = useStore(ModelCatalog)
+        val (draft, setDraft) = useState<ModelDraft?>(if (creating) ModelDraft() else null)
+        val (original, setOriginal) = useState<Model?>(null)
+        val (loadError, setLoadError) = useState<ApiProblem?>(null)
+        val (serverErrors, setServerErrors) = useState<Map<String, String>>(emptyMap())
         val (saveError, setSaveError) = useState<String?>(null)
         val (showErrors, setShowErrors) = useState(false)
         val (saving, setSaving) = useState(false)
         val (confirmDelete, setConfirmDelete) = useState(false)
         val (deleting, setDeleting) = useState(false)
+        val (baseModels, setBaseModels) = useState<List<Model>?>(null)
+        val (picked, setPicked) = useState<PickedIcon?>(null)
+        val (iconRemoved, setIconRemoved) = useState(false)
+        val (iconError, setIconError) = useState<String?>(null)
+        val (knowledge, setKnowledge) = useState<List<AttachOption>?>(null)
+        val (knowledgeError, setKnowledgeError) = useState<String?>(null)
+        val (servers, setServers) = useState<List<AttachOption>?>(null)
+        val (serversError, setServersError) = useState<String?>(null)
+        val (skills, setSkills) = useState<List<AttachOption>?>(null)
+        val (skillsError, setSkillsError) = useState<String?>(null)
 
-        useEffect(editId, cloneId) {
-            val source = editId ?: cloneId ?: return@useEffect
+        useEffect(editId) {
+            val id = editId ?: return@useEffect
             setDraft(null)
             setLoadError(null)
             try {
-                val m = WorkspaceModelsApi.get(source)
+                val m = Server.models.getModel(id)
                 setOriginal(m)
-                setDraft(if (editId != null) ModelDraft.fromModel(m) else ModelDraft.cloneOf(m))
-            } catch (e: ApiError) {
-                setLoadError(
-                    when {
-                        e.status == 404 -> t("workspace-models.not-found", "This model doesn't exist. It may have been deleted.")
-                        e.status == 401 || e.status == 403 -> t("workspace-models.no-access", "You don't have access to this model.")
-                        else -> e.detail
-                    },
-                )
+                setDraft(ModelDraft.fromModel(m))
+            } catch (e: ApiProblem) {
+                setLoadError(e)
             }
         }
+        useEffect(Unit) {
+            try {
+                setBaseModels(WorkspaceModelsApi.baseModels())
+            } catch (_: ApiProblem) {
+                setBaseModels(emptyList())
+            }
+        }
+        useEffect(Unit) {
+            try {
+                setKnowledge(
+                    WorkspaceModelsApi.knowledgeBases().map {
+                        AttachOption(
+                            it.id,
+                            it.name,
+                            it.description.takeIf { d ->
+                                d.isNotBlank()
+                            },
+                        )
+                    },
+                )
+            } catch (e: ApiProblem) {
+                setKnowledgeError(problemText(e))
+            }
+        }
+        useEffect(Unit) {
+            try {
+                setServers(WorkspaceModelsApi.toolServers().map { AttachOption(it.id, it.name, it.description) })
+            } catch (e: ApiProblem) {
+                setServersError(problemText(e))
+            }
+        }
+        useEffect(Unit) {
+            try {
+                setSkills(WorkspaceModelsApi.skills().map { AttachOption(it.id, it.name, it.description.takeIf { d -> d.isNotBlank() }) })
+            } catch (e: ApiProblem) {
+                setSkillsError(problemText(e))
+            }
+        }
+        // Free the preview URL of a picked icon.
+        useSyncEffect(picked) {
+            val url = picked?.previewUrl
+            return@useSyncEffect { if (url != null) browser.URL.revokeObjectURL(url) }
+        }
 
-        val writable = creating || original?.writeAccess == true
+        val writable = creating || original?.canWrite() == true
+        val ownerLevel = creating || original?.isOwnerLevel() == true
         val pageTitle =
             when {
                 editId != null -> original?.name ?: t("workspace-models.model", "Model")
-                cloneId != null -> t("workspace-models.clone-title", "Clone model")
                 else -> t("workspace-models.new", "New model")
             }
+        val localErrors = if (showErrors && draft != null) draft.errors(creating) else emptyMap()
+        val errors = serverErrors + localErrors
 
-        fun update(change: (ModelDraft) -> ModelDraft) = setDraft { it?.let(change) }
+        fun update(change: (ModelDraft) -> ModelDraft) {
+            setDraft { it?.let(change) }
+        }
+
+        fun pickIcon(file: dynamic) {
+            val problem = iconProblem((file.type as? String).orEmpty(), (file.size as Number).toDouble())
+            if (problem != null) {
+                setIconError(problem)
+                return
+            }
+            setIconError(null)
+            setIconRemoved(false)
+            setPicked(PickedIcon(file, browser.URL.createObjectURL(file) as String))
+        }
 
         fun save() {
             val d = draft ?: return
-            val errors = d.errors(creating)
             setShowErrors(true)
-            if (errors.isNotEmpty()) {
-                setSaveError(null)
+            setServerErrors(emptyMap())
+            if (d.errors(creating).isNotEmpty()) {
+                setSaveError(t("workspace-models.fix-fields", "Check the highlighted fields."))
                 return
             }
             setSaving(true)
             setSaveError(null)
             AppScope.launch {
+                var saved: Model? = null
                 try {
-                    if (creating) {
-                        WorkspaceModelsApi.create(d.toForm())
-                        toast(t("workspace-models.created", "Model created"), ToastKind.Ok)
-                    } else {
-                        WorkspaceModelsApi.update(d.toForm())
-                        toast(t("workspace-models.saved", "Model saved"), ToastKind.Ok)
+                    saved =
+                        if (creating) {
+                            Server.models.createModel(d.toCreate())
+                        } else {
+                            val o = original!!
+                            val withAccess = ownerLevel && !sameAccess(d.accessControl(), o.access)
+                            WorkspaceModelsApi.update(o.id, d.toUpdate(withAccess), o.version)
+                        }
+                    val icon = picked
+                    if (icon != null) {
+                        saved = Server.models.setModelIcon(saved.id, icon.file, icon.file.name as? String)
+                    } else if (iconRemoved && original?.iconUrl != null) {
+                        Server.models.deleteModelIcon(saved.id)
                     }
                     refreshPicker()
+                    toast(
+                        if (creating) t("workspace-models.created", "Model created") else t("workspace-models.saved", "Model saved"),
+                        ToastKind.Ok,
+                    )
                     Nav.go("/workspace/models")
-                } catch (e: Throwable) {
-                    setSaveError(errorText(e))
+                } catch (e: ApiProblem) {
+                    if (saved != null) {
+                        // The model was stored; only the icon failed.
+                        refreshPicker()
+                        setOriginal(saved)
+                        setIconError(problemText(e))
+                        setSaveError(
+                            t(
+                                "workspace-models.icon-failed",
+                                "The model was saved, but its icon wasn't: {error}",
+                                "error" to problemText(e),
+                            ),
+                        )
+                        if (creating) Nav.go(editorPath(saved.id), replace = true)
+                    } else {
+                        setServerErrors(fieldErrors(e))
+                        setSaveError(problemText(e))
+                    }
                 }
                 setSaving(false)
             }
@@ -147,7 +241,7 @@ val ModelEditorPage =
                     }
                 }
                 span { className = cx("spacer") }
-                if (editId != null && draft != null && usableInChat(editId)) {
+                if (editId != null && draft != null && catalog.models.any { it.id == editId }) {
                     Button {
                         variant = ButtonVariant.Ghost
                         size = ButtonSize.Sm
@@ -163,15 +257,33 @@ val ModelEditorPage =
                 creating && !perms.create -> {
                     EmptyState {
                         icon = IconName.Lock
+                        heading = 2
                         title = t("workspace-models.cant-create", "You can't create models")
                         body = t("workspace-models.cant-create-body", "Ask an admin for access to workspace models.")
                     }
                 }
 
                 loadError != null -> {
-                    Notice {
-                        kind = NoticeKind.Error
-                        +loadError
+                    EmptyState {
+                        icon = IconName.Alert
+                        heading = 2
+                        title =
+                            if (loadError.status == 404) {
+                                t("workspace-models.not-found", "Model not found")
+                            } else {
+                                t("workspace-models.load-one-failed", "Couldn't load the model")
+                            }
+                        body =
+                            if (loadError.status == 404) {
+                                t("workspace-models.not-found-body", "It doesn't exist any more, or it isn't shared with you.")
+                            } else {
+                                problemText(loadError)
+                            }
+                        Button {
+                            variant = ButtonVariant.Secondary
+                            onClick = { Nav.go("/workspace/models") }
+                            +t("workspace-models.back", "Back to models")
+                        }
                     }
                 }
 
@@ -193,20 +305,45 @@ val ModelEditorPage =
                                 kind = NoticeKind.Info
                                 +t(
                                     "workspace-models.reader",
-                                    "You can use this model but not change it. Its instructions and parameters are only shown to people who can edit it.",
+                                    "You can use this model but not change it. Its instructions, parameters and access are shown only to people who can edit it.",
                                 )
                             }
                         }
-                        EditorSections {
+                        original?.takeIf { !it.available }?.let {
+                            Notice {
+                                kind = NoticeKind.Warn
+                                +t(
+                                    "workspace-models.unavailable-notice",
+                                    "Nobody can chat with this model right now: {reason}.",
+                                    "reason" to unavailableText(it.unavailableReason).lowercase(),
+                                )
+                            }
+                        }
+                        Sections {
                             this.draft = draft
                             onChange = ::update
                             this.creating = creating
                             disabled = !writable
-                            errors = if (showErrors) draft.errors(creating) else emptyMap()
+                            accessDisabled = !ownerLevel
+                            this.errors = errors
                             this.perms = perms
+                            this.baseModels = baseModels
+                            iconSrc = if (iconRemoved) null else picked?.previewUrl ?: original?.iconUrl
+                            this.iconError = iconError
+                            onPickIcon = { f -> pickIcon(f) }
+                            onRemoveIcon = {
+                                setPicked(null)
+                                setIconRemoved(true)
+                            }
+                            this.knowledge = knowledge
+                            this.knowledgeError = knowledgeError
+                            this.servers = servers
+                            this.serversError = serversError
+                            this.skills = skills
+                            this.skillsError = skillsError
+                            reader = !writable
                         }
-                        val fieldErrors = showErrors && draft.errors(creating).isNotEmpty()
-                        (if (fieldErrors) t("workspace-models.fix-fields", "Check the highlighted fields.") else saveError)?.let {
+                        saveError?.let {
                             Notice {
                                 kind = NoticeKind.Error
                                 +it
@@ -215,7 +352,7 @@ val ModelEditorPage =
                         if (writable) {
                             div {
                                 className = cx("workspace-models-form-foot")
-                                if (editId != null) {
+                                if (editId != null && ownerLevel) {
                                     Button {
                                         variant = ButtonVariant.Ghost
                                         icon = IconName.Trash
@@ -273,13 +410,14 @@ val ModelEditorPage =
                     setDeleting(true)
                     AppScope.launch {
                         try {
-                            WorkspaceModelsApi.delete(target)
+                            Server.models.deleteModel(target)
                             toast(t("workspace-models.deleted", "Model deleted"), ToastKind.Ok)
                             refreshPicker()
                             setConfirmDelete(false)
                             Nav.go("/workspace/models")
-                        } catch (e: Throwable) {
-                            toast(errorText(e), ToastKind.Error)
+                        } catch (e: ApiProblem) {
+                            setConfirmDelete(false)
+                            toast(problemText(e), ToastKind.Error)
                         }
                         setDeleting(false)
                     }
@@ -293,30 +431,49 @@ private external interface SectionsProps : Props {
     var onChange: ((ModelDraft) -> ModelDraft) -> Unit
     var creating: Boolean
     var disabled: Boolean
+    var accessDisabled: Boolean
     var errors: Map<String, String>
     var perms: ModelPerms
+    var baseModels: List<Model>?
+    var iconSrc: String?
+    var iconError: String?
+    var onPickIcon: (dynamic) -> Unit
+    var onRemoveIcon: () -> Unit
+    var knowledge: List<AttachOption>?
+    var knowledgeError: String?
+    var servers: List<AttachOption>?
+    var serversError: String?
+    var skills: List<AttachOption>?
+    var skillsError: String?
+    var reader: Boolean
 }
 
-private val EditorSections =
+private val Sections =
     FC<SectionsProps>("WorkspaceModelsEditorSections") { props ->
         val d = props.draft
         val change = props.onChange
         val off = props.disabled
-        val models = useStore(Models)
+        val errors = props.errors
 
         Card {
             heading = t("workspace-models.basics", "Basics")
+            testId = "workspace-models-basics"
             IdentityFields {
                 draft = d
                 onChange = change
                 creating = props.creating
                 disabled = off
-                errors = props.errors
-                baseModels = baseChoices(models, d.baseModelId)
+                this.errors = errors
+                baseModels = props.baseModels
+                iconSrc = props.iconSrc
+                hasIcon = props.iconSrc != null
+                iconError = props.iconError
+                onPickIcon = props.onPickIcon
+                onRemoveIcon = props.onRemoveIcon
             }
         }
 
-        // Readers get the record without its parameters (the system prompt is one): nothing to show.
+        // Readers get the model without its prompt, parameters and access (rule 25): nothing to show there.
         if (!off) {
             Card {
                 heading = t("workspace-models.instructions", "Instructions")
@@ -325,11 +482,11 @@ private val EditorSections =
                     label = t("workspace-models.system", "System prompt")
                     hideLabel = true
                     inputId = "workspace-models-system"
-                    value = d.system
+                    value = d.systemPrompt
                     rows = 8
-                    disabled = off
-                    placeholder = t("workspace-models.system-placeholder", "You are a careful reviewer. Answer in short bullet points…")
-                    onChange = { v -> change { it.copy(system = v) } }
+                    error = errors["systemPrompt"]
+                    placeholder = t("workspace-models.system-placeholder", "You are a careful research assistant. Cite your sources…")
+                    onChange = { v -> change { it.copy(systemPrompt = v) } }
                 }
             }
         }
@@ -341,26 +498,114 @@ private val EditorSections =
                 draft = d
                 onChange = change
                 disabled = off
+                this.errors = errors
             }
         }
 
         Card {
             heading = t("workspace-models.knowledge", "Knowledge")
-            sub = t("workspace-models.knowledge-sub", "Knowledge bases it searches when answering.")
-            KnowledgePicker {
-                draft = d
-                onChange = change
+            sub =
+                t(
+                    "workspace-models.knowledge-sub",
+                    "Knowledge bases it searches when answering. People who use the model don't need access to them.",
+                )
+            AttachmentPicker {
+                addLabel = t("workspace-models.knowledge-add", "Attach a knowledge base")
+                icon = IconName.Book
+                ids = d.knowledgeIds
+                options = props.knowledge
+                loadError = props.knowledgeError
                 disabled = off
+                reader = props.reader
+                testId = "workspace-models-knowledge"
+                error = errors["knowledgeIds"]
+                noneText = t("workspace-models.no-knowledge", "None attached.")
+                noChoicesText = t("workspace-models.no-knowledge-bases", "You have no knowledge bases yet.")
+                onChange = { ids -> change { it.copy(knowledgeIds = ids) } }
             }
         }
 
         Card {
             heading = t("workspace-models.tools", "Tools")
-            sub = t("workspace-models.tools-sub", "Tools switched on for every chat with this model.")
-            ToolPicker {
+            sub = t("workspace-models.tools-sub", "Tool servers it may call, and which built-in tools it may use.")
+            AttachmentPicker {
+                addLabel = t("workspace-models.tools-add", "Attach a tool server")
+                icon = IconName.Plug
+                ids = d.toolServerIds
+                options = props.servers
+                loadError = props.serversError
+                disabled = off
+                reader = props.reader
+                testId = "workspace-models-tool-servers"
+                error = errors["toolServerIds"]
+                noneText = t("workspace-models.no-tool-servers", "No tool servers attached.")
+                noChoicesText = t("workspace-models.no-tool-servers-available", "No tool servers are available to you yet.")
+                onChange = { ids -> change { it.copy(toolServerIds = ids) } }
+            }
+            SwitchRow {
+                label = t("workspace-models.builtins-all", "Every built-in tool")
+                hint =
+                    if (d.capabilities["builtinTools"] == true) {
+                        t("workspace-models.builtins-all-hint", "Off: choose the families it may use.")
+                    } else {
+                        t("workspace-models.builtins-cap-off", "The “Built-in tools” capability is off, so none are offered.")
+                    }
+                checked = d.allBuiltins
+                disabled = off
+                testId = "workspace-models-builtins-all"
+                onChange = { on -> change { it.copy(allBuiltins = on) } }
+            }
+            if (!d.allBuiltins) {
+                div {
+                    className = cx("workspace-models-switches")
+                    asDynamic()["data-testid"] = "workspace-models-builtins"
+                    for (b in BUILTIN_TOOLS) {
+                        SwitchRow {
+                            key = react.Key(b.key)
+                            label = b.label
+                            checked = b.key in d.builtinTools
+                            disabled = off
+                            testId = "workspace-models-builtin-${b.key}"
+                            onChange = { on -> change { it.withBuiltin(b.key, on) } }
+                        }
+                    }
+                }
+            }
+            errors["builtinTools"]?.let {
+                span {
+                    className = cx("ui-field-error")
+                    +it
+                }
+            }
+        }
+
+        Card {
+            heading = t("workspace-models.skills", "Skills")
+            sub = t("workspace-models.skills-sub", "Instructions it can load when a task calls for them.")
+            AttachmentPicker {
+                addLabel = t("workspace-models.skills-add", "Attach a skill")
+                icon = IconName.Spark
+                ids = d.skillIds
+                options = props.skills
+                loadError = props.skillsError
+                disabled = off
+                reader = props.reader
+                testId = "workspace-models-skills"
+                error = errors["skillIds"]
+                noneText = t("workspace-models.no-skills", "No skills attached.")
+                noChoicesText = t("workspace-models.no-skills-available", "You have no skills yet.")
+                onChange = { ids -> change { it.copy(skillIds = ids) } }
+            }
+        }
+
+        Card {
+            heading = t("workspace-models.voice", "Voice")
+            sub = t("workspace-models.voice-sub", "How its replies are read aloud. Listeners can turn model voices off in their settings.")
+            VoiceEditor {
                 draft = d
                 onChange = change
                 disabled = off
+                this.errors = errors
             }
         }
 
@@ -401,39 +646,35 @@ private val EditorSections =
                     }
                 }
             }
+            errors["defaultFeatures"]?.let {
+                span {
+                    className = cx("ui-field-error")
+                    +it
+                }
+            }
         }
 
         if (!off) {
             Card {
                 heading = t("workspace-models.params", "Parameters")
                 sub = t("workspace-models.params-sub", "Leave a field empty to use the base model's default.")
-                div {
-                    className = cx("workspace-models-params")
-                    for (p in PARAMS) {
-                        TextField {
-                            key = react.Key(p.key)
-                            label = p.label
-                            inputId = "workspace-models-param-${p.key}"
-                            value = d.params[p.key].orEmpty()
-                            hint = p.hint
-                            error = props.errors["param.${p.key}"]
-                            disabled = off
-                            autoComplete = "off"
-                            onChange = { v -> change { it.copy(params = it.params + (p.key to v)) } }
-                        }
-                    }
+                ParamsFields {
+                    draft = d
+                    onChange = change
+                    disabled = off
+                    this.errors = errors
                 }
             }
-        }
-
-        Card {
-            heading = t("workspace-models.access", "Access")
-            sub = t("workspace-models.access-sub", "Who can find and use this model.")
-            AccessEditor {
-                draft = d
-                onChange = change
-                perms = props.perms
-                disabled = off
+            Card {
+                heading = t("workspace-models.access", "Access")
+                sub = t("workspace-models.access-sub", "Who can find and use this model.")
+                AccessEditor {
+                    draft = d
+                    onChange = change
+                    perms = props.perms
+                    disabled = props.accessDisabled
+                    error = errors["access"]
+                }
             }
         }
 
@@ -443,7 +684,7 @@ private val EditorSections =
                 className = cx("workspace-models-switches")
                 SwitchRow {
                     label = t("workspace-models.in-picker", "Show in the model picker")
-                    hint = t("workspace-models.in-picker-hint", "Hidden models still work in chats that already use them.")
+                    hint = t("workspace-models.in-picker-hint", "Hidden models still answer in chats that already use them.")
                     checked = !d.hidden
                     disabled = off
                     testId = "workspace-models-visible"
@@ -452,507 +693,17 @@ private val EditorSections =
                 SwitchRow {
                     label = t("workspace-models.active", "Turned on")
                     hint = t("workspace-models.active-hint", "When off, nobody can chat with it.")
-                    checked = d.isActive
+                    checked = d.enabled
                     disabled = off
                     testId = "workspace-models-active"
-                    onChange = { on -> change { it.copy(isActive = on) } }
+                    onChange = { on -> change { it.copy(enabled = on) } }
                 }
             }
         }
-    }
-
-/** Base model choices: connection models (not presets, not the arena), plus the current one if it's gone. */
-private fun baseChoices(
-    models: List<Model>,
-    current: String,
-): List<SelectOption> {
-    val bases = models.filter { !it.preset && !it.arena && it.info?.baseModelId == null }
-    val options = bases.map { SelectOption(it.id, if (it.name != it.id) "${it.name} (${it.id})" else it.id) }
-    val missing = current.isNotEmpty() && bases.none { it.id == current }
-    return listOf(SelectOption("", t("workspace-models.choose-base", "Choose a base model…"))) +
-        (
-            if (missing) {
-                listOf(
-                    SelectOption(current, t("workspace-models.unavailable", "{id} (unavailable)", "id" to current)),
-                )
-            } else {
-                emptyList()
-            }
-        ) +
-        options
-}
-
-private external interface CardProps : PropsWithChildren {
-    var heading: String
-    var sub: String?
-}
-
-private val Card =
-    FC<CardProps>("WorkspaceModelsCard") { props ->
-        val headingId = "wm-" + react.useId()
-        section {
-            className = cx("ui-card", "workspace-models-card")
-            asDynamic()["aria-labelledby"] = headingId
-            h2 {
-                id = id(headingId)
-                className = cx("workspace-models-card-title")
-                +props.heading
-            }
-            props.sub?.let {
-                p {
-                    className = cx("workspace-models-card-sub")
-                    +it
-                }
-            }
-            +props.children
-        }
-    }
-
-private external interface SwitchRowProps : Props {
-    var label: String
-    var hint: String?
-    var checked: Boolean
-    var disabled: Boolean
-    var testId: String?
-    var onChange: (Boolean) -> Unit
-}
-
-private val SwitchRow =
-    FC<SwitchRowProps>("WorkspaceModelsSwitch") { props ->
-        div {
-            className = cx("workspace-models-switch")
-            props.testId?.let { asDynamic()["data-testid"] = it }
-            div {
-                className = cx("workspace-models-switch-text")
-                span {
-                    className = cx("workspace-models-switch-label")
-                    +props.label
-                }
-                props.hint?.let {
-                    span {
-                        className = cx("workspace-models-switch-hint")
-                        +it
-                    }
-                }
-            }
-            Toggle {
-                label = props.label
-                hideLabel = true
-                checked = props.checked
-                disabled = props.disabled
-                onChange = props.onChange
-            }
-        }
-    }
-
-private external interface IdentityProps : Props {
-    var draft: ModelDraft
-    var onChange: ((ModelDraft) -> ModelDraft) -> Unit
-    var creating: Boolean
-    var disabled: Boolean
-    var errors: Map<String, String>
-    var baseModels: List<SelectOption>
-}
-
-private val IdentityFields =
-    FC<IdentityProps>("WorkspaceModelsIdentity") { props ->
-        val d = props.draft
-        val change = props.onChange
-        val off = props.disabled
-        val fileInput = useRef<HTMLInputElement>(null)
-        val (pictureError, setPictureError) = useState<String?>(null)
-        val (tagText, setTagText) = useState("")
-
-        fun addTag() {
-            change { it.withTag(tagText) }
-            setTagText("")
-        }
-
-        div {
-            className = cx("workspace-models-identity")
-            div {
-                className = cx("workspace-models-picture")
-                ModelAvatar {
-                    modelId = d.id
-                    src = d.profileImageUrl ?: ""
-                    large = true
-                }
-                if (!off) {
-                    div {
-                        className = cx("workspace-models-picture-actions")
-                        Button {
-                            variant = ButtonVariant.Secondary
-                            size = ButtonSize.Sm
-                            icon = IconName.Image
-                            testId = "workspace-models-picture"
-                            onClick = { fileInput.current?.click() }
-                            +(
-                                if (d.profileImageUrl ==
-                                    null
-                                ) {
-                                    t("workspace-models.add-picture", "Add picture")
-                                } else {
-                                    t("workspace-models.change-picture", "Change")
-                                }
-                            )
-                        }
-                        if (d.profileImageUrl != null) {
-                            Button {
-                                variant = ButtonVariant.Ghost
-                                size = ButtonSize.Sm
-                                testId = "workspace-models-picture-remove"
-                                onClick = { change { it.copy(profileImageUrl = null) } }
-                                +t("workspace-models.remove-picture", "Remove")
-                            }
-                        }
-                    }
-                }
-                input {
-                    ref = fileInput
-                    type = "file".unsafeCast<InputType>()
-                    accept = "image/png,image/jpeg,image/gif,image/webp"
-                    className = cx("sr-only")
-                    tabIndex = -1
-                    ariaHidden = true
-                    asDynamic()["data-testid"] = "workspace-models-picture-file"
-                    onChange = { e ->
-                        val f =
-                            e.target
-                                .asDynamic()
-                                .files
-                                ?.item(0)
-                        e.target.value = ""
-                        if (f != null) {
-                            AppScope.launch {
-                                try {
-                                    val url = pictureDataUrl(f)
-                                    setPictureError(null)
-                                    change { it.copy(profileImageUrl = url) }
-                                } catch (e: PictureProblem) {
-                                    setPictureError(e.message)
-                                }
-                            }
-                        }
-                    }
-                }
-                pictureError?.let {
-                    span {
-                        className = cx("ui-field-error")
-                        role = atrium.core.ui.role("alert")
-                        +it
-                    }
-                }
-            }
-            div {
-                className = cx("workspace-models-identity-fields")
-                TextField {
-                    label = t("workspace-models.name", "Name")
-                    inputId = "workspace-models-name"
-                    value = d.name
-                    required = true
-                    disabled = off
-                    autoComplete = "off"
-                    autoFocus = props.creating
-                    placeholder = t("workspace-models.name-placeholder", "Code reviewer")
-                    error = props.errors["name"]
-                    onChange = { v -> change { it.withName(v) } }
-                }
-                if (props.creating) {
-                    TextField {
-                        label = t("workspace-models.id", "Model ID")
-                        inputId = "workspace-models-id"
-                        value = d.id
-                        required = true
-                        autoComplete = "off"
-                        hint = t("workspace-models.id-hint", "Used by the API and in chats. It can't be changed later.")
-                        error = props.errors["id"]
-                        onChange = { v -> change { it.withId(v) } }
-                    }
-                } else {
-                    div {
-                        className = cx("ui-field")
-                        span {
-                            className = cx("ui-field-label")
-                            +t("workspace-models.id", "Model ID")
-                        }
-                        span {
-                            className = cx("workspace-models-id-value")
-                            asDynamic()["data-testid"] = "workspace-models-id-value"
-                            +d.id
-                        }
-                    }
-                }
-                SelectField {
-                    label = t("workspace-models.base", "Base model")
-                    value = d.baseModelId
-                    options = props.baseModels
-                    disabled = off
-                    hint =
-                        if (props.baseModels.size <= 1 && !off) {
-                            t("workspace-models.no-base", "No base models are shared with you yet. Ask an admin to share one.")
-                        } else {
-                            t("workspace-models.base-hint", "The connection model that answers. Its settings fill in what you leave empty.")
-                        }
-                    onChange = { v -> change { it.copy(baseModelId = v) } }
-                }
-                if (props.errors["base"] != null) {
-                    span {
-                        className = cx("ui-field-error")
-                        +props.errors["base"]!!
-                    }
-                }
-            }
-        }
-        TextArea {
-            label = t("workspace-models.description", "Description")
-            inputId = "workspace-models-description"
-            value = d.description
-            rows = 2
-            disabled = off
-            placeholder = t("workspace-models.description-placeholder", "What it's good at, in a sentence.")
-            onChange = { v -> change { it.copy(description = v) } }
-        }
-        div {
-            className = cx("ui-field")
-            label {
-                htmlFor = id("workspace-models-tag-input")
-                className = cx("ui-field-label")
-                +t("workspace-models.tags", "Tags")
-            }
-            div {
-                className = cx("workspace-models-tag-edit")
-                for (tag in d.tags) {
-                    Chip {
-                        key = react.Key(tag)
-                        label = tag
-                        small = true
-                        if (!off) onRemove = { change { it.copy(tags = it.tags - tag) } }
-                    }
-                }
-                if (!off) {
-                    input {
-                        id = id("workspace-models-tag-input")
-                        className = cx("ui-input", "workspace-models-tag-input")
-                        value = tagText
-                        placeholder = t("workspace-models.tag-placeholder", "Add a tag and press Enter")
-                        autoComplete = "off".unsafeCast<web.autofill.AutoFill>()
-                        onChange = { e -> setTagText(e.target.value) }
-                        onKeyDown = { e ->
-                            if (e.key == "Enter" || e.key == ",") {
-                                e.preventDefault()
-                                addTag()
-                            } else if (e.key == "Backspace" && tagText.isEmpty() && d.tags.isNotEmpty()) {
-                                change { it.copy(tags = it.tags.dropLast(1)) }
-                            }
-                        }
-                        onBlur = { if (tagText.isNotBlank()) addTag() }
-                    }
-                } else if (d.tags.isEmpty()) {
-                    span {
-                        className = cx("workspace-models-muted")
-                        +t("workspace-models.no-tags", "No tags")
-                    }
-                }
-            }
-        }
-    }
-
-private external interface DraftProps : Props {
-    var draft: ModelDraft
-    var onChange: ((ModelDraft) -> ModelDraft) -> Unit
-    var disabled: Boolean
-}
-
-private val Suggestions =
-    FC<DraftProps>("WorkspaceModelsSuggestions") { props ->
-        val d = props.draft
-        val change = props.onChange
-        if (d.suggestions.isEmpty() && props.disabled) {
-            p {
-                className = cx("workspace-models-muted")
-                +t("workspace-models.no-suggestions", "No suggested prompts.")
-            }
-        }
-        ul {
-            className = cx("workspace-models-suggestions")
-            for ((i, s) in d.suggestions.withIndex()) {
-                li {
-                    key = react.Key("s$i")
-                    className = cx("workspace-models-suggestion")
-                    TextField {
-                        label = t("workspace-models.suggestion-n", "Prompt {n}", "n" to (i + 1))
-                        hideLabel = true
-                        inputId = "workspace-models-suggestion-$i"
-                        value = s
-                        disabled = props.disabled
-                        placeholder = t("workspace-models.suggestion-placeholder", "Review this pull request for bugs")
-                        onChange = { v -> change { it.copy(suggestions = it.suggestions.mapIndexed { j, old -> if (j == i) v else old }) } }
-                    }
-                    if (!props.disabled) {
-                        IconButton {
-                            icon = IconName.Close
-                            label = t("workspace-models.suggestion-remove", "Remove prompt {n}", "n" to (i + 1))
-                            onClick = { change { it.copy(suggestions = it.suggestions.filterIndexed { j, _ -> j != i }) } }
-                        }
-                    }
-                }
-            }
-        }
-        if (!props.disabled) {
-            Button {
-                variant = ButtonVariant.Secondary
-                size = ButtonSize.Sm
-                icon = IconName.Plus
-                testId = "workspace-models-suggestion-add"
-                onClick = { change { it.copy(suggestions = it.suggestions + "") } }
-                +t("workspace-models.suggestion-add", "Add prompt")
-            }
-        }
-    }
-
-private val KnowledgePicker =
-    FC<DraftProps>("WorkspaceModelsKnowledge") { props ->
-        val d = props.draft
-        val change = props.onChange
-        val (bases, setBases) = useState<List<KnowledgeItem>?>(null)
-        val (error, setError) = useState<String?>(null)
-        useEffect(props.disabled) {
-            if (props.disabled) return@useEffect
-            try {
-                setBases(WorkspaceModelsApi.knowledge().items)
-            } catch (e: ApiError) {
-                setError(e.detail)
-                setBases(emptyList())
-            }
-        }
-        val selectedIds = d.knowledge.map { it["id"].str }.toSet()
-        div {
-            className = cx("workspace-models-chips")
-            asDynamic()["data-testid"] = "workspace-models-knowledge"
-            if (d.knowledge.isEmpty()) {
-                span {
-                    className = cx("workspace-models-muted")
-                    +t("workspace-models.no-knowledge", "None attached.")
-                }
-            }
-            for (k in d.knowledge) {
-                val kid = k["id"].str.orEmpty()
-                val name = k["name"].str ?: kid
-                Chip {
-                    key = react.Key(kid)
-                    label = name
-                    icon = IconName.Book
-                    small = true
-                    if (!props.disabled) onRemove = { change { dd -> dd.copy(knowledge = dd.knowledge.filterNot { it["id"].str == kid }) } }
-                }
-            }
-        }
-        if (!props.disabled) {
-            when {
-                error != null -> {
-                    Notice {
-                        kind = NoticeKind.Error
-                        +error
-                    }
-                }
-
-                bases == null -> {
-                    Skeleton { lines = 1 }
-                }
-
-                bases.isEmpty() -> {
-                    p {
-                        className = cx("workspace-models-muted")
-                        +t("workspace-models.no-bases", "You have no knowledge bases yet. ")
-                        Link {
-                            to = "/workspace/knowledge"
-                            +t("workspace-models.create-base", "Create one")
-                        }
-                    }
-                }
-
-                else -> {
-                    val free = bases.filter { it.id !in selectedIds }
-                    if (free.isNotEmpty()) {
-                        SelectField {
-                            label = t("workspace-models.knowledge-add", "Attach a knowledge base")
-                            value = ""
-                            options =
-                                listOf(SelectOption("", t("workspace-models.choose", "Choose…"))) +
-                                free.map { SelectOption(it.id, it.name) }
-                            onChange = { v ->
-                                val kb = free.firstOrNull { it.id == v }
-                                if (kb != null) {
-                                    val item =
-                                        jsonObject(
-                                            "id" to kb.id,
-                                            "name" to kb.name,
-                                            "description" to (kb.description ?: ""),
-                                            "type" to "collection",
-                                        )
-                                    change { it.copy(knowledge = it.knowledge + item) }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-private val ToolPicker =
-    FC<DraftProps>("WorkspaceModelsTools") { props ->
-        val d = props.draft
-        val change = props.onChange
-        val (tools, setTools) = useState<List<ToolItem>?>(null)
-        useEffect(Unit) {
-            try {
-                setTools(WorkspaceModelsApi.tools())
-            } catch (_: ApiError) {
-                setTools(emptyList())
-            }
-        }
-        // Tools that are selected but no longer listed stay visible so they can be removed.
-        val listed = tools.orEmpty()
-        val missing = d.toolIds.filter { id -> listed.none { it.id == id } }
-        when {
-            tools == null -> {
-                Skeleton { lines = 2 }
-            }
-
-            listed.isEmpty() && missing.isEmpty() -> {
-                p {
-                    className = cx("workspace-models-muted")
-                    asDynamic()["data-testid"] = "workspace-models-no-tools"
-                    +t("workspace-models.no-tools", "No tools are available to you yet.")
-                }
-            }
-
-            else -> {
-                div {
-                    className = cx("workspace-models-switches")
-                    for (tool in listed) {
-                        SwitchRow {
-                            key = react.Key(tool.id)
-                            label = tool.name
-                            hint = tool.meta?.get("description").str
-                            checked = tool.id in d.toolIds
-                            disabled = props.disabled
-                            onChange =
-                                { on -> change { it.copy(toolIds = if (on) (it.toolIds - tool.id) + tool.id else it.toolIds - tool.id) } }
-                        }
-                    }
-                    for (id in missing) {
-                        SwitchRow {
-                            key = react.Key("missing-$id")
-                            label = id
-                            hint = t("workspace-models.tool-missing", "Not available any more.")
-                            checked = true
-                            disabled = props.disabled
-                            onChange = { _ -> change { it.copy(toolIds = it.toolIds - id) } }
-                        }
-                    }
-                }
+        if (d.tags.size >= MAX_TAGS && !off) {
+            Notice {
+                kind = NoticeKind.Plain
+                +t("workspace-models.tags-full", "A model can have at most {n}.", "n" to plural(MAX_TAGS, "tag", "tags"))
             }
         }
     }
