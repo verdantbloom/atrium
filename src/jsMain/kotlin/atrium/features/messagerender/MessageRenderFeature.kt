@@ -4,6 +4,7 @@ import atrium.app.Feature
 import atrium.core.conversation.MessageView
 import atrium.core.realtime.Realtime
 import atrium.core.realtime.RealtimeEvents
+import atrium.core.runs.CodeConsent
 import atrium.core.runs.Runs
 import atrium.core.server.Me
 
@@ -38,6 +39,7 @@ object MessageRenderFeature : Feature {
         Runs.browserCodeRunner = null
         CodeSupport.clear()
         CodeRuns.clear()
+        CodeConsent.clear()
         Pyodide.reset()
     }
 }

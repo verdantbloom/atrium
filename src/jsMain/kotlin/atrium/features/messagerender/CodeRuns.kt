@@ -2,6 +2,9 @@ package atrium.features.messagerender
 
 import atrium.app.Seams
 import atrium.core.i18n.t
+import atrium.core.runs.CodeConsent
+import atrium.core.runs.CodeDecision
+import atrium.core.runs.CodeQuestion
 import atrium.core.server.ApiProblem
 import atrium.core.server.CodeConfig
 import atrium.core.server.CodeEngine
@@ -175,9 +178,11 @@ object CodeRuns : Store<Map<String, CodeRunState>>(emptyMap()) {
     private fun session(chatId: String?) = if (chatId == null) "scratch" else "chat:$chatId"
 
     /**
-     * Answer a run's `browser_code` request (`payload: {language, code, timeoutSeconds}`): run it with [Pyodide],
-     * upload the images the code made (only files uploaded during the run may be named, runs.md rule 16), and return
-     * the result in the part's terms (`succeeded`, `failed`, `timeout`). Installed as `Runs.browserCodeRunner`.
+     * Answer a run's `browser_code` request (`payload: {language, code, timeoutSeconds}`): ask the user first
+     * ([CodeConsent]: Run, Always for this chat, Don't run; settings may skip the question), run it with [Pyodide] (in
+     * its sandbox), upload the images the code made (only files uploaded during the run may be named, runs.md rule 16),
+     * and return the result in the part's terms (`succeeded`, `failed`, `timeout`). Installed as
+     * `Runs.browserCodeRunner`.
      */
     suspend fun answerBrowserCode(request: RunInputRequest): RunInputAnswerCodeResult {
         val payload = request.payload
@@ -188,6 +193,9 @@ object CodeRuns : Store<Map<String, CodeRunState>>(emptyMap()) {
             return RunInputAnswerCodeResult("failed", "", "The browser can only run Python, not $language.")
         }
         val chatId = Seams.conversationStore.state.value.chatId
+        if (CodeConsent.ask(CodeQuestion(request.id, chatId, language, code)) == CodeDecision.DontRun) {
+            return RunInputAnswerCodeResult("failed", "", DECLINED)
+        }
         val r = Pyodide.run(code, session(chatId), timeout)
         val fileIds = mutableListOf<String>()
         for ((i, png) in r.images.withIndex()) {
@@ -207,6 +215,9 @@ object CodeRuns : Store<Map<String, CodeRunState>>(emptyMap()) {
         val stderr = if (r.error != null && r.stderr.isBlank()) r.error else r.stderr
         return RunInputAnswerCodeResult(status, r.stdout, stderr, r.result, fileIds.ifEmpty { null })
     }
+
+    /** What the model is told when the user does not let its code run. */
+    const val DECLINED = "The user chose not to run this code in their browser."
 
     private fun base64Png(b64: String): Blob =
         js("new Blob([Uint8Array.from(atob(b64), function (c) { return c.charCodeAt(0); })], {type: 'image/png'})").unsafeCast<Blob>()

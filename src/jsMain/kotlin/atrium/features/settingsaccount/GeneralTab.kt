@@ -1,12 +1,20 @@
 package atrium.features.settingsaccount
 
+import atrium.app.Registry
 import atrium.app.Seams
 import atrium.app.Shortcuts
+import atrium.core.i18n.plural
 import atrium.core.i18n.t
+import atrium.core.runs.CodeConsent
+import atrium.core.runs.CodeRunPolicy
 import atrium.core.server.UserSettingsUpdate
+import atrium.core.session.Auth
 import atrium.core.session.ModelCatalog
 import atrium.core.session.MySettings
 import atrium.core.state.useStore
+import atrium.core.ui.Button
+import atrium.core.ui.ButtonSize
+import atrium.core.ui.ButtonVariant
 import atrium.core.ui.Notice
 import atrium.core.ui.NoticeKind
 import atrium.core.ui.SelectField
@@ -18,7 +26,10 @@ import react.FC
 import react.Props
 import react.dom.html.ReactHTML.div
 
-/** Settings › General: default model, how Enter behaves, the notification sound (`/me/settings`, auth.md rule 23). */
+/**
+ * Settings › General: default model, how Enter behaves, whether the model's code asks before it runs in the browser
+ * ([CodeConsent], kept in `client.codeRuns`), the notification sound (`/me/settings`, auth.md rule 23).
+ */
 val GeneralTab =
     FC<Props>("GeneralTab") {
         val settings = useStore(MySettings)
@@ -113,6 +124,52 @@ val GeneralTab =
                         checked = sendWithEnter
                         disabled = !allowed
                         onChange = { on -> saveSettings(UserSettingsUpdate(sendWithEnter = on)) }
+                    }
+                }
+                if (Auth.me?.let { Registry.allowed(it, "code_interpreter", "features.code_interpreter") } == true) {
+                    val ask = CodeConsent.policyOf(settings.client) == CodeRunPolicy.Ask
+                    SettingRow {
+                        label = t("settings-account.general.code", "Ask before running the model's code")
+                        description =
+                            if (ask) {
+                                t(
+                                    "settings-account.general.code-on",
+                                    "On: when a model wants to run Python in your browser, you choose Run, Always for this chat or Don't run.",
+                                )
+                            } else {
+                                t(
+                                    "settings-account.general.code-off",
+                                    "Off: the model's Python runs in your browser without asking. It always runs in a sandbox without access to your account.",
+                                )
+                            }
+                        Toggle {
+                            label = t("settings-account.general.code", "Ask before running the model's code")
+                            hideLabel = true
+                            checked = ask
+                            disabled = !allowed
+                            onChange = { on ->
+                                saveSettings(
+                                    UserSettingsUpdate(client = CodeConsent.patchOf(if (on) CodeRunPolicy.Ask else CodeRunPolicy.Always)),
+                                )
+                            }
+                        }
+                    }
+                    val trusted = CodeConsent.allowedChats().size
+                    if (ask && trusted > 0) {
+                        SettingRow {
+                            label = t("settings-account.general.code-chats", "Chats that run code without asking")
+                            description =
+                                plural(trusted, "chat", "chats") + " " +
+                                t("settings-account.general.code-chats-desc", "where you chose Always for this chat.")
+                            Button {
+                                size = ButtonSize.Sm
+                                variant = ButtonVariant.Secondary
+                                disabled = !allowed
+                                testId = "settings-code-forget"
+                                onClick = { saveSettings(UserSettingsUpdate(client = CodeConsent.patchOf(chats = emptyList()))) }
+                                +t("settings-account.general.code-forget", "Ask in them again")
+                            }
+                        }
                     }
                 }
                 SettingRow {

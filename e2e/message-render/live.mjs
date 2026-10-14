@@ -1,6 +1,7 @@
 // message-render e2e (2/2): replies as they are written, and Python in the browser (Pyodide, features/code.md).
 // Reasoning streams and folds away with its duration (RUN-18); a tool call runs live (RUN-19); with "Run code" on and
-// the interpreter on Pyodide the run asks the browser to run the model's code, which answers with the result (RUN-24,
+// the interpreter on Pyodide the run asks the browser to run the model's code: the user is asked first (Run, Always for
+// this chat, Don't run; Settings can turn the question off), then the browser answers with the result (RUN-24,
 // CODE-22); the Run button on Python blocks runs them in the browser, keeps variables between runs of a chat, shows
 // errors, and stops code that runs too long.
 // Needs a copy of Pyodide: scripts/pyodide.sh fetch (the test links it into the served build as /pyodide/).
@@ -80,8 +81,17 @@ try {
     await page.click('[data-testid="composer-chip-CodeInterpreter"]');
     await waitFor(async () => (await page.$eval('[data-testid="composer-chip-CodeInterpreter"]', (e) => e.getAttribute('aria-pressed'))) === 'true', { what: 'Run code on' });
     await send(s, 'Compute something');
+    // The model's code waits for the user (security: ask before running model-written code).
+    await page.waitForSelector('[data-testid="code-confirmation"]', { visible: true, timeout: 20000 });
+    const code = await page.$eval('[data-testid="code-confirmation-code"]', (e) => e.textContent);
+    if (code.trim() !== 'mock') throw new Error(`the card shows ${JSON.stringify(code)}`);
+    if (answers.some((a) => a.codeResult)) throw new Error('the code ran before the user said so');
+    await axe(s, 'code confirmation');
+    await page.screenshot({ path: path.join(SHOTS, 'code-confirmation-1440.png') });
+    await page.click('[data-testid="code-run"]');
     await page.waitForSelector('[data-testid="mr-run"]', { visible: true, timeout: 20000 });
     await waitReplies(s, 1, { timeout: 60000 });
+    if (await page.$('[data-testid="code-confirmation"]')) throw new Error('the card stayed after Run');
     const answer = answers.find((a) => a.codeResult);
     if (!answer) throw new Error('the browser did not answer the run');
     // The mock writes `mock` as its code: Python says the name is not defined.
@@ -90,6 +100,50 @@ try {
     const run = await page.$eval('[data-testid="mr-run"]', (e) => e.innerText);
     if (!/in your browser/.test(run) || !/NameError/.test(run)) throw new Error(`code run: ${run}`);
     if ((await replies(page))[0].status !== 'completed') throw new Error('the reply did not go on');
+  });
+
+  await s.step('"Always for this chat" runs the model\'s later code there without asking; "Don\'t run" tells the model', async () => {
+    const chatId = new URL(page.url()).pathname.split('/')[2];
+    await send(s, 'Compute again');
+    await page.waitForSelector('[data-testid="code-confirmation"]', { visible: true, timeout: 20000 });
+    await page.click('[data-testid="code-always"]');
+    await waitReplies(s, 2, { timeout: 60000 });
+    await waitFor(async () => ((await seed.call('GET', '/api/v1/me/settings', undefined, ann)).client.codeRuns?.chats || []).includes(chatId), { what: 'the chat is remembered' });
+    // Count every card that shows up from now on: none should.
+    await page.evaluate(() => {
+      window.__codeCards = 0;
+      new MutationObserver(() => {
+        if (document.querySelector('[data-testid="code-confirmation"]')) window.__codeCards++;
+      }).observe(document.body, { childList: true, subtree: true });
+    });
+    const before = answers.filter((a) => a.codeResult).length;
+    await send(s, 'And once more');
+    await waitReplies(s, 3, { timeout: 60000 });
+    if (answers.filter((a) => a.codeResult).length !== before + 1) throw new Error('the third code did not run');
+    if ((await page.evaluate(() => window.__codeCards)) !== 0) throw new Error('asked again in an allowed chat');
+    // Another chat asks again; Don't run answers the run with the user's refusal.
+    await s.goto(`/c/${await chatWith('pycoder')}`, { waitFor: '[data-testid="composer-chip-CodeInterpreter"]' });
+    await page.click('[data-testid="composer-chip-CodeInterpreter"]');
+    await waitFor(async () => (await page.$eval('[data-testid="composer-chip-CodeInterpreter"]', (e) => e.getAttribute('aria-pressed'))) === 'true', { what: 'Run code on' });
+    await send(s, 'Compute elsewhere');
+    await page.waitForSelector('[data-testid="code-confirmation"]', { visible: true, timeout: 20000 });
+    await page.click('[data-testid="code-dont-run"]');
+    await waitReplies(s, 1, { timeout: 60000 });
+    const refused = answers.filter((a) => a.codeResult).at(-1).codeResult;
+    if (refused.status !== 'failed' || !/chose not to run/.test(refused.stderr)) throw new Error(`refusal: ${JSON.stringify(refused)}`);
+  });
+
+  await s.step('Settings › General: the question can be turned off', async () => {
+    await s.goto('/settings/general', { waitFor: '[data-testid="settings-general-chat"]' });
+    const toggle = 'button[role="switch"][aria-label="Ask before running the model\'s code"]';
+    await page.waitForSelector(toggle);
+    if ((await page.$eval(toggle, (e) => e.getAttribute('aria-checked'))) !== 'true') throw new Error('asking is not the default');
+    await page.waitForSelector('[data-testid="settings-code-forget"]', { visible: true });
+    await page.click(toggle);
+    await waitFor(async () => (await seed.call('GET', '/api/v1/me/settings', undefined, ann)).client.codeRuns?.policy === 'always', { what: 'saved' });
+    await page.click(toggle);
+    await waitFor(async () => (await seed.call('GET', '/api/v1/me/settings', undefined, ann)).client.codeRuns?.policy === 'ask', { what: 'saved again' });
+    await s.idle();
   });
 
   await s.step('the Run button runs Python blocks in the browser; variables stay; errors and endless loops', async () => {

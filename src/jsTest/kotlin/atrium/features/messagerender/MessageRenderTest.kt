@@ -399,3 +399,27 @@ class MarkdownTest {
         assertNotNull(CodeFiles.fileName("whatever"))
     }
 }
+
+class SandboxAssetTest {
+    private val base = "http://127.0.0.1:8080/pyodide/"
+
+    @Test
+    fun onlyPyodideFilesAreServedToTheSandbox() {
+        assertEquals("http://127.0.0.1:8080/pyodide/pyodide.asm.wasm", Pyodide.assetUrl("http://127.0.0.1:8080/pyodide/pyodide.asm.wasm", base))
+        assertEquals("http://127.0.0.1:8080/pyodide/pkg/numpy.whl", Pyodide.assetUrl("http://127.0.0.1:8080/pyodide/pkg/numpy.whl?x=1", base))
+        // The API, other folders and ways out of the folder are refused.
+        for (url in listOf(
+            "http://127.0.0.1:8080/api/v1/me",
+            "http://127.0.0.1:8080/pyodide/../api/v1/me",
+            "http://127.0.0.1:8080/pyodide/%2e%2e/api/v1/me",
+            "http://127.0.0.1:8080/pyodide/.%2e/api/v1/me",
+            "http://127.0.0.1:8080/pyodide/x%2f..%2f..%2fapi",
+            "http://127.0.0.1:8080/pyodidex/a.js",
+            "http://evil.example/pyodide/pyodide.js",
+            "http://user:pw@127.0.0.1:8080/pyodide/pyodide.js",
+            "not a url",
+        )) {
+            assertEquals(null, Pyodide.assetUrl(url, base), url)
+        }
+    }
+}

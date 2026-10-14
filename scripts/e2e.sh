@@ -3,7 +3,8 @@
 #
 #   scripts/e2e.sh <port> [suite...] [-n runs]      (or: scripts/e2e.sh <port> <suite> <runs>)
 #
-#   suite  folders under e2e/ (e.g. `foundation`, `notes`); default: every suite (folders without tests are skipped)
+#   suite  folders under e2e/ (e.g. `foundation`, `notes`), or single files (`share/2-page.mjs`); default: every
+#          suite (folders without tests are skipped)
 #   -n     how many times to run everything, each file from a fresh database (default 1; the definition of done asks 3)
 #
 # Each suite is every `*.mjs` in e2e/<suite>/, run as `node <file> http://127.0.0.1:<port>`. Every file gets its own
@@ -77,8 +78,15 @@ for n in $(seq 1 "$RUNS"); do
 	summary=()
 	for suite in "${suites[@]}"; do
 		shopt -s nullglob
-		files=("$ATRIUM/e2e/$suite"/${ONLY:-*}.mjs)
-		any=("$ATRIUM/e2e/$suite"/*.mjs)
+		if [[ "$suite" == */*.mjs ]]; then
+			# one file: `e2e.sh 22410 share/2-page.mjs`
+			files=("$ATRIUM/e2e/$suite")
+			any=("${files[@]}")
+			suite="$(dirname "$suite")"
+		else
+			files=("$ATRIUM/e2e/$suite"/${ONLY:-*}.mjs)
+			any=("$ATRIUM/e2e/$suite"/*.mjs)
+		fi
 		shopt -u nullglob
 		if [ "$all_suites" = 1 ] && [ ${#any[@]} -eq 0 ]; then
 			echo "[e2e] e2e/$suite has no tests yet, skipped" >&2

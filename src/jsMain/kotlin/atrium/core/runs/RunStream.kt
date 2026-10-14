@@ -222,11 +222,10 @@ class RunStream internal constructor(
 
     private fun autoAnswerBrowserCode() {
         val runner = Runs.browserCodeRunner ?: return
-        val requests =
-            value.view
-                ?.pendingInputs
-                .orEmpty()
-                .filter { it.kind == "browser_code" && it.id !in answeredCode }
+        val open = value.view?.pendingInputs.orEmpty()
+        // A question the run no longer waits for (expired, the run ended or was stopped) is dropped.
+        for (id in answeredCode) if (open.none { it.id == id } && id in CodeConsent.value) CodeConsent.cancel(id)
+        val requests = open.filter { it.kind == "browser_code" && it.id !in answeredCode }
         for (r in requests) {
             answeredCode += r.id
             AppScope.launch {

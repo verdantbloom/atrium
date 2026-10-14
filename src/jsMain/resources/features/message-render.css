@@ -238,3 +238,6 @@ button.message-render-status-line:hover { background: var(--hover); color: var(-
 .message-render-output--result { color: var(--ink); }
 .message-render-image-link { display: inline-block; max-width: 100%; border-radius: var(--radius); }
 .message-render-file-size { color: var(--muted); font-size: var(--fs-xs); flex: none; }
+
+/* The Python sandbox (Pyodide.kt): an invisible iframe that only hosts the worker. */
+.message-render-sandbox { display: none; }

@@ -4,8 +4,9 @@
     <meta charset="utf-8">
     <!-- Content Security Policy (see reports/security-atrium.md). No inline scripts, no eval. Inline styles are allowed:
          the bundle injects its CSS (fonts, KaTeX) as <style> elements and KaTeX output has style attributes.
-         frame-ancestors only works as a header: scripts/security-headers.env has the header form. -->
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self'; media-src 'self' data: blob:; frame-src 'self' https:; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'">
+         frame-ancestors only works as a header: scripts/security-headers.env has the header form. The Python sandbox
+         (an iframe with an opaque origin) inherits this policy: its worker needs blob: and WebAssembly. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self'; media-src 'self' data: blob:; frame-src 'self' https:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#080b10">
     <!-- Where Pyodide (Python in the browser, for running code) is loaded from: same origin by default, never a CDN

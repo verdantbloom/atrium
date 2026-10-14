@@ -158,6 +158,7 @@
   margin-top: 8px; padding: 6px 8px; border-radius: var(--radius-sm); background: var(--field); border: 1px solid var(--line);
   font-size: var(--fs-sm); color: var(--ink-2); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 160px; overflow-y: auto;
 }
+.chat-thread-confirm-code { white-space: pre; overflow-wrap: normal; overflow-x: auto; max-height: 240px; }
 .chat-thread-confirm-bar { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2); margin-top: 10px; }
 
 /* several models side by side */

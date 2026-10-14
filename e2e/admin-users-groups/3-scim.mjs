@@ -93,25 +93,19 @@ try {
     await waitFor(async () => (await seed.call('GET', `/api/v1/users?q=${encodeURIComponent(scimEmail)}`)).items[0]?.role === 'user', { what: 'role changed' });
   });
 
-  // BACKEND-GAP ar-admin-1: atrium-server lets an admin rename a SCIM-linked account (200 instead of
-  // 409 users.managed_externally). Re-enable this step when it is fixed.
-  const BACKEND_GAP_AR_ADMIN_1 = true;
-  if (!BACKEND_GAP_AR_ADMIN_1) {
-    await s.step('USER-12 name and email of a SCIM account belong to the provider', async () => {
-      s.expectHttp(409, /^\/api\/v1\/users\/[^/]+$/, 'PATCH');
-      const row = `[data-testid="aug-user-row"][data-email="${scimEmail}"]`;
-      await click(s, `${row} [data-testid="aug-user-menu"]`);
-      await click(s, '[data-testid="aug-action-edit"]');
-      await fill(s, 'aug-edit-name', 'Someone Else');
-      await click(s, '[data-testid="aug-edit-submit"]');
-      await waitFor(() => page.$eval('#aug-edit-name', (e) => e.disabled && e.value === 'Dana Provisioned'), { what: 'name locked' });
-      await expectText(s, /Managed by your identity provider/);
-      await page.keyboard.press('Escape');
-      await gone(s, '[data-testid="aug-edit-dialog"]');
-    });
-  } else {
-    console.error(`[${s.tag}] skipped: "USER-12 name and email of a SCIM account belong to the provider" (BACKEND-GAP ar-admin-1)`);
-  }
+  // Formerly backend gap ar-admin-1, fixed by atrium-server (reports/as-fix-gaps-2.md).
+  await s.step('USER-12 name and email of a SCIM account belong to the provider', async () => {
+    s.expectHttp(409, /^\/api\/v1\/users\/[^/]+$/, 'PATCH');
+    const row = `[data-testid="aug-user-row"][data-email="${scimEmail}"]`;
+    await click(s, `${row} [data-testid="aug-user-menu"]`);
+    await click(s, '[data-testid="aug-action-edit"]');
+    await fill(s, 'aug-edit-name', 'Someone Else');
+    await click(s, '[data-testid="aug-edit-submit"]');
+    await waitFor(() => page.$eval('#aug-edit-name', (e) => e.disabled && e.value === 'Dana Provisioned'), { what: 'name locked' });
+    await expectText(s, /Managed by your identity provider/);
+    await page.keyboard.press('Escape');
+    await gone(s, '[data-testid="aug-edit-dialog"]');
+  });
 
   await s.step('delete a token: the provider is locked out', async () => {
     await s.goto('/admin/provisioning', { waitFor: '[data-testid="aug-scim-token"]' });

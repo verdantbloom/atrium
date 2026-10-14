@@ -9,6 +9,7 @@ import atrium.core.conversation.DraftController
 import atrium.core.i18n.t
 import atrium.core.js.browser
 import atrium.core.nav.Nav
+import atrium.core.runs.CodeConsent
 import atrium.core.server.ApiProblem
 import atrium.core.server.ChatFeatures
 import atrium.core.server.MessageRole
@@ -420,7 +421,8 @@ private val Thread =
             )
         val streamingIds = state.writingIds
         val drafts = state.argumentDrafts
-        val inputs = state.pendingInputs.filter { it.kind == "tool_confirmation" }
+        val codeQuestions = useStore(CodeConsent)
+        val inputs = state.pendingInputs.filter { it.kind == "tool_confirmation" || (it.kind == "browser_code" && it.id in codeQuestions) }
         val warnings =
             state.runs.values
                 .flatMap { r ->

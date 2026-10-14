@@ -4,11 +4,16 @@
 # `/pyodide/` by default (`<meta name="atrium-pyodide-base">` in index.html changes that); nothing comes from a CDN.
 #
 #   scripts/pyodide.sh fetch          download the pinned core package into .tools/pyodide/<version>/ (checked against
-#                                     the registry's sha512) and point .tools/pyodide/current at it
+#                                     the registry's sha512), derive pyodide.asm.js, point .tools/pyodide/current at it
 #   scripts/pyodide.sh link [dir]     serve it from a frontend build: a hard-linked copy in <dir>/pyodide/ (default dir:
 #                                     build/dist/js/productionExecutable). Not a symlink: a rebuild empties <dir>, and
 #                                     would delete the copy in .tools through a symlink.
 #   scripts/pyodide.sh path           print the directory of the current copy (empty and exit 1 when missing)
+#
+# Atrium runs Python in a sandboxed iframe (opaque origin) whose worker can only load classic scripts from Atrium's own
+# origin: an opaque origin gets no CORS answer for module scripts, and Atrium's CSP allows no blob: scripts and no eval.
+# So the copy also has pyodide.asm.js, a classic-script form of the ES module pyodide.asm.mjs: `import.meta.url` becomes
+# `self.__atriumPyodideAsmUrl` and the default export `self.__atriumCreatePyodideModule` (features/messagerender).
 #
 # The npm package is Pyodide's core (interpreter and standard library, ~14 MB). Packages such as numpy or matplotlib
 # come from the full release (pyodide-<version>.tar.bz2 on GitHub): unpack it into the same folder to offer them.
@@ -20,8 +25,23 @@ SHA512="${PYODIDE_SHA512:-0YvXxEhfEdpLfb/XkM2BFAeMROq0iMUX2bzzH9pOttyMcWkwq+HbE5
 TOOLS="$ATRIUM/.tools/pyodide"
 DEST="$TOOLS/$VERSION"
 
+# classic <dir>: write <dir>/pyodide.asm.js from <dir>/pyodide.asm.mjs (it must have exactly 3 `import.meta.url` and
+# 1 default export, else the conversion is out of date for this version).
+classic() {
+	python3 - "$1/pyodide.asm.mjs" "$1/pyodide.asm.js" <<'PY'
+import sys
+src = open(sys.argv[1], encoding="utf-8").read()
+meta, export = "import.meta.url", "export default _createPyodideModule;"
+if src.count(meta) != 3 or src.count("import.meta") != 3 or src.count(export) != 1:
+    sys.exit("pyodide.sh: pyodide.asm.mjs has an unexpected shape; update the classic-script conversion")
+out = src.replace(meta, "self.__atriumPyodideAsmUrl").replace(export, "self.__atriumCreatePyodideModule = _createPyodideModule;")
+open(sys.argv[2], "w", encoding="utf-8").write(out)
+PY
+}
+
 fetch() {
 	if [ -f "$DEST/pyodide.mjs" ] && [ -f "$DEST/pyodide.asm.wasm" ]; then
+		[ -f "$DEST/pyodide.asm.js" ] || classic "$DEST"
 		ln -sfn "$VERSION" "$TOOLS/current"
 		echo "pyodide.sh: Pyodide $VERSION is in $DEST" >&2
 		return
@@ -44,6 +64,7 @@ fetch() {
 	for f in pyodide.mjs pyodide.js pyodide.asm.mjs pyodide.asm.wasm python_stdlib.zip pyodide-lock.json package.json README.md; do
 		[ -f "$tmp/unpacked/package/$f" ] && cp "$tmp/unpacked/package/$f" "$DEST/$f"
 	done
+	classic "$DEST"
 	ln -sfn "$VERSION" "$TOOLS/current"
 	echo "pyodide.sh: Pyodide $VERSION is in $DEST" >&2
 }
@@ -51,6 +72,7 @@ fetch() {
 link() {
 	local dir="${1:-$ATRIUM/build/dist/js/productionExecutable}"
 	[ -f "$TOOLS/current/pyodide.mjs" ] || { echo "pyodide.sh: no Pyodide yet; run scripts/pyodide.sh fetch" >&2; exit 1; }
+	[ -f "$TOOLS/current/pyodide.asm.js" ] || classic "$TOOLS/current"
 	[ -d "$dir" ] || { echo "pyodide.sh: no frontend build at $dir" >&2; exit 1; }
 	local src
 	src="$(cd "$TOOLS/current" && pwd -P)"

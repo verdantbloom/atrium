@@ -154,7 +154,14 @@ export async function signOutToCard(s) {
   await s.page.waitForSelector('[data-testid="sign-out"]', { visible: true });
   await s.navigating(async () => {
     await s.page.click('[data-testid="sign-out"]');
-    await s.page.waitForSelector('[data-testid="auth-card"]', { visible: true });
+    // A single sign-on session goes through the provider's logout and back to /auth (page loads in between), so
+    // poll rather than wait on one document.
+    await waitFor(
+      async () =>
+        /^\/auth/.test(new URL(s.page.url()).pathname) &&
+        (await s.page.$eval('[data-testid="auth-card"]', (e) => e.getBoundingClientRect().height > 0).catch(() => false)),
+      { what: 'the sign-in card', timeout: 20000 },
+    );
   });
 }
 

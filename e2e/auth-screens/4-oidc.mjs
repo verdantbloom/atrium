@@ -56,29 +56,17 @@ try {
     await s.idle();
   });
 
-  // BACKEND-GAP ar-account-voice-1: sessions made by single sign-on are stored as password sessions (no method,
-  // provider or IdP sid), so `/me` says `authMethod: password` and sign-out returns no `idpLogoutUrl`. Re-enable this
-  // step when it is fixed: signing out of an SSO session also signs out at the provider and comes back to /auth.
-  const BACKEND_GAP_AR_ACCOUNT_VOICE_1 = true;
-  if (!BACKEND_GAP_AR_ACCOUNT_VOICE_1) {
-    await s.step('AUTH-45: signing out also signs out at the provider, then back to /auth', async () => {
-      const me = await page.evaluate(async () => (await (await fetch('/api/v1/me')).json()));
-      if (me.authMethod !== 'oauth') throw new Error(`authMethod ${me.authMethod}`);
-      const before = idp.requests.length;
-      await signOutToCard(s);
-      await waitPath(s, /^\/auth/);
-      const logout = idp.requests.slice(before).find((r) => r.path === '/logout');
-      if (!logout?.query.id_token_hint || !logout.query.post_logout_redirect_uri?.endsWith('/auth')) throw new Error(`logout: ${JSON.stringify(logout)}`);
-      await page.waitForSelector(button, { visible: true });
-    });
-  } else {
-    console.error(`[${s.tag}] skipped: "AUTH-45: signing out also signs out at the provider" (BACKEND-GAP ar-account-voice-1)`);
-    await s.step('signing out of an SSO session returns to /auth', async () => {
-      await signOutToCard(s);
-      await waitPath(s, /^\/auth/);
-      await page.waitForSelector(button, { visible: true });
-    });
-  }
+  // Formerly backend gap ar-account-voice-1, fixed by atrium-server (reports/as-fix-gaps-2.md).
+  await s.step('AUTH-45: signing out also signs out at the provider, then back to /auth', async () => {
+    const me = await page.evaluate(async () => (await (await fetch('/api/v1/me')).json()));
+    if (me.authMethod !== 'oauth') throw new Error(`authMethod ${me.authMethod}`);
+    const before = idp.requests.length;
+    await signOutToCard(s);
+    await waitPath(s, /^\/auth/);
+    const logout = idp.requests.slice(before).find((r) => r.path === '/logout');
+    if (!logout?.query.id_token_hint || !logout.query.post_logout_redirect_uri?.endsWith('/auth')) throw new Error(`logout: ${JSON.stringify(logout)}`);
+    await page.waitForSelector(button, { visible: true });
+  });
 
   await s.step('AUTH-42: an email of a password account is refused with the reason', async () => {
     const bob = await seed.user({ name: 'Bob Password' });

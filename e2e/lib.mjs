@@ -60,6 +60,7 @@ export async function launch(base, { tag = 'e2e', out = null, viewport = DESKTOP
   // A signed-out page load asks `GET /me` and gets 401: that is how the app learns there is no session.
   const expected = [{ status: 401, path: /^\/api\/v1\/me$/, method: 'GET', seen: 0 }];
   const expectedAborts = [];
+  const expectedFailures = [];
   const inflight = new Map();
   let current = 'start';
   let navigating = 0;
@@ -131,6 +132,7 @@ export async function launch(base, { tag = 'e2e', out = null, viewport = DESKTOP
       // such a request cancelled afterwards (its net log shows it completed), e.g. one of two `POST .../read` at once.
       if (r.status === 204) return;
     }
+    if (expectedFailures.some((x) => x.path.test(r.path) && (!x.method || x.method === r.method))) return;
     problem(`request failed (${e.errorText}): ${r.method} ${r.path}`);
   });
   // The realtime socket (spec/realtime.md): every frame is kept in `s.frames`; `error` frames are problems unless
@@ -213,6 +215,13 @@ export async function launch(base, { tag = 'e2e', out = null, viewport = DESKTOP
     /** Declare requests the app cuts off on purpose (e.g. a streamed `POST /audio/speech` that "Stop" ends). */
     expectAbort(pathRe, method) {
       expectedAborts.push({ path: pathRe, method });
+    },
+    /**
+     * Declare requests the test makes fail on purpose (e.g. the Python sandbox's reads of the API, which the browser
+     * blocks: an opaque origin gets no CORS answer).
+     */
+    expectFailure(pathRe, method) {
+      expectedFailures.push({ path: pathRe, method });
     },
     /** Declare an HTTP error the test causes on purpose (e.g. 400 on a wrong password). */
     expectHttp(status, pathRe, method) {

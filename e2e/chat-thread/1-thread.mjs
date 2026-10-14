@@ -164,29 +164,27 @@ try {
     await s.idle();
   });
 
-  // BACKEND-GAP ar-chat-1: atrium-server refuses `parentId: null` once the chat has messages (runs.md rule 2), so the
-  // first question cannot get a new version (chats.md rule 16 says it can: several roots). Re-enable when fixed.
-  const BACKEND_GAP_AR_CHAT_1 = true;
-  if (!BACKEND_GAP_AR_CHAT_1) {
-    await s.step('a new version of the first question', async () => {
-      await action(s, sel.user, 0, 'message-edit');
-      await page.waitForSelector('[data-testid="message-edit-form"] textarea', { visible: true });
-      await page.keyboard.down('Control');
-      await page.keyboard.press('a');
-      await page.keyboard.up('Control');
-      await page.keyboard.type('How are lighthouse lenses made?');
-      await page.click('[data-testid="message-edit-send"]');
-      await waitFor(async () => (await questions(page)).length === 1, { what: 'the new root' });
-      await waitReplies(s, 1);
-      if ((await siblingPos(s, sel.user, 0)) !== '2/2') throw new Error('the edited first question is not version 2/2');
-      await action(s, sel.user, 0, 'sibling-prev');
-      await waitFor(async () => (await questions(page)).length === 2, { what: 'the original branch' });
-      await action(s, sel.user, 0, 'sibling-next');
-      await waitFor(async () => (await questions(page)).length === 1, { what: 'the new root again' });
-    });
-  } else {
-    console.error(`[${s.tag}] skipped: "a new version of the first question" (BACKEND-GAP ar-chat-1)`);
-  }
+  // RUN-50 (chats.md rule 16): the first question can get a new version too (a second root).
+  await s.step('a new version of the first question', async () => {
+    await action(s, sel.user, 0, 'message-edit');
+    await page.waitForSelector('[data-testid="message-edit-form"] textarea', { visible: true });
+    await page.keyboard.down('Control');
+    await page.keyboard.press('a');
+    await page.keyboard.up('Control');
+    await page.keyboard.type('How are lighthouse lenses made?');
+    await page.click('[data-testid="message-edit-send"]');
+    await waitFor(async () => (await questions(page)).length === 1, { what: 'the new root' });
+    await waitReplies(s, 1);
+    if ((await siblingPos(s, sel.user, 0)) !== '2/2') throw new Error('the edited first question is not version 2/2');
+    await action(s, sel.user, 0, 'sibling-prev');
+    await waitFor(async () => (await questions(page)).length === 2, { what: 'the original branch' });
+    await action(s, sel.user, 0, 'sibling-next');
+    await waitFor(async () => (await questions(page)).length === 1, { what: 'the new root again' });
+    // Back to the original first question, which the next steps work on.
+    await action(s, sel.user, 0, 'sibling-prev');
+    await waitFor(async () => (await questions(page)).length === 2, { what: 'the original branch again' });
+    await s.idle();
+  });
 
   await s.step('CHAT-30/CHAT-31: fix a question and an answer in place (no new reply)', async () => {
     const before = await replies(page);

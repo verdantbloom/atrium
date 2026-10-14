@@ -411,14 +411,8 @@ try {
     await page.waitForSelector('.composer--docked', { visible: true });
     const shown = await page.$$eval('[data-testid="message-attachment"]', (els) => els.map((e) => e.textContent.trim()).sort());
     if (shown.length !== 3 || !shown.includes('notes.md') || !shown.includes('pasted.txt')) throw new Error(`question attachments ${shown}`);
-    // BACKEND-GAP ar-chat-2: the server returns knowledge-base attachments without their (read-only) name, so the
-    // chip says "Knowledge". Re-enable when it fills the name.
-    const BACKEND_GAP_AR_CHAT_2 = true;
-    if (!BACKEND_GAP_AR_CHAT_2) {
-      if (!shown.includes('Handbook')) throw new Error(`the knowledge base is not named: ${shown}`);
-    } else {
-      console.error(`[${s.tag}] skipped: the knowledge base's name on the sent question (BACKEND-GAP ar-chat-2)`);
-    }
+    // Formerly backend gap ar-chat-2, fixed by atrium-server (reports/as-fix-gaps-2.md).
+    if (!shown.includes('Handbook')) throw new Error(`the knowledge base is not named: ${shown}`);
   });
 
   await s.step('docked composer: options panel and tags; stop while streaming', async () => {

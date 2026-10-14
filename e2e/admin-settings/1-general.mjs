@@ -62,19 +62,13 @@ try {
     if (stored !== publicUrl) throw new Error(`stored ${stored}`);
   });
 
-  // BACKEND-GAP ar-admin-2: after the stored public URL changes, atrium-server refuses the origin of
-  // ATRIUM_PUBLIC_URL (403 csrf_rejected), so the admin's own browser is locked out. Re-enable when fixed.
-  const BACKEND_GAP_AR_ADMIN_2 = true;
-  if (!BACKEND_GAP_AR_ADMIN_2) {
-    await s.step("G2 the server's own address keeps working after the public URL changes", async () => {
-      await fill(s, 'as-general-publicurl', 'https://chat.example.com');
-      await save(s, 'general');
-      await fill(s, 'as-general-publicurl', publicUrl);
-      await save(s, 'general');
-    });
-  } else {
-    console.error(`[${s.tag}] skipped: "G2 the server's own address keeps working after the public URL changes" (BACKEND-GAP ar-admin-2)`);
-  }
+  // Formerly backend gap ar-admin-2, fixed by atrium-server (reports/as-fix-gaps-2.md).
+  await s.step("G2 the server's own address keeps working after the public URL changes", async () => {
+    await fill(s, 'as-general-publicurl', 'https://chat.example.com');
+    await save(s, 'general');
+    await fill(s, 'as-general-publicurl', publicUrl);
+    await save(s, 'general');
+  });
 
   await s.step('a change saved elsewhere reloads an untouched form (settings.changed)', async () => {
     const v = (await seed.call('GET', '/api/v1/admin/settings/general')).version;

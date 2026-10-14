@@ -169,27 +169,20 @@ try {
     if (!/Only people you add/.test(text) || !/messages/.test(text)) throw new Error(`row: ${text}`);
   });
 
-  // BACKEND-GAP ar-sidebar-share-1: atrium-server stores share links without the chat's title (title null on
-  // ShareLink and SharedChat), so the list shows "Untitled chat" and `q` / `sort=title` find nothing. Re-enable when
-  // fixed.
-  const BACKEND_GAP_AR_SIDEBAR_SHARE_1 = true;
-  if (!BACKEND_GAP_AR_SIDEBAR_SHARE_1) {
-    await s.step('SHARE-10: the links list searches and sorts by title', async () => {
-      const rows = () => page.$$eval('[data-testid="shared-row"] .share-row-title', (els) => els.map((e) => e.textContent));
-      await waitFor(async () => (await rows()).sort().join('|') === 'Q3 budget|Zeta notes', { what: 'titles' });
-      await page.type('#shared-search', 'budget');
-      await waitFor(async () => (await rows()).join('|') === 'Q3 budget', { what: 'search' });
-      await retype(s, '#shared-search', 'x');
-      await sleep(350);
-      await page.$eval('#shared-search', (e) => e.select());
-      await page.keyboard.press('Backspace');
-      await waitFor(async () => (await rows()).length === 2, { what: 'both again' });
-      await page.select('[data-testid="shared-links"] select', 'Title');
-      await waitFor(async () => (await rows()).join('|') === 'Q3 budget|Zeta notes', { what: 'title order' });
-    });
-  } else {
-    console.error(`[${s.tag}] skipped: "SHARE-10: the links list searches and sorts by title" (BACKEND-GAP ar-sidebar-share-1)`);
-  }
+  // Formerly backend gap ar-sidebar-share-1, fixed by atrium-server (reports/as-fix-gaps-2.md).
+  await s.step('SHARE-10: the links list searches and sorts by title', async () => {
+    const rows = () => page.$$eval('[data-testid="shared-row"] .share-row-title', (els) => els.map((e) => e.textContent));
+    await waitFor(async () => (await rows()).sort().join('|') === 'Q3 budget|Zeta notes', { what: 'titles' });
+    await page.type('#shared-search', 'budget');
+    await waitFor(async () => (await rows()).join('|') === 'Q3 budget', { what: 'search' });
+    await retype(s, '#shared-search', 'x');
+    await sleep(350);
+    await page.$eval('#shared-search', (e) => e.select());
+    await page.keyboard.press('Backspace');
+    await waitFor(async () => (await rows()).length === 2, { what: 'both again' });
+    await page.select('[data-testid="shared-links"] select', 'Title');
+    await waitFor(async () => (await rows()).join('|') === 'Q3 budget|Zeta notes', { what: 'title order' });
+  });
 
   await s.step('SHARE-11: delete a link from the list; its address stops working', async () => {
     const zl = zLink;

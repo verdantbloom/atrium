@@ -156,8 +156,13 @@ object Auth : Store<AuthState>(AuthState()) {
                 null
             }
         localStorage.setItem(SIGNED_OUT_KEY, "1")
+        // Single sign-on: sign out at the provider too; it sends the browser back to /auth (a new page load).
+        val provider = idp?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+        if (provider != null) {
+            browser.location.assign(provider)
+            return
+        }
         set(value.copy(status = AuthStatus.SignedOut, me = null, notice = null))
-        idp?.takeIf { it.startsWith("https://") || it.startsWith("http://") }?.let { browser.location.assign(it) }
     }
 
     /** End the session locally (it ended on the server) with a message for the sign-in page. */
