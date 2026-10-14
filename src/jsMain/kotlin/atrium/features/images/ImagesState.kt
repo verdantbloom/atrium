@@ -151,10 +151,15 @@ val ImagesGallery = Pager<Image>({ cursor -> Server.images.listImages(cursor = c
  * the gallery.
  */
 object ImageJobs : Store<List<ImageJob>>(emptyList()) {
+    /** Events of jobs not (yet) in the list, by job id, oldest first: they can beat the create answer. */
+    private val early = LinkedHashMap<String, MutableList<ImageJobChangedData>>()
+
     /** Create a job; it goes first in the list. Throws the server's problem. */
     suspend fun start(request: ImageJobCreate): ImageJob {
         val job = Server.images.createImageJob(request)
-        update { ImagesLogic.add(it, job) }
+        val (next, fetch) = ImagesLogic.addWithEarly(value, job, early.remove(job.id).orEmpty())
+        set(next)
+        if (fetch) AppScope.launch { fetch(job.id, tracked = true) }
         return job
     }
 
@@ -162,6 +167,10 @@ object ImageJobs : Store<List<ImageJob>>(emptyList()) {
         val (next, fetch) = ImagesLogic.apply(value, event)
         set(next)
         val tracked = value.any { it.id == event.imageJobId }
+        if (!tracked) {
+            early.getOrPut(event.imageJobId) { mutableListOf() } += event
+            while (early.size > 50) early.remove(early.keys.first())
+        }
         if (fetch || (!tracked && event.status == JobStatus.Succeeded.value && event.imageIds.isNotEmpty())) {
             AppScope.launch { fetch(event.imageJobId, tracked) }
         }
@@ -209,5 +218,8 @@ object ImageJobs : Store<List<ImageJob>>(emptyList()) {
     /** Forget a deleted image in the jobs shown. */
     fun dropImage(imageId: String) = update { ImagesLogic.withoutImage(it, imageId) }
 
-    fun reset() = set(emptyList())
+    fun reset() {
+        early.clear()
+        set(emptyList())
+    }
 }

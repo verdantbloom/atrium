@@ -236,6 +236,25 @@ object ImagesLogic {
         return updated to isFinished(status)
     }
 
+    /**
+     * The created [job] added with the events that arrived before the create answer did ([early], oldest first: a
+     * job can start, or even finish, while its `POST` answer is on the way). Second: the result should be fetched.
+     */
+    fun addWithEarly(
+        jobs: List<ImageJob>,
+        job: ImageJob,
+        early: List<ImageJobChangedData>,
+    ): Pair<List<ImageJob>, Boolean> {
+        var list = add(jobs, job)
+        var fetch = false
+        for (e in early) {
+            val (next, f) = apply(list, e)
+            list = next
+            fetch = fetch || f
+        }
+        return list to fetch
+    }
+
     fun unfinished(jobs: List<ImageJob>): List<ImageJob> = jobs.filterNot { isFinished(it.status) }
 
     // ------------------------------------------------------------------------------------------- gallery
