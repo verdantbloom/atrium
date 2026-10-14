@@ -399,7 +399,7 @@ private val RatingFields =
             className = cx("evaluations-fields")
             p {
                 className = cx("evaluations-dialog-lead")
-                +t("evaluations.dialog.lead", "Your rating is saved. Tell us more if you like: only admins see the details.")
+                +t("evaluations.dialog.lead", "Your rating is saved. Add details if you like: they help the admins compare models.")
             }
             div {
                 className = cx("evaluations-value")
