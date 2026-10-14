@@ -31,7 +31,8 @@ object Builtins {
             RouteDef("/settings", "Settings", SettingsFrame),
             RouteDef("/settings/:tab", "Settings", SettingsFrame, inPalette = false),
             RouteDef("/admin", "Admin", AdminFrame, access = Access.Admin),
-            RouteDef("/admin/:tab", "Admin", AdminFrame, access = Access.Admin, inPalette = false),
+            // `/admin/<tab>` and its sub-pages (`/admin/usage/users`): the frame shows the tab, the tab reads the rest.
+            RouteDef("/admin/:tab/*", "Admin", AdminFrame, access = Access.Admin, inPalette = false),
             RouteDef("/workspace", "Workspace", WorkspacePage),
             RouteDef("/dev/kit", "Component kit", DevKitPage),
             RouteDef("/licences", "Licences", LicencesPage, access = Access.Public),

@@ -100,7 +100,7 @@ val SettingsFrame =
         }
     }
 
-/** `/admin/:tab`: the admin tabs registered by features (admins only). */
+/** `/admin/<tab>` and its sub-pages: the admin tabs registered by features (admins only). */
 val AdminFrame =
     FC<RouteProps>("AdminFrame") { props ->
         TabbedFrame {

@@ -300,7 +300,7 @@ val DevKitPage =
                 div {
                     className = cx("devkit-col")
                     Tabs {
-                        items = listOf(TabItem("one", "General"), TabItem("two", "Interface"), TabItem("three", "Audio"))
+                        items = listOf(TabItem("one", "General"), TabItem("two", "Interface", badge = KitTabBadge), TabItem("three", "Audio"))
                         selected = tab
                         onSelect = { setTab(it) }
                         ariaLabel = "Example tabs"
@@ -658,5 +658,18 @@ private val LibrarySmoke =
                 className = cx("muted")
                 +"Realtime (WebSocket, atrium.v1): see the status bar (Connected)"
             }
+        }
+    }
+
+/** The kit's example of a tab badge (`TabItem.badge`, `SidebarTab.badge`, `SidebarEntry.badge`): a count and its words. */
+private val KitTabBadge =
+    FC<Props>("KitTabBadge") {
+        span {
+            className = cx("ui-badge")
+            +"3"
+        }
+        span {
+            className = cx("sr-only")
+            +" new"
         }
     }
