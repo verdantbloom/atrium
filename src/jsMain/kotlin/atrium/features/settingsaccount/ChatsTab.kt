@@ -2,12 +2,15 @@ package atrium.features.settingsaccount
 
 import atrium.app.Seams
 import atrium.app.SettingsHash
-import atrium.core.api.ApiError
-import atrium.core.auth.Session
+import atrium.core.conversation.ConversationSignals
 import atrium.core.i18n.plural
 import atrium.core.i18n.t
+import atrium.core.js.Downloads
 import atrium.core.nav.Nav
-import atrium.core.seams.ChatListSignal
+import atrium.core.server.ApiProblem
+import atrium.core.server.ChatStats
+import atrium.core.server.Server
+import atrium.core.session.Auth
 import atrium.core.state.AppScope
 import atrium.core.state.useStore
 import atrium.core.ui.Button
@@ -24,77 +27,98 @@ import react.FC
 import react.Props
 import react.dom.html.ReactHTML.div
 import react.dom.html.ReactHTML.input
+import react.useEffect
 import react.useRef
 import react.useState
 import web.html.HTMLInputElement
 import web.html.InputType
 
-/** Settings › Chats: export, import, archive all, delete all. */
+/**
+ * Settings › Chats: export every chat (`GET /chats/export`, JSON Lines), import a file (Atrium's export, the
+ * history-map format or a ChatGPT export; the server detects it), archive all, delete all. Rights: `chat.export`,
+ * `chat.import`, `chat.delete`.
+ */
 val ChatsTab =
     FC<Props>("ChatsTab") {
-        val user = useStore(Session).user ?: return@FC
-        val canExport = user.can("chat", "export")
-        val canImport = user.can("chat", "import")
-        val canDelete = user.can("chat", "delete")
+        useStore(Auth)
+        val canExport = Auth.can("chat.export")
+        val canImport = Auth.can("chat.import")
+        val canDelete = Auth.can("chat.delete")
+        val signal = useStore(ConversationSignals)
+        val (stats, setStats) = useState<ChatStats?>(null)
         val (exporting, setExporting) = useState(false)
         val (importing, setImporting) = useState(false)
         val (importError, setImportError) = useState<String?>(null)
+        val (importNote, setImportNote) = useState<String?>(null)
         val (confirm, setConfirm) = useState<String?>(null)
         val (busy, setBusy) = useState(false)
         val fileInput = useRef<HTMLInputElement>(null)
+
+        useEffect(signal) {
+            try {
+                setStats(Server.chats.getChatStats())
+            } catch (_: ApiProblem) {
+                // the counts are a nicety
+            }
+        }
 
         fun export() {
             setExporting(true)
             AppScope.launch {
                 try {
-                    val records = ChatTransfer.parseNdjson(AccountApi.exportChats())
-                    if (records.isEmpty()) {
-                        toast(t("settings-account.chats.export-empty", "You have no chats to export yet."), ToastKind.Info)
-                    } else {
-                        downloadText(ChatTransfer.exportFileName(), ChatTransfer.exportFile(records))
-                        toast(
-                            t("settings-account.chats.exported", "Exported {n}", "n" to plural(records.size, "chat", "chats")),
-                            ToastKind.Ok,
-                        )
-                    }
-                } catch (e: ApiError) {
-                    toast(e.detail, ToastKind.Error)
+                    val file = Server.chats.exportChats()
+                    val name = file.fileName ?: "atrium-chats.jsonl"
+                    Downloads.blob(name, file.blob())
+                    toast(t("settings-account.chats.exported", "Export downloaded ({name})", "name" to name), ToastKind.Ok)
+                } catch (e: ApiProblem) {
+                    toast(e.text, ToastKind.Error)
+                } finally {
+                    setExporting(false)
                 }
-                setExporting(false)
             }
         }
 
         fun import(file: dynamic) {
             if (file == null) return
             setImportError(null)
+            setImportNote(null)
             setImporting(true)
             AppScope.launch {
                 try {
-                    val forms = ChatTransfer.importForms(readText(file))
-                    val created = AccountApi.importChats(forms)
-                    ChatListSignal.bump()
-                    toast(t("settings-account.chats.imported", "Imported {n}", "n" to plural(created.size, "chat", "chats")), ToastKind.Ok)
-                } catch (e: ImportProblem) {
-                    setImportError(e.message)
-                } catch (e: ApiError) {
+                    val answer = Server.chats.importChats(file, fileName = file.name as? String)
+                    val result = answer.ok
+                    ConversationSignals.bump()
+                    if (result == null) {
+                        setImportNote(t("settings-account.chats.import-job", "The import is large and continues in the background."))
+                    } else {
+                        toast(
+                            t("settings-account.chats.imported", "Imported {n}", "n" to plural(result.created.size, "chat", "chats")),
+                            ToastKind.Ok,
+                        )
+                        if (result.failed.isNotEmpty()) {
+                            setImportNote(
+                                t(
+                                    "settings-account.chats.import-some-failed",
+                                    "{n} couldn't be imported.",
+                                    "n" to plural(result.failed.size, "chat", "chats"),
+                                ),
+                            )
+                        }
+                    }
+                } catch (e: ApiProblem) {
                     setImportError(
-                        t(
-                            "settings-account.chats.import-failed",
-                            "The server couldn't import this file: {error}",
-                            "error" to e.detail,
-                        ),
+                        t("settings-account.chats.import-failed", "The server couldn't import this file: {error}", "error" to e.text),
                     )
-                } catch (_: Throwable) {
-                    setImportError(t("settings-account.chats.import-unreadable", "This file can't be read."))
+                } finally {
+                    setImporting(false)
                 }
-                setImporting(false)
             }
         }
 
         /** Leave a chat page whose chat may be gone, keeping the settings dialog open. */
         fun leaveChat() {
             if (Nav.value.path.startsWith("/c/")) Nav.go("/" + SettingsHash.of("chats"), replace = true)
-            Seams.chatStore.open(null)
+            Seams.conversationStore.open(null)
         }
 
         fun runBulk(kind: String) {
@@ -102,28 +126,41 @@ val ChatsTab =
             AppScope.launch {
                 try {
                     if (kind == "archive") {
-                        AccountApi.archiveAll()
-                        toast(t("settings-account.chats.archived", "All chats archived"), ToastKind.Ok)
+                        val n = Server.chats.archiveAllChats().count
+                        toast(t("settings-account.chats.archived", "Archived {n}", "n" to plural(n, "chat", "chats")), ToastKind.Ok)
                     } else {
-                        AccountApi.deleteAll()
+                        val answer = Server.chats.deleteAllChats()
                         leaveChat()
-                        toast(t("settings-account.chats.deleted", "All chats deleted"), ToastKind.Ok)
+                        val n = answer.ok?.count
+                        toast(
+                            if (n != null) {
+                                t("settings-account.chats.deleted", "Deleted {n}", "n" to plural(n, "chat", "chats"))
+                            } else {
+                                t("settings-account.chats.deleting", "Deleting your chats in the background")
+                            },
+                            ToastKind.Ok,
+                        )
                     }
-                    ChatListSignal.bump()
-                } catch (e: ApiError) {
-                    toast(e.detail, ToastKind.Error)
+                    ConversationSignals.bump()
+                } catch (e: ApiProblem) {
+                    toast(e.text, ToastKind.Error)
+                } finally {
+                    setBusy(false)
+                    setConfirm(null)
                 }
-                setBusy(false)
-                setConfirm(null)
             }
         }
 
+        val total = stats?.total
         div {
             className = cx("settings-account-stack")
             Section {
                 title = t("settings-account.chats.backup", "Back up and restore")
                 description =
-                    t("settings-account.chats.backup-desc", "Download every chat as a JSON file, or bring chats in from such a file.")
+                    t(
+                        "settings-account.chats.backup-desc",
+                        "Download every chat as a file, or bring chats in from Atrium or ChatGPT exports.",
+                    )
                 testId = "settings-chats-backup"
                 SettingRow {
                     label = t("settings-account.chats.export", "Export chats")
@@ -148,7 +185,7 @@ val ChatsTab =
                         if (canImport) {
                             t(
                                 "settings-account.chats.import-desc",
-                                "A file exported from Atrium. Imported chats are added to the ones you have.",
+                                "An Atrium or ChatGPT export. Imported chats are added to the ones you have.",
                             )
                         } else {
                             t("settings-account.chats.import-denied", "Your administrator has turned off chat import for your account.")
@@ -156,7 +193,7 @@ val ChatsTab =
                     input {
                         ref = fileInput
                         type = "file".unsafeCast<InputType>()
-                        accept = ".json,.ndjson,.jsonl,application/json"
+                        accept = ".json,.ndjson,.jsonl,application/json,application/x-ndjson"
                         className = cx("sr-only")
                         tabIndex = -1
                         ariaHidden = true
@@ -186,6 +223,12 @@ val ChatsTab =
                         +it
                     }
                 }
+                importNote?.let {
+                    Notice {
+                        kind = NoticeKind.Info
+                        +it
+                    }
+                }
             }
             Section {
                 title = t("settings-account.chats.cleanup", "Clean up")
@@ -198,10 +241,17 @@ val ChatsTab =
                 danger = true
                 SettingRow {
                     label = t("settings-account.chats.archive-all", "Archive all chats")
-                    description = t("settings-account.chats.archive-all-desc", "Move every chat out of the sidebar.")
+                    description =
+                        stats?.let {
+                            t(
+                                "settings-account.chats.archive-all-count",
+                                "Move every chat out of the sidebar ({n} not archived).",
+                                "n" to (it.total - it.archived),
+                            )
+                        } ?: t("settings-account.chats.archive-all-desc", "Move every chat out of the sidebar.")
                     Button {
                         icon = IconName.Archive
-                        disabled = busy
+                        disabled = busy || (stats != null && stats.total - stats.archived == 0)
                         testId = "settings-chats-archive-all"
                         onClick = { setConfirm("archive") }
                         +t("settings-account.chats.archive-btn", "Archive all")
@@ -211,14 +261,20 @@ val ChatsTab =
                     label = t("settings-account.chats.delete-all", "Delete all chats")
                     description =
                         if (canDelete) {
-                            t("settings-account.chats.delete-all-desc", "Remove every chat for good, archived ones too.")
+                            total?.let {
+                                t(
+                                    "settings-account.chats.delete-all-count",
+                                    "Remove all {n} for good, archived ones too.",
+                                    "n" to plural(it, "chat", "chats"),
+                                )
+                            } ?: t("settings-account.chats.delete-all-desc", "Remove every chat for good, archived ones too.")
                         } else {
                             t("settings-account.chats.delete-denied", "Your administrator has turned off deleting chats for your account.")
                         }
                     Button {
                         variant = ButtonVariant.Danger
                         icon = IconName.Trash
-                        disabled = busy || !canDelete
+                        disabled = busy || !canDelete || total == 0
                         testId = "settings-chats-delete-all"
                         onClick = { setConfirm("delete") }
                         +t("settings-account.chats.delete-btn", "Delete all")

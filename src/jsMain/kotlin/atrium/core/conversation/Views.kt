@@ -158,6 +158,12 @@ external interface DraftExtensionProps : Props {
     var controller: DraftController
     var placement: ComposerPlacement
     var streaming: Boolean
+
+    /**
+     * Send the draft now, as the Send button does (dictation's "send after dictation"); it reads the draft when called.
+     * Null when the composer gives extensions no way to send.
+     */
+    var send: (() -> Unit)?
 }
 
 /** UI a feature adds to the composer (attach, voice, knowledge, tools): `Feature.draftExtensions`. */
@@ -193,6 +199,14 @@ val DefaultComposerView: ComposerView =
             props.onSend(props.controller.value)
             props.controller.clearMessage()
         }
+
+        // For extensions: the draft as it is when they call (they may just have changed it).
+        fun sendNow() {
+            val current = props.controller.value
+            if (props.streaming || props.disabled == true || !current.canSend) return
+            props.onSend(current)
+            props.controller.clearMessage()
+        }
         useEffect(draft.text) {
             val el = ref.current.asDynamic() ?: return@useEffect
             el.style.height = "auto"
@@ -202,13 +216,15 @@ val DefaultComposerView: ComposerView =
             if (props.autoFocus == true) ref.current.asDynamic()?.focus()
         }
 
-        fun renderSlot(which: ComposerSlot) {
+        // An extension of the builder it is called in (inside the form, above or below it), not of the component's.
+        fun react.ChildrenBuilder.renderSlot(which: ComposerSlot) {
             for (ext in slot(which)) {
                 ext.component {
                     key = react.Key(ext.id)
                     controller = props.controller
                     placement = props.placement
                     streaming = props.streaming
+                    send = { sendNow() }
                 }
             }
         }

@@ -154,8 +154,19 @@ object Http {
         contentType: String = "application/json",
     ): RequestBody {
         var element = ServerJsonOut.encodeToJsonElement(serializer, value)
-        if (clear.isNotEmpty() && element is JsonObject) element = JsonObject(element + clear.associateWith { JsonNull })
+        if (clear.isNotEmpty() && element is JsonObject) element = clear.fold(element) { obj, path -> withNull(obj, path.split('.')) }
         return RequestBody.JsonBody(element, contentType)
+    }
+
+    /** [obj] with the field at [path] set to null; a dotted path (`voice.blend`) clears a field of a nested object. */
+    private fun withNull(
+        obj: JsonObject,
+        path: List<String>,
+    ): JsonObject {
+        val head = path.first()
+        if (path.size == 1) return JsonObject(obj + (head to JsonNull))
+        val inner = obj[head] as? JsonObject ?: JsonObject(emptyMap())
+        return JsonObject(obj + (head to withNull(inner, path.drop(1))))
     }
 
     /** A multipart body: [FilePart]s as files, other values as text fields, nulls left out. */

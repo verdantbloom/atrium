@@ -1,14 +1,13 @@
 package atrium.features.authscreens
 
 import atrium.app.RouteProps
-import atrium.core.api.ApiError
-import atrium.core.auth.Session
-import atrium.core.auth.SessionStatus
-import atrium.core.config.Config
 import atrium.core.i18n.t
 import atrium.core.js.browser
 import atrium.core.nav.Link
 import atrium.core.nav.Nav
+import atrium.core.server.ApiProblem
+import atrium.core.server.Server
+import atrium.core.session.Auth
 import atrium.core.state.AppScope
 import atrium.core.state.useStore
 import atrium.core.ui.Button
@@ -37,73 +36,54 @@ import react.dom.html.ReactHTML.span
 import react.useEffect
 import react.useEffectOnce
 import react.useState
+import web.storage.localStorage
 
 /**
- * `/auth`: every way into Atrium the server offers (see [AuthOptions]):
- * email and password (sign-in, sign-up, the first admin on a new server), LDAP, OAuth/OIDC providers, and the
- * automatic sign-in of trusted-header and no-account servers. Also the landing point of the OAuth round trip (the
- * server sets a readable `token` cookie, or reports `?error=`). After sign-in the router sends the user on to
- * `?redirect=` (or `/`).
+ * `/auth`: every way into Atrium the server offers (`GET /auth/methods`, see [AuthOptions]): first-run setup of the
+ * administrator, email and password (sign-in, and sign-up when the admin allows it), the directory (LDAP), single
+ * sign-on buttons (and the `?error=` of their round trip), and "Continue" behind an authenticating proxy. After
+ * sign-in the router sends the user on to `?redirect=` (or `/`).
  */
 val AuthPage =
     FC<RouteProps>("AuthPage") { props ->
-        val config = useStore(Config)
-        val session = useStore(Session)
-        val options = authOptions(config)
+        val auth = useStore(Auth)
+        val options = authOptions(auth.methods)
         val location = props.location
-        val redirect = location.query("redirect")
+        val redirect = safeRedirect(location.query("redirect"))
         val oauthError = location.query("error")?.takeIf { it.isNotBlank() }
         // Sign-up is a URL (`/auth?mode=signup`): linkable, and Back returns to sign-in.
-        val signUp = options.onboarding || (options.signUp && location.query("mode") == "signup")
+        val signUp = !options.setup && options.signUp && location.query("mode") == "signup"
 
-        val (landing, setLanding) = useState { oauthError == null && landingToken(location.hash) != null }
-        val (showOauthError, setShowOauthError) = useState(true)
         val (method, setMethod) = useState { options.initialMethod(PreferredMethod.get()) }
         val (error, setError) = useState<String?>(null)
+        val (showOauthError, setShowOauthError) = useState(true)
         val (busy, setBusy) = useState(false)
 
-        useEffectOnce { SessionSync.install() }
+        useEffectOnce { Auth.refreshMethods() }
         useEffect(options.ldap, options.passwordForm) { setMethod(options.initialMethod(PreferredMethod.get())) }
 
-        // The OAuth round trip ends here with the session token in a cookie (or, older servers, in the fragment).
-        useEffectOnce {
-            if (!landing) return@useEffectOnce
-            val token = landingToken(location.hash) ?: return@useEffectOnce
-            browser.document.cookie = "token=; Max-Age=0; Path=/"
-            val back = ReturnTo.take() ?: safeRedirect(redirect)
-            Nav.go(if (back == null) "/auth" else "/auth?redirect=${encodeURIComponent(back)}", replace = true)
-            try {
-                Session.adoptToken(token)
-            } catch (_: ApiError) {
-                // Unreachable server: reported below like any other failed landing.
-            }
-            if (Session.value.status != SessionStatus.SignedIn) {
-                setLanding(false)
-                setError(t("auth.landing.failed", "That sign-in didn't complete. Try again."))
-            }
-        }
-
+        // Straight to the only provider when the admin asks for it, unless the user just signed out or something
+        // went wrong (then they choose).
         val autoProvider =
             options.autoRedirect?.takeIf {
-                !landing && oauthError == null && session.notice == null && !SessionSync.endedHere
+                oauthError == null && auth.notice == null && !SignedOut.recently() && !options.passwordForm && !options.ldap
             }
         useEffect(autoProvider?.id) {
-            if (autoProvider != null) {
-                ReturnTo.remember(redirect)
-                browser.location.assign(autoProvider.loginUrl)
-            }
+            if (autoProvider != null) browser.location.assign(Server.auth.startOauthSignIn(autoProvider.id, redirect))
         }
 
         fun attempt(block: suspend () -> Unit) {
             if (busy) return
             setError(null)
             setShowOauthError(false)
+            Auth.clearNotice()
             setBusy(true)
             AppScope.launch {
                 try {
                     block()
-                } catch (e: ApiError) {
+                } catch (e: ApiProblem) {
                     setError(signInError(e))
+                } finally {
                     setBusy(false)
                 }
             }
@@ -120,56 +100,52 @@ val AuthPage =
                     span { +"Atrium" }
                 }
                 when {
-                    landing || autoProvider != null -> {
+                    auth.methods == null -> {
                         Working {
-                            title = t("auth.landing.title", "Signing you in")
-                            message =
-                                if (autoProvider != null) {
-                                    t("auth.redirect.sub", "Taking you to {name}…", "name" to autoProvider.label)
-                                } else {
-                                    t("auth.landing.sub", "Finishing sign-in…")
-                                }
+                            title = t("auth.loading.title", "Sign in")
+                            message = t("auth.loading.sub", "Loading…")
                         }
                     }
 
-                    options.automatic -> {
-                        AutomaticSignIn {
-                            this.error = error
-                            notice = session.notice
-                            this.busy = busy
-                            onSignIn = { attempt { Session.signIn("", "") } }
+                    autoProvider != null -> {
+                        Working {
+                            title = t("auth.landing.title", "Signing you in")
+                            message = t("auth.redirect.sub", "Taking you to {name}…", "name" to autoProvider.label)
                         }
                     }
 
                     else -> {
-                        val ldapActive = !signUp && method == Method.Ldap && options.ldap
-                        val passwordActive = !ldapActive && (options.passwordForm || (signUp && options.signUp))
+                        val ldapActive = !signUp && !options.setup && method == Method.Ldap && options.ldap
+                        val passwordActive = !ldapActive && (options.passwordForm || options.setup)
                         h1 {
                             className = cx("auth-screens-title")
                             +when {
-                                options.onboarding -> t("auth.onboarding.title", "Set up Atrium")
+                                options.setup -> t("auth.setup.title", "Set up Atrium")
                                 signUp -> t("auth.signup.title", "Create an account")
-                                !options.hasAnyMethod -> t("auth.none.title", "Sign-in is turned off")
-                                else -> t("auth.signin.title", "Sign in")
+                                options.nothing -> t("auth.none.title", "Sign-in is turned off")
+                                else -> t("auth.signin.title", "Sign in to Atrium")
                             }
                         }
                         p {
                             className = cx("auth-screens-sub")
                             +when {
-                                options.onboarding -> {
-                                    t("auth.onboarding.sub", "No accounts exist yet. The account you create now is the administrator.")
+                                options.setup -> {
+                                    t(
+                                        "auth.setup.sub",
+                                        "No accounts exist yet. The account you create now is the administrator, and sign-ups close.",
+                                    )
                                 }
 
                                 signUp -> {
                                     t("auth.signup.sub", "An administrator may need to approve new accounts.")
                                 }
 
-                                !options.hasAnyMethod -> {
+                                options.nothing -> {
                                     t("auth.none.sub", "This server has no sign-in method turned on. Ask your administrator.")
                                 }
 
                                 ldapActive -> {
-                                    t("auth.ldap.sub", "Use your organisation's directory account.")
+                                    t("auth.ldap.sub", "Use your {label} account.", "label" to (options.ldapLabel ?: "LDAP"))
                                 }
 
                                 !options.passwordForm && !options.ldap -> {
@@ -186,7 +162,7 @@ val AuthPage =
                                 items =
                                     listOf(
                                         TabItem(Method.Password.name, t("auth.method.email", "Email")),
-                                        TabItem(Method.Ldap.name, t("auth.method.ldap", "LDAP")),
+                                        TabItem(Method.Ldap.name, options.ldapLabel ?: "LDAP"),
                                     )
                                 selected = method.name
                                 idPrefix = "auth-method"
@@ -201,8 +177,16 @@ val AuthPage =
                             }
                         }
                         Notices {
-                            notice = session.notice?.takeIf { error == null }
-                            this.error = error ?: oauthError?.takeIf { showOauthError }
+                            notice = auth.notice?.takeIf { error == null }
+                            this.error = error ?: oauthError?.takeIf { showOauthError }?.let { oauthErrorText(it) }
+                        }
+                        if (options.trustedHeader && !options.setup && !signUp) {
+                            TrustedHeaderPanel {
+                                this.busy = busy
+                                alone = !options.passwordForm && !options.ldap && options.providers.isEmpty()
+                                waiting = SignedOut.recently() || auth.notice != null || error != null
+                                onContinue = { attempt { Auth.signInWithTrustedHeader() } }
+                            }
                         }
                         div {
                             if (options.methodChoice && !signUp) {
@@ -213,45 +197,39 @@ val AuthPage =
                             when {
                                 ldapActive -> {
                                     LdapSignInForm {
+                                        label = options.ldapLabel ?: "LDAP"
                                         this.busy = busy
-                                        onSubmit = { user, password ->
-                                            attempt {
-                                                val u = AuthScreensApi.ldap(LdapForm(user.trim(), password))
-                                                Session.adoptToken(u.token ?: throw ApiError(500, "The server sent no session."))
-                                                if (Session.value.status != SessionStatus.SignedIn) {
-                                                    throw ApiError(
-                                                        401,
-                                                        t("auth.landing.failed", "That sign-in didn't complete. Try again."),
-                                                    )
-                                                }
-                                            }
-                                        }
+                                        onSubmit = { user, password -> attempt { Auth.signInWithLdap(user, password) } }
                                     }
                                 }
 
                                 passwordActive -> {
                                     PasswordForm {
-                                        this.signUp = signUp
-                                        onboarding = options.onboarding
+                                        this.signUp = signUp || options.setup
+                                        setup = options.setup
                                         confirmPassword = options.confirmPassword
                                         this.busy = busy
                                         onSubmit = { name, email, password ->
                                             attempt {
-                                                if (signUp) Session.signUp(name, email, password) else Session.signIn(email, password)
+                                                when {
+                                                    options.setup -> Auth.setup(name, email, password)
+                                                    signUp -> Auth.signUp(name, email, password)
+                                                    else -> Auth.signIn(email, password)
+                                                }
                                             }
                                         }
                                     }
                                 }
                             }
                         }
-                        if (options.providers.isNotEmpty() && !signUp) {
+                        if (options.providers.isNotEmpty() && !signUp && !options.setup) {
                             ProviderList {
                                 providers = options.providers
-                                divider = options.passwordForm || options.ldap
-                                onPick = { ReturnTo.remember(redirect) }
+                                divider = options.passwordForm || options.ldap || options.trustedHeader
+                                returnTo = redirect
                             }
                         }
-                        if (!options.onboarding && options.signUp) {
+                        if (!options.setup && options.signUp) {
                             div {
                                 className = cx("auth-screens-switch")
                                 span {
@@ -293,8 +271,22 @@ fun authPath(
     return if (query.isEmpty()) "/auth" else "/auth?" + query.joinToString("&")
 }
 
-/** The token an OAuth round trip leaves behind: the fragment (`#token=`) or the readable `token` cookie. */
-private fun landingToken(hash: String): String? = hashToken(hash) ?: cookieValue(browser.document.cookie as String, "token")
+/** The sign-in method the user picked last time (when the server offers both). */
+object PreferredMethod {
+    private const val KEY = "atrium.auth.method"
+
+    fun get(): Method? = Method.entries.firstOrNull { it.name == localStorage.getItem(KEY) }
+
+    fun set(m: Method) = localStorage.setItem(KEY, m.name)
+}
+
+/**
+ * The user signed out on this device and hasn't signed in since: the core's session store keeps this mark
+ * (`atrium.signedOut`) so automatic ways in (the trusted header, the only provider) wait for a click (auth.md rule 11).
+ */
+object SignedOut {
+    fun recently(): Boolean = localStorage.getItem("atrium.signedOut") != null
+}
 
 private external interface NoticesProps : Props {
     var notice: String?
@@ -310,9 +302,13 @@ private val Notices =
             }
         }
         props.error?.let { err ->
-            Notice {
-                kind = NoticeKind.Error
-                +err
+            div {
+                role = role("alert")
+                asDynamic()["data-testid"] = "auth-error"
+                Notice {
+                    kind = NoticeKind.Error
+                    +err
+                }
             }
         }
     }
@@ -336,55 +332,41 @@ private val Working =
         }
     }
 
-private external interface AutomaticProps : Props {
-    var error: String?
-    var notice: String?
+private external interface TrustedHeaderProps : Props {
     var busy: Boolean
-    var onSignIn: () -> Unit
+    var alone: Boolean
+    var waiting: Boolean
+    var onContinue: () -> Unit
 }
 
 /**
- * Trusted-header and no-account servers: no form. Sign in by itself when the page opens; after a sign-out (or a
- * failure) wait for a click, so signing out doesn't bounce straight back in.
+ * Behind an authenticating proxy (rule 11): "Continue" signs in as the person the proxy names. The core tries this
+ * by itself at startup, so the screen shows only after a sign-out or a failure: it waits for a click.
  */
-private val AutomaticSignIn =
-    FC<AutomaticProps>("AutomaticSignIn") { props ->
-        val waiting = SessionSync.endedHere || props.notice != null
-        useEffectOnce { if (!waiting) props.onSignIn() }
-        val failed = props.error != null
-        h1 {
-            className = cx("auth-screens-title")
-            +when {
-                failed -> t("auth.auto.failed", "Couldn't sign you in")
-                props.busy || !waiting -> t("auth.landing.title", "Signing you in")
-                else -> t("auth.auto.out", "You're signed out")
-            }
-        }
-        Notices {
-            notice = props.notice?.takeIf { !failed }
-            error = props.error
-        }
-        if (props.busy || (!waiting && !failed)) {
-            div {
-                className = cx("auth-screens-working")
-                role = role("status")
-                Spinner { small = true }
-                span { +t("auth.auto.sub", "Your organisation signs you in automatically…") }
-            }
-        } else {
-            if (!failed) {
+private val TrustedHeaderPanel =
+    FC<TrustedHeaderProps>("TrustedHeaderPanel") { props ->
+        div {
+            className = cx("auth-screens-trusted")
+            asDynamic()["data-testid"] = "auth-trusted"
+            if (props.alone) {
                 p {
                     className = cx("auth-screens-sub")
-                    +t("auth.auto.again", "Your organisation signs you in. Continue when you're ready.")
+                    +if (props.waiting) {
+                        t("auth.trusted.again", "Your organisation signs you in. Continue when you're ready.")
+                    } else {
+                        t("auth.trusted.sub", "Your organisation signs you in automatically.")
+                    }
                 }
             }
             Button {
-                variant = ButtonVariant.Primary
+                variant = if (props.alone) ButtonVariant.Primary else ButtonVariant.Secondary
                 size = ButtonSize.Lg
                 block = true
+                icon = IconName.Shield
+                loading = props.busy
                 testId = "auth-continue"
-                onClick = props.onSignIn
-                +if (failed) t("auth.auto.retry", "Try again") else t("auth.auto.continue", "Continue")
+                onClick = props.onContinue
+                +t("auth.trusted.continue", "Continue")
             }
         }
     }
@@ -392,7 +374,7 @@ private val AutomaticSignIn =
 private external interface ProviderListProps : Props {
     var providers: List<Provider>
     var divider: Boolean
-    var onPick: () -> Unit
+    var returnTo: String?
 }
 
 private val ProviderList =
@@ -410,9 +392,8 @@ private val ProviderList =
                 a {
                     key = react.Key(provider.id)
                     className = cx("ui-btn", "ui-btn--block", "ui-btn--lg")
-                    href = provider.loginUrl
+                    href = Server.auth.startOauthSignIn(provider.id, props.returnTo)
                     asDynamic()["data-testid"] = "oauth-${provider.id}"
-                    onClick = { props.onPick() }
                     Icon { name = providerIcon(provider.id) }
                     +t("auth.oauth", "Continue with {name}", "name" to provider.label)
                 }
@@ -423,19 +404,19 @@ private val ProviderList =
 private fun providerIcon(id: String): IconName =
     when (id.lowercase()) {
         "github" -> IconName.Code
-        "google", "microsoft", "feishu" -> IconName.Globe
+        "google", "microsoft" -> IconName.Globe
         else -> IconName.Shield
     }
 
 private external interface PasswordFormProps : Props {
     var signUp: Boolean
-    var onboarding: Boolean
+    var setup: Boolean
     var confirmPassword: Boolean
     var busy: Boolean
     var onSubmit: (name: String, email: String, password: String) -> Unit
 }
 
-/** Email and password: sign in, or create an account (the first admin while onboarding). */
+/** Email and password: sign in, or create an account (the first admin during setup). */
 private val PasswordForm =
     FC<PasswordFormProps>("PasswordForm") { props ->
         val (fullName, setFullName) = useState("")
@@ -448,7 +429,12 @@ private val PasswordForm =
         form {
             className = cx("auth-screens-form")
             asDynamic().noValidate = true
-            asDynamic()["data-testid"] = if (signUp) "auth-signup-form" else "auth-signin-form"
+            asDynamic()["data-testid"] =
+                when {
+                    props.setup -> "auth-setup-form"
+                    signUp -> "auth-signup-form"
+                    else -> "auth-signin-form"
+                }
             onSubmit = { e ->
                 e.preventDefault()
                 val problem = if (signUp) signUpProblem(password, confirm.takeIf { askConfirm }) else null
@@ -505,7 +491,7 @@ private val PasswordForm =
                 disabled = email.isBlank() || password.isEmpty() || (signUp && fullName.isBlank()) || (askConfirm && confirm.isEmpty())
                 testId = "auth-submit"
                 +when {
-                    props.onboarding -> t("auth.onboarding.submit", "Create admin account")
+                    props.setup -> t("auth.setup.submit", "Create admin account")
                     signUp -> t("auth.signup.submit", "Create account")
                     else -> t("auth.signin.submit", "Sign in")
                 }
@@ -514,11 +500,12 @@ private val PasswordForm =
     }
 
 private external interface LdapFormProps : Props {
+    var label: String
     var busy: Boolean
     var onSubmit: (user: String, password: String) -> Unit
 }
 
-/** Directory sign-in: the LDAP user name (not an email) and password. */
+/** Directory sign-in: the directory username (not an email) and password. */
 private val LdapSignInForm =
     FC<LdapFormProps>("LdapSignInForm") { props ->
         val (user, setUser) = useState("")
@@ -553,9 +540,9 @@ private val LdapSignInForm =
                 size = ButtonSize.Lg
                 block = true
                 loading = props.busy
-                disabled = user.isBlank() || password.isBlank()
+                disabled = user.isBlank() || password.isEmpty()
                 testId = "auth-ldap-submit"
-                +t("auth.ldap.submit", "Sign in with LDAP")
+                +t("auth.ldap.submit", "Sign in with {label}", "label" to props.label)
             }
         }
     }

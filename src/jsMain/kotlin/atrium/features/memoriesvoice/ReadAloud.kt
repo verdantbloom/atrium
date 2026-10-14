@@ -1,10 +1,13 @@
 package atrium.features.memoriesvoice
 
-import atrium.core.auth.Session
+import atrium.core.conversation.ReplyActionProps
 import atrium.core.i18n.t
-import atrium.core.seams.MessageActionProps
+import atrium.core.server.Message
+import atrium.core.server.TextPart
+import atrium.core.session.Auth
+import atrium.core.session.ModelCatalog
+import atrium.core.session.MySettings
 import atrium.core.state.useStore
-import atrium.core.streaming.OutputItems
 import atrium.core.ui.ButtonSize
 import atrium.core.ui.IconButton
 import atrium.core.ui.IconName
@@ -22,23 +25,39 @@ import react.useState
 import web.html.ButtonType
 import web.html.HTMLButtonElement
 
-/** The text read-aloud speaks for a reply: its content, or the text of its output items. */
-fun spokenText(
-    content: String,
-    output: kotlinx.serialization.json.JsonArray?,
-): String = content.ifBlank { OutputItems.text(output) }
+/** The text read aloud for a reply: its text parts (reasoning, tool calls and files are not read), else `content`. */
+fun spokenText(m: Message): String =
+    m.parts
+        .filterIsInstance<TextPart>()
+        .joinToString("") { it.text }
+        .ifBlank { m.content }
+
+/** Read [m] aloud with the user's voice, or its custom model's (rule 18). */
+fun readReply(
+    m: Message,
+    chatId: String?,
+) {
+    val prefs = VoiceAccess.prefs
+    val model = ModelCatalog.byId(m.model)?.voice
+    val blend =
+        AudioSetup.value.config
+            ?.tts
+            ?.blendSupported ?: true
+    SpeechPlayer.read(ReadRequest(m.id, spokenText(m), speechChoice(prefs, model, blend), chatId = chatId ?: m.chatId, messageId = m.id))
+}
 
 /**
- * Read-aloud on a finished reply: "Read aloud", then Pause/Resume and Stop while it plays. One reply at a time;
- * starting another stops the first. Hidden without the `chat.tts` permission or when the reply has no text.
+ * Read aloud on a finished reply: "Read aloud", then Pause/Resume and Stop while it plays. One text at a time;
+ * starting another stops the first. Hidden without `text_to_speech` / `chat.tts`, or when the reply has no text.
  */
 val ReadAloudAction =
-    FC<MessageActionProps>("MemoriesVoiceReadAloud") { props ->
-        val user = useStore(Session).user
+    FC<ReplyActionProps>("MemoriesVoiceReadAloud") { props ->
+        useStore(Auth)
+        useStore(MySettings)
+        val setup = useStore(AudioSetup)
         val player = useStore(SpeechPlayer)
         val m = props.message
-        val text = spokenText(m.content, m.output)
-        if (!VoiceAccess.canListen(user) || text.isBlank()) return@FC
+        if (!VoiceAccess.canListen(setup.config) || spokenText(m).isBlank()) return@FC
         when (player.of(m.id)) {
             PlayerState.Status.Idle -> {
                 IconButton {
@@ -46,7 +65,7 @@ val ReadAloudAction =
                     label = t("memories-voice.read", "Read aloud")
                     size = ButtonSize.Sm
                     testId = "read-aloud"
-                    onClick = { SpeechPlayer.play(m.id, text) }
+                    onClick = { readReply(m, props.chatId) }
                 }
             }
 
@@ -84,7 +103,7 @@ val ReadAloudAction =
         }
     }
 
-private val StopButton =
+val StopButton =
     FC<Props>("MemoriesVoiceReadStop") {
         IconButton {
             icon = IconName.Stop

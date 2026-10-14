@@ -65,6 +65,25 @@
   background: var(--field); color: var(--ink); font-size: var(--fs-md); overflow-wrap: anywhere; user-select: all;
 }
 
+/* lists: sessions and API keys */
+.settings-account-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; min-width: 0; }
+.settings-account-item {
+  display: flex; align-items: center; gap: var(--sp-3); min-width: 0; padding: var(--sp-2) 0; border-top: 1px solid var(--line);
+}
+.settings-account-item:first-child { border-top: 0; padding-top: 0; }
+.settings-account-item-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.settings-account-item-title {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0;
+  color: var(--ink); font-size: var(--fs-md); overflow-wrap: anywhere;
+}
+.settings-account-item-meta { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: var(--fs-sm); color: var(--muted); min-width: 0; }
+.settings-account-item-actions { flex: none; display: flex; gap: 2px; }
+.settings-account-hint { font-size: var(--fs-sm); color: var(--ink-2); }
+.settings-account-wrap { overflow-wrap: anywhere; min-width: 0; }
+.settings-account-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+.settings-account-key { display: flex; align-items: center; gap: var(--sp-2); }
+.settings-account-key .settings-account-key-value { flex: 1; min-width: 0; }
+
 /* about */
 .settings-account-about { display: flex; align-items: center; gap: var(--sp-4); min-width: 0; }
 .settings-account-about > .ui-icon { color: var(--accent); flex: none; }
@@ -87,4 +106,6 @@
   .settings-account-section { padding: var(--sp-3); }
   .settings-account-licences li { flex-direction: column; gap: 2px; }
   .settings-account-licence-meta { text-align: left; }
+  .settings-account-item { flex-wrap: wrap; }
+  .settings-account-key { flex-direction: column; align-items: stretch; }
 }

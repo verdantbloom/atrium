@@ -172,6 +172,19 @@ private val ThreadMessage =
                     chatId = s.chatId
                     argumentDrafts = s.argumentDrafts
                 }
+                if (m.id !in s.streamingIds && Seams.replyActions.isNotEmpty()) {
+                    div {
+                        className = cx("seam-msg-actions")
+                        asDynamic()["data-testid"] = "reply-actions"
+                        for (action in Seams.replyActions) {
+                            action.component {
+                                key = react.Key(action.id)
+                                message = m
+                                chatId = s.chatId
+                            }
+                        }
+                    }
+                }
             }
         }
     }

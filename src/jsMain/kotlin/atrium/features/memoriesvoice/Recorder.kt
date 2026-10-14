@@ -28,7 +28,10 @@ class Recording(
  * One dictation: the microphone through `MediaRecorder`, and an `AnalyserNode` for the level meter. Create one per
  * recording; [release] (also called by [stop] and [cancel]) gives the microphone back.
  */
-class Recorder {
+class Recorder(
+    /** Recording types the server accepts (`GET /audio/config` `stt.mediaTypes`). */
+    private val accepted: List<String> = emptyList(),
+) {
     private var stream: dynamic = null
     private var recorder: dynamic = null
     private var audioContext: dynamic = null
@@ -56,7 +59,7 @@ class Recorder {
             }
         stream = media
         try {
-            val type = pickRecordingType { ctor.isTypeSupported(it) == true }
+            val type = pickRecordingType(accepted) { ctor.isTypeSupported(it) == true }
             val options = if (type != null) json("mimeType" to type) else json()
             val rec: dynamic = js("new ctor(media, options)")
             rec.ondataavailable = { e: dynamic -> if (e.data != null && e.data.size > 0) chunks.add(e.data) }
@@ -100,7 +103,7 @@ class Recorder {
         val tracks = stream?.getTracks()
         if (tracks != null) for (i in 0 until (tracks.length as Int)) tracks[i].stop()
         stream = null
-        if (audioContext != null && audioContext.state != "closed") audioContext.close()
+        AudioOut.close(audioContext)
         audioContext = null
         analyser = null
         recorder = null
@@ -118,7 +121,7 @@ class Recorder {
             audioContext = ctx
             analyser = node
             // A context created before a user gesture starts suspended.
-            if (ctx.state == "suspended") ctx.resume()
+            AudioOut.resumeContext(ctx)
             meter =
                 setInterval({
                     val a = analyser ?: return@setInterval

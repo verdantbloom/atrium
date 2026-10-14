@@ -25,7 +25,10 @@ object MySettings : Store<UserSettings?>(null) {
 
     suspend fun load() {
         try {
-            set(Server.auth.getMySettings())
+            val loaded = Server.auth.getMySettings()
+            // A refetch that started before a newer PATCH answered must not put the older version back.
+            val current = value
+            if (current == null || loaded.version >= current.version) set(loaded)
         } catch (_: ApiProblem) {
             // keep what we have; the shell works without settings
         }

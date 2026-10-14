@@ -259,6 +259,8 @@ implementation through its `Feature` object; everyone reaches it through `atrium
 - `DraftController` holds the draft: `text`, `attachments` (`DraftAttachment`: an upload with progress, or a ready
   `Attachment`), `features` (`ChatFeatures`), `toolIds`. Extensions call `upload(file, name)`, `attach(attachment,
   name)`, `append(text)`, `setFeatures { it.copy(webSearch = true) }`, `setToolIds(...)`. `onSend` gets the `Draft`.
+  A composer passes each extension `send` (send the draft as it is now; dictation's "send after dictation" uses it)
+  and renders extensions inside its form, in their slot.
 - `ConversationSignals.bump()` tells chat lists to reload (they also follow `chat.*` realtime events).
 - Composer placement and slot enums are `atrium.core.seams.ComposerPlacement` / `ComposerSlot` (model-free; they stay).
 - The old seams (`chatStore`, `messageRenderer`, `composer`, `composerExtensions`, `messageActions`, `messageImages`)

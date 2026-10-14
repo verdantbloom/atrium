@@ -100,6 +100,15 @@ val Composer: ComposerView =
 
         fun extensions(slot: ComposerSlot): List<DraftExtension> = props.extensions.filter { it.slot == slot }
 
+        // For extensions (dictation's "send after dictation"): the draft as it is when they call, not as rendered.
+        fun sendNow() {
+            val current = controller.value
+            val ready = current.canSend && !Attachments.reading(current.attachments, FileReading.value)
+            if (props.streaming || disabled || !ready) return
+            props.onSend(current)
+            controller.clearMessage()
+        }
+
         fun ChildrenBuilder.renderSlot(slot: ComposerSlot) {
             for (ext in extensions(slot)) {
                 ext.component {
@@ -107,6 +116,7 @@ val Composer: ComposerView =
                     this.controller = controller
                     placement = props.placement
                     streaming = props.streaming
+                    send = { sendNow() }
                 }
             }
         }
