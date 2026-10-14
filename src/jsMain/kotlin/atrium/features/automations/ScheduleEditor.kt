@@ -155,7 +155,11 @@ private fun react.ChildrenBuilder.repeatControls(
                 label = "On"
                 inputId = "automation-monthly-by"
                 value = r.monthlyBy.name
-                options = listOf(SelectOption(MonthlyBy.MonthDay.name, "A day of the month"), SelectOption(MonthlyBy.Weekday.name, "A weekday of the month"))
+                options =
+                    listOf(
+                        SelectOption(MonthlyBy.MonthDay.name, "A day of the month"),
+                        SelectOption(MonthlyBy.Weekday.name, "A weekday of the month"),
+                    )
                 onChange = { v -> change { it.withRule(it.rule.copy(monthlyBy = MonthlyBy.valueOf(v))) } }
             }
             if (r.monthlyBy == MonthlyBy.MonthDay) {
@@ -172,7 +176,15 @@ private fun react.ChildrenBuilder.repeatControls(
                     label = "Which"
                     inputId = "automation-nth"
                     value = r.nth.toString()
-                    options = listOf(1, 2, 3, 4, -1).map { SelectOption(it.toString(), Rrule.ordinal(it).replaceFirstChar { c -> c.uppercase() }) }
+                    options =
+                        listOf(1, 2, 3, 4, -1).map {
+                            SelectOption(
+                                it.toString(),
+                                Rrule.ordinal(it).replaceFirstChar { c ->
+                                    c.uppercase()
+                                },
+                            )
+                        }
                     onChange = { v -> change { it.withRule(it.rule.copy(nth = v.toInt())) } }
                 }
                 SelectField {
@@ -285,9 +297,24 @@ private val SchedulePreview =
         val previewKey = if (schedule == null || local.isNotEmpty()) "" else "${f.timezone}|$schedule"
         val summary =
             when {
-                f.kind == ScheduleKind.Once -> if (AutomationForm.LOCAL.matches(f.onceAt)) "Once, ${Zones.describeLocal(f.onceAt)}" else "Once"
-                f.custom -> Rrule.describeText(f.ruleText, f.start)
-                else -> Rrule.describe(f.rule, f.start)
+                f.kind == ScheduleKind.Once -> {
+                    if (AutomationForm.LOCAL.matches(
+                            f.onceAt,
+                        )
+                    ) {
+                        "Once, ${Zones.describeLocal(f.onceAt)}"
+                    } else {
+                        "Once"
+                    }
+                }
+
+                f.custom -> {
+                    Rrule.describeText(f.ruleText, f.start)
+                }
+
+                else -> {
+                    Rrule.describe(f.rule, f.start)
+                }
             }
 
         useEffect(previewKey) {

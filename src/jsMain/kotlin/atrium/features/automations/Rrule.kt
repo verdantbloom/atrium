@@ -115,8 +115,14 @@ object Rrule {
         }
         when (rule.end) {
             RuleEnd.Never -> {}
-            RuleEnd.Count -> parts += "COUNT=${rule.count}"
-            RuleEnd.Until -> if (datePattern.matches(rule.until)) parts += "UNTIL=${rule.until.replace("-", "")}T235959"
+
+            RuleEnd.Count -> {
+                parts += "COUNT=${rule.count}"
+            }
+
+            RuleEnd.Until -> {
+                if (datePattern.matches(rule.until)) parts += "UNTIL=${rule.until.replace("-", "")}T235959"
+            }
         }
         return parts.joinToString(";")
     }
@@ -313,5 +319,10 @@ object Rrule {
         return Weekday.ofJs(Zones.weekdayOf(y.toInt(), mo.toInt(), d.toInt()))
     }
 
-    private fun startDay(start: String): Int? = datePattern.matchEntire(start.take(10))?.groupValues?.get(3)?.toIntOrNull()
+    private fun startDay(start: String): Int? =
+        datePattern
+            .matchEntire(start.take(10))
+            ?.groupValues
+            ?.get(3)
+            ?.toIntOrNull()
 }

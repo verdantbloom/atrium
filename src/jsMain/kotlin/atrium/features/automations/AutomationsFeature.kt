@@ -24,9 +24,23 @@ object AutomationsFeature : Feature {
     override val routes =
         listOf(
             RouteDef("/automations", "Automations", AutomationsListPage, feature = FEATURE, permission = PERMISSION),
-            RouteDef("/automations/new", "New automation", NewAutomationPage, inPalette = false, feature = FEATURE, permission = PERMISSION),
+            RouteDef(
+                "/automations/new",
+                "New automation",
+                NewAutomationPage,
+                inPalette = false,
+                feature = FEATURE,
+                permission = PERMISSION,
+            ),
             RouteDef("/automations/:id", "Automation", AutomationDetailPage, inPalette = false, feature = FEATURE, permission = PERMISSION),
-            RouteDef("/automations/:id/edit", "Edit automation", EditAutomationPage, inPalette = false, feature = FEATURE, permission = PERMISSION),
+            RouteDef(
+                "/automations/:id/edit",
+                "Edit automation",
+                EditAutomationPage,
+                inPalette = false,
+                feature = FEATURE,
+                permission = PERMISSION,
+            ),
         )
 
     override val sidebarEntries =

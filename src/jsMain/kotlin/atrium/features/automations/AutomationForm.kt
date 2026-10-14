@@ -59,6 +59,8 @@ data class AutomationForm(
     /** A preset was picked ("Weekly", "Custom rule"). */
     fun withPreset(preset: RulePreset): AutomationForm {
         if (preset == RulePreset.Custom) return copy(custom = true)
+        // Leaving a custom rule for the preset that shows it keeps the rule (FREQ=MONTHLY;BYDAY=MO;BYSETPOS=1 → Monthly).
+        if (custom) Rrule.parse(ruleText, start)?.takeIf { Rrule.presetOf(it) == preset }?.let { return withRule(it) }
         return withRule(Rrule.forPreset(preset, start, rule) ?: rule)
     }
 
@@ -158,7 +160,8 @@ data class AutomationForm(
     fun toUpdate(a: Automation): Pair<AutomationUpdate, Set<String>>? {
         val s = schedule() ?: return null
         val feats = features()
-        val stored = AutomationFeatures(a.features.webSearch == true, a.features.imageGeneration == true, a.features.codeInterpreter == true)
+        val stored =
+            AutomationFeatures(a.features.webSearch == true, a.features.imageGeneration == true, a.features.codeInterpreter == true)
         val targetChanged = targetMode != a.target.mode || projectId.ifEmpty { null } != a.target.projectId
         val clear = if (targetChanged && projectId.isEmpty() && a.target.projectId != null) setOf("target.projectId") else emptySet()
         val notifyChanged = notifySuccess != (a.notify.onSuccess == true) || notifyFailure != (a.notify.onFailure != false)
@@ -247,7 +250,10 @@ data class AutomationForm(
                 }
 
                 else -> {
-                    base.copy(start = Zones.todayAt(a.timezone, "09:00", nowMs = nowMs), onceAt = Zones.todayAt(a.timezone, "09:00", days = 1, nowMs = nowMs))
+                    base.copy(
+                        start = Zones.todayAt(a.timezone, "09:00", nowMs = nowMs),
+                        onceAt = Zones.todayAt(a.timezone, "09:00", days = 1, nowMs = nowMs),
+                    )
                 }
             }
         }

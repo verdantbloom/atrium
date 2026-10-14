@@ -101,9 +101,20 @@ val AutomationDetailPage =
 
         val pager =
             useMemo(automationId, filter) {
-                Pager({ cursor -> Server.automations.listAutomationRuns(automationId, cursor = cursor, limit = RUN_PAGE, status = filter.api) }, key = { it.id })
+                Pager({ cursor ->
+                    Server.automations.listAutomationRuns(
+                        automationId,
+                        cursor = cursor,
+                        limit = RUN_PAGE,
+                        status = filter.api,
+                    )
+                }, key = {
+                    it.id
+                })
             }
-        useEffect(pager) { pager.reload() }
+        // The runs once the automation itself is there (a deleted or foreign one answers 404 once, not twice).
+        val loaded = automation != null
+        useEffect(pager, loaded) { if (loaded) pager.reload() }
         val runs = useStore(pager)
 
         val projectId = automation?.target?.projectId
@@ -205,7 +216,13 @@ val AutomationDetailPage =
                     setAutomation(a)
                     setVersion { it + 1 }
                     Toasts.show(
-                        if (e.code == ApiProblem.VERSION_MISMATCH) "It changed meanwhile; this page shows the latest version now." else AutomationLogic.problemText(e, "change automations"),
+                        if (e.code ==
+                            ApiProblem.VERSION_MISMATCH
+                        ) {
+                            "It changed meanwhile; this page shows the latest version now."
+                        } else {
+                            AutomationLogic.problemText(e, "change automations")
+                        },
                         ToastKind.Error,
                     )
                 }
@@ -218,7 +235,11 @@ val AutomationDetailPage =
             AppScope.launch {
                 try {
                     val run = Server.automations.runAutomation(a.id)
-                    if (filter == RunFilter.All || filter == RunFilter.Active) pager.edit { items -> listOf(run) + items.filterNot { it.id == run.id } }
+                    if (filter == RunFilter.All ||
+                        filter == RunFilter.Active
+                    ) {
+                        pager.edit { items -> listOf(run) + items.filterNot { it.id == run.id } }
+                    }
                     Toasts.show("Run started", ToastKind.Ok)
                 } catch (e: ApiProblem) {
                     Toasts.show(AutomationLogic.problemText(e, "run automations"), ToastKind.Error)
@@ -236,7 +257,16 @@ val AutomationDetailPage =
                 try {
                     val after = Server.automations.cancelAutomationRun(a.id, run.id)
                     pager.edit { items -> items.map { if (it.id == after.id) after else it } }
-                    Toasts.show(if (after.status == AutomationRunStatus.Cancelled) "Run cancelled" else "Cancelling the run…", ToastKind.Info)
+                    Toasts.show(
+                        if (after.status ==
+                            AutomationRunStatus.Cancelled
+                        ) {
+                            "Run cancelled"
+                        } else {
+                            "Cancelling the run…"
+                        },
+                        ToastKind.Info,
+                    )
                 } catch (e: ApiProblem) {
                     Toasts.show(AutomationLogic.problemText(e, "cancel runs"), ToastKind.Error)
                     pager.reload()
@@ -360,8 +390,12 @@ val AutomationDetailPage =
                             "web search".takeIf { a.features.webSearch == true },
                             "image generation".takeIf { a.features.imageGeneration == true },
                             "code interpreter".takeIf { a.features.codeInterpreter == true },
-                            a.toolIds.size.takeIf { it > 0 }?.let { if (it == 1) "1 tool server" else "$it tool servers" },
-                            a.knowledgeIds.size.takeIf { it > 0 }?.let { if (it == 1) "1 knowledge base" else "$it knowledge bases" },
+                            a.toolIds.size
+                                .takeIf { it > 0 }
+                                ?.let { if (it == 1) "1 tool server" else "$it tool servers" },
+                            a.knowledgeIds.size
+                                .takeIf { it > 0 }
+                                ?.let { if (it == 1) "1 knowledge base" else "$it knowledge bases" },
                         )
                     fact("Uses") { +(extras.joinToString(", ").ifEmpty { "The model only" }.replaceFirstChar { it.uppercase() }) }
                     if (a.consecutiveFailures > 0) {
@@ -552,7 +586,7 @@ private fun ChildrenBuilder.runRow(
                 Link {
                     to = "/c/$chat"
                     className = cx("automations-run-chat")
-                    asDynamic()["data-testid"] = "automation-run-chat"
+                    testId = "automation-run-chat"
                     +(if (AutomationLogic.isActive(r.status)) "Watch in chat" else "Open chat")
                 }
             }

@@ -44,7 +44,13 @@ class AutomationFormTest {
         assertEquals(AutomationTargetMode.SameChat, stored.target.mode)
         val runs = ServerJson.decodeFromString(AutomationRunPage.serializer(), RUNS_JSON)
         assertEquals(AutomationRunStatus.Succeeded, runs.items.single().status)
-        assertEquals(200, runs.items.single().usage?.outputTokens)
+        assertEquals(
+            200,
+            runs.items
+                .single()
+                .usage
+                ?.outputTokens,
+        )
     }
 
     @Test
@@ -84,8 +90,16 @@ class AutomationFormTest {
         assertNull(f.copy().toUpdate(custom))
         val edited = f.withRuleText("FREQ=DAILY;BYHOUR=9;BYMINUTE=0")
         assertEquals(AutomationScheduleRrule(rrule = "FREQ=DAILY;BYHOUR=9;BYMINUTE=0", start = "2026-10-14T08:00"), edited.schedule())
-        // Text the controls can show switches them along.
-        assertEquals(Freq.Monthly, f.withRuleText("FREQ=MONTHLY;BYMONTHDAY=3").rule.freq)
+        // Text the controls can show moves them along; picking its preset keeps the rule.
+        val monthly = f.withRuleText("FREQ=MONTHLY;BYDAY=MO;BYSETPOS=1")
+        assertEquals(Freq.Monthly, monthly.rule.freq)
+        assertTrue(monthly.custom)
+        val shown = monthly.withPreset(RulePreset.Monthly)
+        assertFalse(shown.custom)
+        assertEquals(MonthlyBy.Weekday, shown.rule.monthlyBy)
+        assertEquals("FREQ=MONTHLY;BYDAY=MO;BYSETPOS=1", shown.ruleText)
+        // Another preset starts that preset afresh.
+        assertEquals("FREQ=DAILY", monthly.withPreset(RulePreset.Daily).ruleText)
     }
 
     @Test
@@ -113,7 +127,14 @@ class AutomationFormTest {
         assertEquals(AutomationTargetInput(mode = AutomationTargetMode.NewChatEachRun, projectId = null), body.target)
         assertEquals(AutomationNotify(onSuccess = false, onFailure = true), body.notify)
         // In the past (or less than a minute ahead): refused before asking the server.
-        assertEquals("at", f.copy(onceAt = "2026-10-14T14:00").validate(now).keys.single())
+        assertEquals(
+            "at",
+            f
+                .copy(onceAt = "2026-10-14T14:00")
+                .validate(now)
+                .keys
+                .single(),
+        )
         // A stored one-time schedule left alone is kept, even once it is in the past.
         val once = stored.copy(schedule = AutomationScheduleOnce(at = "2026-10-01T10:00:00.000Z"), timezone = "UTC")
         val opened = AutomationForm.of(once, now)
@@ -131,8 +152,22 @@ class AutomationFormTest {
         val until = weekly.withRule(RepeatRule(end = RuleEnd.Until, until = "2026-10-01"))
         assertEquals(setOf("until"), until.validate(now).keys)
         assertEquals(setOf("rule"), weekly.copy(custom = true, ruleText = " ").validate(now).keys)
-        assertEquals(setOf("timezone"), weekly.withRule(RepeatRule()).copy(timezone = "Mars/Base").validate(now).keys)
-        assertEquals(setOf("name"), weekly.withRule(RepeatRule()).copy(name = "x".repeat(201)).validate(now).keys)
+        assertEquals(
+            setOf("timezone"),
+            weekly
+                .withRule(RepeatRule())
+                .copy(timezone = "Mars/Base")
+                .validate(now)
+                .keys,
+        )
+        assertEquals(
+            setOf("name"),
+            weekly
+                .withRule(RepeatRule())
+                .copy(name = "x".repeat(201))
+                .validate(now)
+                .keys,
+        )
     }
 
     @Test
@@ -195,7 +230,7 @@ class AutomationLogicTest {
     fun runsReadPlainly() {
         assertEquals("3.1 s", AutomationLogic.duration(run))
         assertEquals("114 in · 200 out tokens", AutomationLogic.usage(run))
-        assertEquals("Run now", AutomationLogic.triggerLabel(run.trigger))
+        assertEquals("Manual", AutomationLogic.triggerLabel(run.trigger))
         assertEquals("Caught up late", AutomationLogic.triggerLabel("catch_up"))
         assertEquals(run.startedAt, AutomationLogic.runTime(run))
         val queued: AutomationRun = run.copy(status = AutomationRunStatus.Queued, startedAt = null, finishedAt = null, usage = null)
@@ -211,6 +246,10 @@ class AutomationLogicTest {
             AutomationLogic.problemText(AutomationRunProblem("automations.model_unavailable", "Model mock is not available.")),
         )
         assertEquals("Missed 3 runs.", AutomationLogic.problemText(AutomationRunProblem("automations.missed", "Missed 3 runs.")))
+        assertEquals(
+            "A tool server that is no longer available to you was left out.",
+            AutomationLogic.problemText(AutomationRunProblem("automations.tool_unavailable", "A tool server of this automation (0192…) is no longer available.")),
+        )
     }
 
     @Test
@@ -221,7 +260,12 @@ class AutomationLogicTest {
             AutomationLogic.problemText(ApiProblem(409, "automations.limit_reached", "Limit", detail = "You may have 2 automations."), "create"),
         )
         // The decoder keeps unknown fields out of the way (recorded JSON plus an extra field).
-        val extra = Json.parseToJsonElement(AUTOMATION_JSON).jsonObject.toMutableMap().apply { put("future", JsonNull) }
+        val extra =
+            Json
+                .parseToJsonElement(AUTOMATION_JSON)
+                .jsonObject
+                .toMutableMap()
+                .apply { put("future", JsonNull) }
         assertEquals(stored, ServerJson.decodeFromJsonElement(Automation.serializer(), kotlinx.serialization.json.JsonObject(extra)))
     }
 }

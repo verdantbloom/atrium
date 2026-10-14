@@ -58,6 +58,7 @@ a.automations-row-title:hover .automations-row-name { text-decoration: underline
 .automations-fact { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .automations-fact dt { color: var(--muted); font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: .06em; }
 .automations-fact dd { margin: 0; color: var(--ink); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.automations-fact dd a { text-decoration: underline; text-underline-offset: 3px; }
 .automations-prompt {
   margin: 0; padding: 10px 12px; background: var(--raise); border: 1px solid var(--line); border-radius: var(--radius-sm);
   font: inherit; font-size: var(--fs-sm); color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 260px; overflow-y: auto;

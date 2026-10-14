@@ -12,8 +12,8 @@ import atrium.core.server.AutomationUpdate
 import atrium.core.server.Pager
 import atrium.core.server.Server
 import atrium.core.state.AppScope
-import atrium.core.state.useSyncEffect
 import atrium.core.state.useStore
+import atrium.core.state.useSyncEffect
 import atrium.core.ui.Button
 import atrium.core.ui.ButtonSize
 import atrium.core.ui.ButtonVariant
@@ -268,7 +268,13 @@ val AutomationsListPage =
                         className = cx("automations-list")
                         ariaLabel = "Automations"
                         for (a in list.items) {
-                            automationRow(a, a.id in running, onToggle = { toggle(it) }, onRun = { runNow(it) }, onDelete = { setDeleting(it) })
+                            automationRow(
+                                a,
+                                a.id in running,
+                                onToggle = { toggle(it) },
+                                onRun = { runNow(it) },
+                                onDelete = { setDeleting(it) },
+                            )
                         }
                     }
                     list.error?.let {

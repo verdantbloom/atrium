@@ -109,7 +109,13 @@ private val AutomationEditor =
         // A new automation starts on the first chat model the catalogue offers.
         useEffect(automationId, catalog.loaded) {
             if (automationId != null || !catalog.loaded) return@useEffect
-            setF { it ?: AutomationForm.blank(Zones.browser(), ModelCatalog.defaultIds().firstOrNull() ?: catalog.models.firstOrNull()?.id ?: "") }
+            setF {
+                it
+                    ?: AutomationForm.blank(
+                        Zones.browser(),
+                        ModelCatalog.defaultIds().firstOrNull() ?: catalog.models.firstOrNull()?.id ?: "",
+                    )
+            }
         }
         useEffect(Unit) {
             val tools =
@@ -122,14 +128,20 @@ private val AutomationEditor =
                 }
             val knowledge =
                 try {
-                    Paging.all { c -> Server.knowledge.listKnowledgeBases(cursor = c, limit = 200) }.map { PickItem(it.id, it.name, it.description) }
+                    Paging
+                        .all { c ->
+                            Server.knowledge.listKnowledgeBases(cursor = c, limit = 200)
+                        }.map { PickItem(it.id, it.name, it.description) }
                 } catch (_: ApiProblem) {
                     emptyList()
                 }
             val projects =
                 if (Rights.projects(me)) {
                     try {
-                        Server.projects.listProjects().items.filter { it.owner.id == me.id }
+                        Server.projects
+                            .listProjects()
+                            .items
+                            .filter { it.owner.id == me.id }
                     } catch (_: ApiProblem) {
                         emptyList()
                     }
@@ -276,7 +288,8 @@ private val AutomationEditor =
                     }
                     p {
                         className = cx("ui-page-sub")
-                        +"Runs as you, with your rights at the time of each run. Nobody is there to answer questions, so ask for a complete answer."
+                        +"Runs as you, with your rights at the time of each run. "
+                        +"Nobody is there to answer questions, so ask for a complete answer."
                     }
                 }
             }
@@ -356,7 +369,14 @@ private val AutomationEditor =
                                     testId = "automation-var"
                                     onClick = {
                                         change { s ->
-                                            val sep = if (s.prompt.isEmpty() || s.prompt.endsWith(" ") || s.prompt.endsWith("\n")) "" else " "
+                                            val sep =
+                                                if (s.prompt.isEmpty() || s.prompt.endsWith(" ") ||
+                                                    s.prompt.endsWith("\n")
+                                                ) {
+                                                    ""
+                                                } else {
+                                                    " "
+                                                }
                                             s.copy(prompt = s.prompt + sep + token)
                                         }
                                     }
@@ -472,7 +492,14 @@ private val AutomationEditor =
                                 options =
                                     listOf(SelectOption("", "No project")) +
                                     choices.projects.map { SelectOption(it.id, "  ".repeat((it.depth - 1).coerceAtLeast(0)) + it.name) } +
-                                    listOfNotNull(f.projectId.takeIf { it.isNotEmpty() && it !in known }?.let { SelectOption(it, "A project you can't see") })
+                                    listOfNotNull(
+                                        f.projectId.takeIf { it.isNotEmpty() && it !in known }?.let {
+                                            SelectOption(
+                                                it,
+                                                "A project you can't see",
+                                            )
+                                        },
+                                    )
                                 hint = "New chats are put in this project and use its instructions."
                                 onChange = { v -> change { it.copy(projectId = v) } }
                             }

@@ -55,7 +55,10 @@ object AutomationLogic {
                 AutomationState(
                     "Paused",
                     TagTone.Danger,
-                    "Paused after ${a.consecutiveFailures.takeIf { it > 0 }?.let { "$it failed runs" } ?: "failed runs"} in a row. Fix the cause, then turn it on again.",
+                    "Paused after ${a.consecutiveFailures
+                        .takeIf {
+                            it > 0
+                        }?.let { "$it failed runs" } ?: "failed runs"} in a row. Fix the cause, then turn it on again.",
                 )
             }
 
@@ -144,7 +147,7 @@ object AutomationLogic {
 
     fun triggerLabel(trigger: String): String =
         when (trigger) {
-            "manual" -> "Run now"
+            "manual" -> "Manual"
             "schedule" -> "Scheduled"
             "catch_up" -> "Caught up late"
             else -> trigger
@@ -187,8 +190,9 @@ object AutomationLogic {
                 "automations.missed" -> null
                 "automations.previous_run_active" -> "The previous run was still going."
                 "automations.interrupted" -> "The server stopped during the run."
-                "automations.tool_unavailable" -> null
-                "automations.knowledge_unavailable" -> null
+                "automations.tool_unavailable" -> "A tool server that is no longer available to you was left out."
+                "automations.knowledge_unavailable" -> "A knowledge base that is no longer available to you was left out."
+                "feature_disabled" -> "A capability that is turned off or no longer allowed for you was left out."
                 else -> null
             }
         return ours ?: p.message.ifBlank { p.code }
@@ -200,15 +204,42 @@ object AutomationLogic {
         action: String,
     ): String =
         when {
-            e.isNetwork -> e.text
-            e.code == ApiProblem.PERMISSION_DENIED -> "You don't have permission to $action${e.permission?.let { " ($it)" } ?: ""}."
-            e.code == ApiProblem.FEATURE_DISABLED -> "Automations are turned off on this server."
-            e.isNotFound -> "This automation is gone. It was deleted, maybe in another tab."
-            e.code == "automations.run_in_progress" -> "It is already running. Wait for that run to finish, or cancel it."
-            e.code == "automations.run_finished" -> "That run has already finished."
-            e.code == "automations.limit_reached" -> e.detail?.takeIf { it.isNotBlank() } ?: "You have as many automations as allowed. Delete one first."
-            e.code == ApiProblem.RATE_LIMITED -> "Too many runs started. Try again ${e.retryAfterSeconds?.let { "in $it s" } ?: "in a moment"}."
-            else -> e.text
+            e.isNetwork -> {
+                e.text
+            }
+
+            e.code == ApiProblem.PERMISSION_DENIED -> {
+                "You don't have permission to $action${e.permission?.let { " ($it)" } ?: ""}."
+            }
+
+            e.code == ApiProblem.FEATURE_DISABLED -> {
+                "Automations are turned off on this server."
+            }
+
+            e.isNotFound -> {
+                "This automation is gone. It was deleted, maybe in another tab."
+            }
+
+            e.code == "automations.run_in_progress" -> {
+                "It is already running. Wait for that run to finish, or cancel it."
+            }
+
+            e.code == "automations.run_finished" -> {
+                "That run has already finished."
+            }
+
+            e.code == "automations.limit_reached" -> {
+                e.detail?.takeIf { it.isNotBlank() }
+                    ?: "You have as many automations as allowed. Delete one first."
+            }
+
+            e.code == ApiProblem.RATE_LIMITED -> {
+                "Too many runs started. Try again ${e.retryAfterSeconds?.let { "in $it s" } ?: "in a moment"}."
+            }
+
+            else -> {
+                e.text
+            }
         }
 
     /** The variables the server fills in at run time (rule 6), with what they become. */

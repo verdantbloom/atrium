@@ -72,8 +72,18 @@ object Zones {
         val list = format(tz).formatToParts(Date(epochMs)).unsafeCast<Array<dynamic>>()
         val map = HashMap<String, String>()
         for (p in list) map[p.type as String] = p.value as String
+
         fun num(key: String) = map[key]?.toIntOrNull() ?: 0
-        return Parts(num("year"), num("month"), num("day"), num("hour") % 24, num("minute"), num("second"), map["weekday"] ?: "", map["timeZoneName"] ?: tz)
+        return Parts(
+            num("year"),
+            num("month"),
+            num("day"),
+            num("hour") % 24,
+            num("minute"),
+            num("second"),
+            map["weekday"] ?: "",
+            map["timeZoneName"] ?: tz,
+        )
     }
 
     private fun utc(
