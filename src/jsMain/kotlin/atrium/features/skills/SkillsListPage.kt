@@ -217,6 +217,7 @@ val SkillsListPage =
                                 key = react.Key(skill.id)
                                 className = cx("skills-row", "skills-row--off".takeIf { !skill.enabled })
                                 asDynamic()["data-testid"] = "skills-row"
+                                asDynamic()["data-slug"] = skill.slug
                                 div {
                                     className = cx("skills-row-main")
                                     Link {

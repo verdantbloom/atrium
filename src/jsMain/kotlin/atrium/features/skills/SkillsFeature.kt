@@ -22,7 +22,8 @@ object SkillsFeature : Feature {
     override val routes =
         listOf(
             RouteDef("/workspace/skills", "Skills", SkillsListPage),
-            RouteDef("/workspace/skills/new", "New skill", NewSkillPage, inPalette = false, permission = SkillsLogic.PERM_SKILLS),
+            // Without `workspace.skills` the page itself says that the person can't create skills.
+            RouteDef("/workspace/skills/new", "New skill", NewSkillPage, inPalette = false),
             RouteDef("/workspace/skills/:id", "Skill", SkillPage, inPalette = false),
             RouteDef("/workspace/skills/:id/edit", "Edit skill", EditSkillPage, inPalette = false),
         )

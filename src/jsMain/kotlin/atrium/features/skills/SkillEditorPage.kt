@@ -7,7 +7,9 @@ import atrium.core.server.Server
 import atrium.core.server.Skill
 import atrium.core.server.SkillCreate
 import atrium.core.server.SkillUpdate
+import atrium.core.session.Auth
 import atrium.core.state.AppScope
+import atrium.core.state.useStore
 import atrium.core.ui.Button
 import atrium.core.ui.ButtonVariant
 import atrium.core.ui.EmptyState
@@ -44,7 +46,23 @@ private fun formOf(s: Skill) =
     )
 
 /** `/workspace/skills/new` (needs `workspace.skills`: the route says "Not allowed" without it). */
-val NewSkillPage = FC<RouteProps>("NewSkillPage") { SkillEditor { skillId = null } }
+val NewSkillPage =
+    FC<RouteProps>("NewSkillPage") {
+        val me = useStore(Auth).me
+        if (me?.permissions?.get(SkillsLogic.PERM_SKILLS) != true) {
+            div {
+                className = cx("ui-page")
+                EmptyState {
+                    icon = IconName.Lock
+                    heading = 1
+                    title = "You can't create skills"
+                    body = "Creating skills needs an admin's permission. Skills shared with you are in the list."
+                }
+            }
+            return@FC
+        }
+        SkillEditor { skillId = null }
+    }
 
 /** `/workspace/skills/:id/edit` (writers). */
 val EditSkillPage =

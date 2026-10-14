@@ -88,7 +88,7 @@ val SkillAccessEditor =
         useEffect(canGroups) {
             if (!canGroups) return@useEffect
             try {
-                setGroups(Server.usersGroups.searchDirectory("group", limit = 50).items)
+                setGroups(Server.usersGroups.searchDirectory("group", limit = 20).items)
             } catch (_: ApiProblem) {
                 setGroups(emptyList())
             }

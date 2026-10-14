@@ -255,6 +255,7 @@ val SkillPage =
                                 key = react.Key(f.path)
                                 className = cx("skills-file")
                                 asDynamic()["data-testid"] = "skill-file"
+                                asDynamic()["data-path"] = f.path
                                 a {
                                     className = cx("skills-file-path")
                                     href = Server.skills.getSkillFileContentUrl(skill.id, f.path)
