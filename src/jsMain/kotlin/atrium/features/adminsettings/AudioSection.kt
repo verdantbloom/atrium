@@ -7,6 +7,7 @@ import atrium.core.server.Server
 import atrium.core.ui.Button
 import atrium.core.ui.ButtonSize
 import atrium.core.ui.ButtonVariant
+import atrium.core.ui.SelectField
 import atrium.core.ui.SelectOption
 import atrium.core.ui.Tag
 import atrium.core.ui.TagTone
@@ -212,7 +213,22 @@ val AudioSection =
                 description =
                     t("admin-settings.audio.tts-desc", "Replies read aloud, with the voice, speed and language people start with.")
                 testId = "as-audio-tts"
-                selectInput(form, tts("engine"), t("admin-settings.audio.tts-engine", "Engine"), TTS_ENGINES)
+                SelectField {
+                    label = t("admin-settings.audio.tts-engine", "Engine")
+                    value = ttsEngine
+                    options = TTS_ENGINES
+                    inputId = form.fieldId(tts("engine"))
+                    disabled = form.locked(tts("engine"))
+                    hint = form.lockedHint(tts("engine")) ?: t("admin-settings.audio.engine-hint", "Voices belong to an engine: changing it clears the default voice and the allowed voices.")
+                    error = form.error(tts("engine"))
+                    onChange = { v ->
+                        if (v != ttsEngine) {
+                            form.setText(tts("engine"), v)
+                            form.set(tts("voice"), JsonNull)
+                            form.set(tts("allowedVoices"), JsonArray(emptyList()))
+                        }
+                    }
+                }
                 if (ttsEngine == "openai") {
                     FieldGrid {
                         textInput(
@@ -242,10 +258,10 @@ val AudioSection =
                                     it.name + (it.language?.let { l -> " · $l" } ?: "") + if (it.available) "" else " (unavailable)",
                                 )
                             }
-                    if (ttsEngine == "kokoro" || (ttsEngine == "openai" && voices.orEmpty().isNotEmpty())) {
+                    if (ttsEngine == "kokoro") {
                         selectInput(form, tts("voice"), "Default voice", voiceOptions)
                     } else {
-                        textInput(form, tts("voice"), "Default voice", hint = "A voice id of the service.", nullable = true)
+                        textInput(form, tts("voice"), "Default voice", hint = "A voice id of the service, e.g. alloy.", nullable = true)
                     }
                     numberInput(form, tts("speed"), "Default speed", hint = "0.5 to 2.")
                     if (ttsEngine == "kokoro") selectInput(form, tts("language"), "Default language", AUDIO_LANGUAGES)

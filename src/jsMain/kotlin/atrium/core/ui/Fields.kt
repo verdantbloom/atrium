@@ -102,6 +102,7 @@ val TextArea =
     FC<TextAreaProps>("TextArea") { props ->
         val generated = useId()
         val fieldId = props.inputId ?: "f$generated"
+        val describedBy = listOfNotNull("$fieldId-hint".takeIf { props.hint != null }, "$fieldId-err".takeIf { props.error != null })
         div {
             className = cx("ui-field")
             label {
@@ -117,16 +118,19 @@ val TextArea =
                 disabled = props.disabled == true
                 props.placeholder?.let { placeholder = it }
                 if (props.error != null) ariaInvalid = "true".unsafeCast<react.dom.aria.AriaInvalid>()
+                if (describedBy.isNotEmpty()) asDynamic()["aria-describedby"] = describedBy.joinToString(" ")
                 onChange = { e -> props.onChange(e.target.value) }
             }
             props.hint?.let {
                 span {
+                    id = id("$fieldId-hint")
                     className = cx("ui-field-hint")
                     +it
                 }
             }
             props.error?.let {
                 span {
+                    id = id("$fieldId-err")
                     className = cx("ui-field-error")
                     +it
                 }

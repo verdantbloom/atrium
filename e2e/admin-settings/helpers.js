@@ -16,7 +16,10 @@ export async function openSection(s, id) {
 /** Save the form `id` (its save bar) and wait for "Settings saved". */
 export async function save(s, id) {
   await waitFor(() => s.page.$eval(`[data-testid="as-${id}-save"]`, (b) => !b.disabled), { what: `${id} has changes` });
+  const answered = s.page.waitForResponse((r) => r.request().method() === 'PATCH' && r.url().includes('/api/v1/admin/settings/'), { timeout: 30000 });
   await click(s, `[data-testid="as-${id}-save"]`);
+  const r = await answered;
+  if (r.status() !== 200) throw new Error(`saving ${id}: HTTP ${r.status()}`);
   await expectToast(s, /Settings saved/);
   await waitFor(() => s.page.$eval(`[data-testid="as-${id}-save"]`, (b) => b.disabled), { what: `${id} saved` });
 }

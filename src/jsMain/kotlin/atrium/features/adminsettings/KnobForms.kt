@@ -220,23 +220,13 @@ fun ChildrenBuilder.jsonInput(
     }
 }
 
-/** A secret field: the mask means "saved"; the hint says how to replace it. */
+/** A secret field (API key, password): [secretInput], which says when a saved one is kept. */
 fun ChildrenBuilder.knobSecret(
     form: ConfigForm,
     p: Path,
     label: String,
     hint: String? = null,
-) {
-    val saved = form.text(p) == SECRET_MASK
-    secretInput(
-        form,
-        p,
-        label,
-        listOfNotNull(hint, if (saved) t("admin-settings.secret-saved", "Saved. Type a new one to replace it.") else null)
-            .joinToString(" ")
-            .ifEmpty { null },
-    )
-}
+) = secretInput(form, p, label, hint)
 
 // ---- check results --------------------------------------------------------------------------------------------------
 
@@ -270,36 +260,39 @@ external interface CheckResultProps : Props {
 /** The outcome of a check or test button, one line per part. */
 val CheckResult =
     FC<CheckResultProps>("AdminSettingsCheckResult") { props ->
-        ul {
-            className = cx("admin-settings-status", "admin-settings-check")
-            asDynamic()["data-testid"] = props.testId
+        // the live region wraps the list: a role on the <ul> itself would hide its items from assistive tech
+        div {
             role = role("status")
-            for (line in props.lines) {
-                li {
-                    className = cx("admin-settings-status-row")
-                    span {
-                        className = cx("admin-settings-status-text")
-                        +line.label
-                    }
-                    span {
-                        className = cx("admin-settings-check-value")
-                        Tag {
-                            tone =
-                                when (line.ok) {
-                                    true -> TagTone.Ok
-                                    false -> TagTone.Danger
-                                    null -> TagTone.Muted
-                                }
-                            +when (line.ok) {
-                                true -> t("admin-settings.check-ok", "OK")
-                                false -> t("admin-settings.check-failed", "Failed")
-                                null -> t("admin-settings.check-none", "Off")
-                            }
+            asDynamic()["data-testid"] = props.testId
+            ul {
+                className = cx("admin-settings-status", "admin-settings-check")
+                for (line in props.lines) {
+                    li {
+                        className = cx("admin-settings-status-row")
+                        span {
+                            className = cx("admin-settings-status-text")
+                            +line.label
                         }
-                        line.detail?.let {
-                            span {
-                                className = cx("admin-settings-check-detail")
-                                +it
+                        span {
+                            className = cx("admin-settings-check-value")
+                            Tag {
+                                tone =
+                                    when (line.ok) {
+                                        true -> TagTone.Ok
+                                        false -> TagTone.Danger
+                                        null -> TagTone.Muted
+                                    }
+                                +when (line.ok) {
+                                    true -> t("admin-settings.check-ok", "OK")
+                                    false -> t("admin-settings.check-failed", "Failed")
+                                    null -> t("admin-settings.check-none", "Off")
+                                }
+                            }
+                            line.detail?.let {
+                                span {
+                                    className = cx("admin-settings-check-detail")
+                                    +it
+                                }
                             }
                         }
                     }

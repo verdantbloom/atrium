@@ -93,3 +93,103 @@
 }
 
 /* the kit's select has no error slot; ours sits right under it */
+
+/* ---- fields and helpers shared by the sections ---- */
+.admin-settings-field { display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; }
+.admin-settings-field-switch { display: flex; flex-direction: column; gap: 2px; padding: var(--sp-1) 0; }
+.admin-settings-chips { display: flex; flex-wrap: wrap; gap: var(--sp-1); min-width: 0; }
+.admin-settings-duration { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
+.admin-settings-error { min-width: 0; }
+.admin-settings-problems { margin: 0; padding-left: var(--sp-4); color: var(--danger); font-size: var(--fs-sm); }
+.admin-settings-break { overflow-wrap: anywhere; word-break: break-word; }
+.admin-settings-ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.admin-settings-subsection { display: flex; flex-direction: column; gap: var(--sp-2); padding-top: var(--sp-3); border-top: 1px solid var(--line); min-width: 0; }
+.admin-settings-savebar-meta { font-size: var(--fs-sm); color: var(--faint); }
+.admin-settings-code {
+  min-width: 0; flex: 1; padding: 6px 10px; border: 1px solid var(--line-2); border-radius: var(--radius-sm); background: var(--raise);
+  font-size: var(--fs-sm); color: var(--ink); overflow-wrap: anywhere;
+}
+.admin-settings-secret-row { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; flex-wrap: wrap; }
+.admin-settings-pre {
+  margin: 0; max-height: 280px; overflow: auto; padding: var(--sp-3); border: 1px solid var(--line); border-radius: var(--radius-sm);
+  background: var(--raise); font-size: var(--fs-sm); color: var(--ink-2); white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.admin-settings-list-row--off .admin-settings-list-title { color: var(--muted); }
+
+/* check and test results */
+.admin-settings-check-value { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; flex-wrap: wrap; justify-content: flex-end; }
+.admin-settings-check-detail { font-size: var(--fs-sm); color: var(--muted); overflow-wrap: anywhere; }
+.admin-settings-check .admin-settings-status-text { font-size: var(--fs-md); color: var(--ink-2); }
+.admin-settings-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-1); }
+.admin-settings-step { display: flex; align-items: flex-start; gap: var(--sp-2); min-width: 0; font-size: var(--fs-sm); }
+.admin-settings-step--ok { color: var(--ok); }
+.admin-settings-step--fail { color: var(--danger); }
+.admin-settings-step-name { flex: none; color: var(--ink); }
+.admin-settings-step-detail { color: var(--muted); overflow-wrap: anywhere; min-width: 0; }
+.admin-settings-try { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
+.admin-settings-try-row { display: flex; align-items: flex-end; gap: var(--sp-2); flex-wrap: wrap; min-width: 0; }
+.admin-settings-try-row > .ui-field { flex: 1 1 220px; min-width: 0; }
+.admin-settings-results, .admin-settings-hits { margin: 0; padding-left: var(--sp-5); display: flex; flex-direction: column; gap: var(--sp-1); font-size: var(--fs-sm); min-width: 0; }
+.admin-settings-results a { color: var(--accent); overflow-wrap: anywhere; }
+.admin-settings-hit { overflow-wrap: anywhere; color: var(--ink-2); }
+
+/* allowed voices */
+.admin-settings-voices { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; padding-top: var(--sp-2); border-top: 1px solid var(--line); }
+.admin-settings-voices-head { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; }
+.admin-settings-voice-grid {
+  list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-1) var(--sp-3);
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); max-height: 260px; overflow-y: auto; min-width: 0;
+}
+.admin-settings-voice { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-sm); color: var(--ink-2); cursor: pointer; min-width: 0; }
+.admin-settings-voice input, .admin-settings-event input { accent-color: var(--accent); flex: none; }
+
+/* banners */
+.admin-settings-banner { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
+.admin-settings-banner-title { font-size: var(--fs-md); font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+.admin-settings-banner-sample { font-size: var(--fs-sm); color: var(--ink-2); overflow-wrap: anywhere; }
+.admin-settings-banner-sample p { margin: 0; }
+.admin-settings-banner-foot { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; font-size: var(--fs-sm); color: var(--muted); }
+
+/* webhooks: events and deliveries */
+.admin-settings-events { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; padding-top: var(--sp-3); }
+.admin-settings-event-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; max-height: 320px; overflow-y: auto; }
+.admin-settings-event label { display: flex; align-items: baseline; gap: var(--sp-2); padding: 3px 0 3px var(--sp-4); font-size: var(--fs-sm); cursor: pointer; min-width: 0; flex-wrap: wrap; }
+.admin-settings-event--family label { padding-left: 0; }
+.admin-settings-event-name { color: var(--ink); }
+.admin-settings-event--family .admin-settings-event-name { font-weight: 600; }
+.admin-settings-deliveries { flex-basis: 100%; display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-3); margin-top: var(--sp-1);
+  border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--raise); min-width: 0; }
+.admin-settings-delivery-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.admin-settings-delivery { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; padding: var(--sp-1) 0; border-top: 1px solid var(--line); min-width: 0; }
+.admin-settings-delivery:first-child { border-top: 0; }
+.admin-settings-delivery-type { font-size: var(--fs-md); color: var(--ink); }
+.admin-settings-delivery .admin-settings-text { flex: 1 1 220px; min-width: 0; }
+
+/* usage */
+.admin-settings-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: var(--sp-2); margin: 0; }
+.admin-settings-stat { display: flex; flex-direction: column; gap: 2px; padding: var(--sp-2) var(--sp-3); border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--raise); min-width: 0; }
+.admin-settings-stat dt { font-size: var(--fs-xs); color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+.admin-settings-stat dd { margin: 0; font-size: var(--fs-lg); color: var(--ink); overflow-wrap: anywhere; }
+.admin-settings-table-wrap { overflow-x: auto; min-width: 0; border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.admin-settings-table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
+.admin-settings-table th, .admin-settings-table td { padding: 6px 10px; text-align: right; border-top: 1px solid var(--line); white-space: nowrap; }
+.admin-settings-table th { color: var(--muted); font-weight: 500; border-top: 0; }
+.admin-settings-table th:first-child, .admin-settings-table td:first-child { text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.admin-settings-price { flex-direction: row; align-items: flex-start; }
+.admin-settings-price .admin-settings-grid { flex: 1; }
+
+/* audit log */
+.admin-settings-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)) auto; gap: var(--sp-2); align-items: end; min-width: 0; }
+.admin-settings-audit { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.admin-settings-audit-row { display: flex; flex-direction: column; gap: var(--sp-1); padding: var(--sp-2) 0; border-top: 1px solid var(--line); min-width: 0; }
+.admin-settings-audit-row:first-child { border-top: 0; }
+.admin-settings-audit-head { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; min-width: 0; }
+.admin-settings-audit-time { flex: none; font-size: var(--fs-sm); color: var(--muted); font-variant-numeric: tabular-nums; }
+.admin-settings-audit-action { font-size: var(--fs-md); color: var(--accent); overflow-wrap: anywhere; }
+.admin-settings-audit-head .admin-settings-text { flex: 1 1 160px; }
+.admin-settings-audit-details { margin: 0; padding-left: var(--sp-4); font-size: var(--fs-sm); color: var(--ink-2); overflow-wrap: anywhere; }
+
+@media (max-width: 760px) {
+  .admin-settings-filters { grid-template-columns: 1fr 1fr; }
+  .admin-settings-price { flex-direction: column; }
+}
