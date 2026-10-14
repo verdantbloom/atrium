@@ -131,6 +131,61 @@
 .sidebar-archived-title { color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sidebar-archived-date { font-size: var(--fs-sm); color: var(--muted); }
 .sidebar-archived-more { display: flex; justify-content: center; padding: 12px; }
+/* search results: title, snippet with marked matches, tags */
+.sidebar-result { align-items: stretch; }
+.sidebar-result-link {
+  flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; padding: 6px 8px;
+  border-radius: var(--radius-sm); color: var(--ink-2); font-size: var(--fs-md); text-decoration: none;
+}
+.sidebar-result-link:hover { color: var(--ink); text-decoration: none; }
+.sidebar-result-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.sidebar-result-head .ui-icon { width: 13px; height: 13px; flex: none; color: var(--muted); }
+.sidebar-snippet {
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  font-size: var(--fs-sm); color: var(--muted); line-height: 1.4; overflow-wrap: anywhere;
+}
+.sidebar-snippet mark { background: var(--accent-soft); color: var(--accent); border-radius: 3px; padding: 0 1px; }
+.sidebar-result-tags { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.sidebar-tag {
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 6px;
+  border: 1px solid var(--line-2); border-radius: var(--radius-pill); font-size: var(--fs-xs); color: var(--muted);
+}
+
+/* dialogs: tags, tag manager, import, project settings */
+.sidebar-dialog-sub { margin: 0 0 10px; color: var(--muted); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.sidebar-tags { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.sidebar-tags .sidebar-hint, .sidebar-flush { margin: 0; }
+.sidebar-tag-chips, .sidebar-tag-suggest { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.sidebar-tag-list { list-style: none; margin: 0; padding: 0; max-height: 50vh; overflow-y: auto; }
+.sidebar-tag-row { display: flex; align-items: center; gap: 2px; min-width: 0; border-radius: var(--radius-sm); }
+.sidebar-tag-row:hover { background: var(--hover); }
+.sidebar-tag-open {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 7px 8px; border-radius: var(--radius-sm);
+  color: var(--ink-2); font-size: var(--fs-md); text-align: left;
+}
+.sidebar-tag-open:hover { color: var(--ink); }
+.sidebar-tag-open .ui-icon { width: 13px; height: 13px; flex: none; color: var(--muted); }
+.sidebar-tag-open .truncate { flex: 1; min-width: 0; }
+.sidebar-import-notes { margin: 8px 0 0; padding-left: 18px; font-size: var(--fs-sm); color: var(--muted); max-height: 30vh; overflow-y: auto; }
+.sidebar-project-form { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.sidebar-project-form .ui-field { margin: 0; }
+.sidebar-knowledge { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--radius); }
+.sidebar-knowledge-row { display: flex; align-items: center; gap: 8px; padding: 4px 4px 4px 10px; min-width: 0; }
+.sidebar-knowledge-row + .sidebar-knowledge-row { border-top: 1px solid var(--line); }
+.sidebar-knowledge-row > .ui-icon { width: 14px; height: 14px; flex: none; color: var(--muted); }
+.sidebar-knowledge-name { flex: 1; min-width: 0; color: var(--ink); font-size: var(--fs-md); }
+.sidebar-knowledge-add { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.sidebar-knowledge-pick { flex: 1 1 200px; min-width: 0; }
+.sidebar-knowledge-pick .ui-field { margin: 0; }
+.sidebar-folder-flag { display: inline-flex; flex: none; }
+.sidebar-folder-flag .ui-icon { width: 11px; height: 11px; color: var(--accent); }
+
+/* archived page actions */
+.sidebar-archived-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.sidebar-danger { color: var(--danger); }
+.sidebar-danger:hover:not(:disabled) { color: var(--danger); background: var(--danger-soft); }
+.sidebar-archived-text .sidebar-snippet { margin-top: 2px; }
+
 @media (max-width: 760px) {
   .sidebar-search-palette { display: none; }
   .sidebar-archived-row { flex-wrap: wrap; }

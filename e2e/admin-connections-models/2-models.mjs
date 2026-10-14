@@ -1,328 +1,179 @@
-// Admin › Models: the connection models; rename, describe and hide one; turn one off and on; share with everyone
-// and with one person (checked with that person's token); the picker's order; default models for new chats; search
-// and filters; reset one and reset all; arena models (add, edit, turn the arena off and on, remove). Every change shows
-// up in the chat's model picker without a reload.
-import { launch, signIn, shots, axe, noSidewaysScroll, apiToken, api, finish, waitFor, sleep } from '../lib.mjs';
-import {
-  SHOTS, tid, expectText, expectToast, fill, press, switchOn, flip, dialog, dialogClosed, confirm, openModels, pickerIds,
-  modelRow, rowAttrs, apiModelIds, ensureUser, ULA, settled,
-} from './helpers.js';
+// Admin › Models on Atrium API v1: every base model with its access, a rename and a reset, on/off, access for
+// everyone and for one group, the picker order, default models and the default access, reset all, arena models,
+// and live updates from models.changed.
+//
+//   node e2e/admin-connections-models/2-models.mjs http://127.0.0.1:22460
+import { axe, finish, launch, noSidewaysScroll, seeder, shots, signIn, sleep, waitFor } from '../lib.mjs';
+import { SHOTS, choose, click, confirm, expectText, expectToast, fill, gone, setSwitch } from '../admin-users-groups/helpers.js';
 
-const base = process.argv[2];
-const s = await launch(base, { tag: 'admin-models', out: SHOTS });
+const P = 'admin-connections-models';
+const s = await launch(process.argv[2], { tag: 'admin-models', out: SHOTS });
 const { page } = s;
-const FILTER = '.admin-connections-models-filter select';
-const rowText = (id) => page.$eval(modelRow(id), (e) => e.innerText);
+const row = (id) => `[data-testid="${P}-model-row"][data-model-id="${id}"]`;
+const rowText = (id) => page.$eval(row(id), (r) => r.innerText);
+const dialog = `[data-testid="${P}-model-dialog"]`;
 
-let err;
-let token;
-let configBefore;
-let arenaBefore;
 try {
-  token = await apiToken(base);
-  configBefore = await api(base, token, 'GET', '/api/v1/configs/models');
-  arenaBefore = await api(base, token, 'GET', '/api/v1/evaluations/config');
-  const ula = await ensureUser(base, token, ULA);
-  const ulaToken = await apiToken(base, ULA);
+  const seed = await seeder(s.BASE);
+  const ann = await seed.user({ name: 'Ann Analyst' });
+  const bob = await seed.user({ name: 'Bob Builder' });
+  const team = await seed.group({ name: 'Analysts', memberIds: [ann.id] });
+  const visible = async (user) => (await seed.call('GET', '/api/v1/models?limit=100', undefined, user)).items.map((m) => m.id);
 
-  await s.step('sign in', () => signIn(s));
+  await signIn(s);
 
-  await s.step('the page lists every connection model', async () => {
-    await openModels(s);
-    const ids = await rowAttrs(s, 'model-row', 'data-model-id');
-    for (const id of ['mock', 'mock-reasoner', 'mock-tools']) if (!ids.includes(id)) throw new Error(`rows ${ids}`);
-    if (!/Admins only/.test(await rowText('mock'))) throw new Error('access summary');
-    await expectText(s, /No arena models of your own/);
-    await expectText(s, /None: new chats start with the first model of the picker/);
-    await shots(s, SHOTS, 'models');
+  await s.step('the list: three base models, admins only by default', async () => {
+    await s.goto('/admin/models', { waitFor: row('mock') });
+    for (const id of ['mock', 'mock-reasoner', 'mock-tools']) {
+      if (!/Admins only \(default\)/.test(await rowText(id))) throw new Error(`${id}: ${await rowText(id)}`);
+    }
+    if ((await visible(ann)).length) throw new Error('a user sees base models before any access');
+    await shots(s, SHOTS, `${P}-models`);
     await axe(s, 'models');
     await noSidewaysScroll(s, 'models');
   });
 
-  await s.step('rename, describe and hide a model', async () => {
-    await page.click(`${modelRow('mock-tools')} ${tid('model-edit')}`);
-    await dialog(s, 'model-dialog');
-    if ((await page.evaluate(() => document.activeElement?.id)) !== 'admin-connections-models-model-name') throw new Error('focus not on the name');
-    await fill(s, '#admin-connections-models-model-name', 'Tool runner');
-    await page.type('#admin-connections-models-model-desc', 'Calls tools when it needs to.');
-    await flip(s, tid('model-visible'));
-    await shots(s, SHOTS, 'model-dialog', {
-      prepare: async () => {
-        if (await page.$(tid('model-dialog'))) return;
-        await page.waitForSelector(`${modelRow('mock-tools')} ${tid('model-edit')}`, { visible: true });
-        await settled(s);
-        await page.click(`${modelRow('mock-tools')} ${tid('model-edit')}`);
-        await dialog(s, 'model-dialog');
-        await fill(s, '#admin-connections-models-model-name', 'Tool runner');
-        await page.type('#admin-connections-models-model-desc', 'Calls tools when it needs to.');
-        await flip(s, tid('model-visible'));
-      },
-    });
-    await axe(s, 'model-dialog');
-    if (!(await page.$(tid('model-dialog')))) {
-      await page.click(`${modelRow('mock-tools')} ${tid('model-edit')}`);
-      await dialog(s, 'model-dialog');
-      await fill(s, '#admin-connections-models-model-name', 'Tool runner');
-      await page.type('#admin-connections-models-model-desc', 'Calls tools when it needs to.');
-      await flip(s, tid('model-visible'));
-    }
-    await press(s, tid('model-save'));
-    await dialogClosed(s, 'model-dialog');
-    await expectToast(s, /Tool runner saved/);
-    await waitFor(async () => /Tool runner[\s\S]*Hidden[\s\S]*mock-tools[\s\S]*Calls tools/.test(await rowText('mock-tools')), { what: 'row updated' });
-    const row = (await api(base, token, 'GET', '/api/v1/models/base')).find((m) => m.id === 'mock-tools');
-    if (!row || row.name !== 'Tool runner' || row.meta.hidden !== true || row.meta.description !== 'Calls tools when it needs to.' || row.base_model_id !== null) throw new Error(`row ${JSON.stringify(row)}`);
-    const listed = (await api(base, token, 'GET', '/api/models')).data.find((m) => m.id === 'mock-tools');
-    if (listed?.name !== 'Tool runner') throw new Error(`api/models ${JSON.stringify(listed)}`);
-    const ids = await pickerIds(s);
-    if (ids.includes('mock-tools') || !ids.includes('mock')) throw new Error(`picker ${ids}`);
+  await s.step('MODEL-8 access for everyone: the user lists exactly that model', async () => {
+    await click(s, `${row('mock')} [data-testid="${P}-model-edit"]`);
+    await page.waitForSelector(dialog, { visible: true });
+    await setSwitch(s, `[data-testid="${P}-model-access-inherit"]`, 'Use the default access', false);
+    await setSwitch(s, `[data-testid="${P}-model-access-everyone"]`, 'Everyone signed in', true);
+    await sleep(600);
+    await axe(s, 'model dialog');
+    await page.screenshot({ path: `${SHOTS}/${P}-model-dialog-1440.png` });
+    await click(s, `[data-testid="${P}-model-save"]`);
+    await gone(s, dialog);
+    await waitFor(async () => /Everyone/.test(await rowText('mock')) && !/default/.test(await rowText('mock')), { what: 'Everyone' });
+    const ids = await visible(ann);
+    if (JSON.stringify(ids) !== JSON.stringify(['mock'])) throw new Error(`ann sees ${ids}`);
   });
 
-  await s.step('turn a model off and on', async () => {
-    await openModels(s);
-    await flip(s, modelRow('mock-reasoner'));
-    await expectToast(s, /mock-reasoner turned off/);
-    await waitFor(async () => /Off/.test(await rowText('mock-reasoner')), { what: 'Off tag' });
-    if ((await apiModelIds(base, token)).includes('mock-reasoner')) throw new Error('still offered');
-    let ids = await pickerIds(s);
-    if (ids.includes('mock-reasoner')) throw new Error(`picker ${ids}`);
-    await openModels(s);
-    await page.select(FILTER, 'Off');
-    await waitFor(async () => (await rowAttrs(s, 'model-row', 'data-model-id')).join() === 'mock-reasoner', { what: 'off filter' });
-    await page.select(FILTER, 'All');
-    await flip(s, modelRow('mock-reasoner'));
-    await waitFor(async () => (await apiModelIds(base, token)).includes('mock-reasoner'), { what: 'back on' });
-    ids = await pickerIds(s);
-    if (!ids.includes('mock-reasoner')) throw new Error(`picker ${ids}`);
+  await s.step('access for one group: its members see the model, others do not', async () => {
+    await click(s, `${row('mock-reasoner')} [data-testid="${P}-model-edit"]`);
+    await page.waitForSelector(dialog, { visible: true });
+    await setSwitch(s, `[data-testid="${P}-model-access-inherit"]`, 'Use the default access', false);
+    await fill(s, `${P}-model-access-search`, 'Analy');
+    await click(s, `[data-testid="${P}-model-access-results"] [data-testid="${P}-model-access-add"]`);
+    await page.waitForSelector(`[data-testid="${P}-model-access-list"] [data-principal="group:${team.id}"]`);
+    await click(s, `[data-testid="${P}-model-save"]`);
+    await gone(s, dialog);
+    await waitFor(async () => /Admins and 1 more/.test(await rowText('mock-reasoner')), { what: 'group access' });
+    if (!(await visible(ann)).includes('mock-reasoner')) throw new Error('ann (in the group) does not see it');
+    if ((await visible(bob)).includes('mock-reasoner')) throw new Error('bob (not in the group) sees it');
   });
 
-  await s.step('share a model with everyone and another with one person', async () => {
-    if ((await apiModelIds(base, ulaToken)).length) throw new Error('the user already sees models');
-    await openModels(s);
-    await page.click(`${modelRow('mock')} ${tid('model-edit')}`);
-    await dialog(s, 'model-dialog');
-    await flip(s, tid('access-everyone'));
-    await press(s, tid('model-save'));
-    await dialogClosed(s, 'model-dialog');
-    await waitFor(async () => /Everyone/.test(await rowText('mock')), { what: 'Everyone' });
-
-    await page.click(`${modelRow('mock-reasoner')} ${tid('model-edit')}`);
-    await dialog(s, 'model-dialog');
-    await page.type('#admin-connections-models-access-search', 'Ula');
-    await page.waitForSelector(tid('access-results'), { visible: true });
-    await page.click(tid('access-add'));
-    await waitFor(async () => /Ula Tester/.test(await page.$eval(tid('access-list'), (e) => e.innerText)), { what: 'person listed' });
-    await shots(s, SHOTS, 'model-access', {
-      prepare: async () => {
-        if (await page.$(tid('model-dialog'))) return;
-        await page.waitForSelector(`${modelRow('mock-reasoner')} ${tid('model-edit')}`, { visible: true });
-        await settled(s);
-        await page.click(`${modelRow('mock-reasoner')} ${tid('model-edit')}`);
-        await dialog(s, 'model-dialog');
-        await page.type('#admin-connections-models-access-search', 'Ula');
-        await page.waitForSelector(tid('access-results'), { visible: true });
-        await page.click(tid('access-add'));
-        await page.waitForSelector(tid('access-list'), { visible: true });
-        await page.$eval(tid('access-list'), (e) => e.scrollIntoView({ block: 'center' }));
-        await sleep(200);
-      },
-    });
-    await axe(s, 'model-access');
-    if (!(await page.$(tid('model-dialog')))) {
-      await page.click(`${modelRow('mock-reasoner')} ${tid('model-edit')}`);
-      await dialog(s, 'model-dialog');
-      await page.type('#admin-connections-models-access-search', 'Ula');
-      await page.waitForSelector(tid('access-results'), { visible: true });
-      await page.click(tid('access-add'));
-    }
-    await press(s, tid('model-save'));
-    await dialogClosed(s, 'model-dialog');
-    await waitFor(async () => /Admins and 1 more/.test(await rowText('mock-reasoner')), { what: 'shared summary' });
-    const row = (await api(base, token, 'GET', '/api/v1/models/base')).find((m) => m.id === 'mock-reasoner');
-    if (!row.access_grants.some((g) => g.principal_type === 'user' && g.principal_id === ula.id && g.permission === 'read')) throw new Error(`grants ${JSON.stringify(row.access_grants)}`);
-    const seen = await apiModelIds(base, ulaToken);
-    if (!seen.includes('mock') || !seen.includes('mock-reasoner') || seen.includes('mock-tools')) throw new Error(`user sees ${seen}`);
-  });
-
-  await s.step("change the picker's order", async () => {
-    await openModels(s);
-    await page.click(tid('order-open'));
-    await dialog(s, 'order-dialog');
-    const listed = await page.$$eval(`${tid('order-list')} li`, (els) => els.map((e) => e.getAttribute('data-model-id')));
-    if (listed[0] !== 'mock' || !listed.includes('mock-reasoner')) throw new Error(`order list ${listed}`);
-    const idx = listed.indexOf('mock-reasoner');
-    for (let i = 0; i < idx; i++) await page.click(`${tid('order-list')} li[data-model-id="mock-reasoner"] ${tid('order-up')}`);
-    await waitFor(async () => (await page.$$eval(`${tid('order-list')} li`, (els) => els[0].getAttribute('data-model-id'))) === 'mock-reasoner', { what: 'moved' });
-    await shots(s, SHOTS, 'order-dialog', {
-      prepare: async () => {
-        if (await page.$(tid('order-dialog'))) return;
-        await page.waitForSelector(tid('order-open'), { visible: true });
-        await settled(s);
-        await page.click(tid('order-open'));
-        await dialog(s, 'order-dialog');
-      },
-    });
-    await axe(s, 'order-dialog');
-    if (!(await page.$(tid('order-dialog')))) {
-      await page.click(tid('order-open'));
-      await dialog(s, 'order-dialog');
-    }
-    // after the reloads the dialog shows the server order again: move once more and save
-    for (let i = 0; i < 5; i++) {
-      const first = await page.$$eval(`${tid('order-list')} li`, (els) => els[0].getAttribute('data-model-id'));
-      if (first === 'mock-reasoner') break;
-      await page.click(`${tid('order-list')} li[data-model-id="mock-reasoner"] ${tid('order-up')}`);
-    }
-    await press(s, tid('order-save'));
-    await dialogClosed(s, 'order-dialog');
-    await expectToast(s, /Model order saved/);
-    const cfg = await api(base, token, 'GET', '/api/v1/configs/models');
-    if (cfg.MODEL_ORDER_LIST[0] !== 'mock-reasoner') throw new Error(`order ${cfg.MODEL_ORDER_LIST}`);
-    if ((await apiModelIds(base, token))[0] !== 'mock-reasoner') throw new Error('api order');
-    await waitFor(async () => (await rowAttrs(s, 'model-row', 'data-model-id'))[0] === 'mock-reasoner', { what: 'rows follow the order' });
-    const ids = await pickerIds(s);
-    if (ids[0] !== 'mock-reasoner') throw new Error(`picker ${ids}`);
-    // back to the connections' order
-    await openModels(s);
-    await page.click(tid('order-open'));
-    await dialog(s, 'order-dialog');
-    await press(s, tid('order-reset'));
-    await dialogClosed(s, 'order-dialog');
-    if ((await api(base, token, 'GET', '/api/v1/configs/models')).MODEL_ORDER_LIST.length) throw new Error('order not cleared');
-  });
-
-  await s.step('default models for new chats', async () => {
-    const add = `${tid('defaults')} select`;
-    await page.select(add, 'mock-reasoner');
-    await expectToast(s, /Default models saved/);
-    await waitFor(async () => (await api(base, token, 'GET', '/api/config')).default_models === 'mock-reasoner', { what: 'default stored' });
-    await waitFor(async () => /Default/.test(await rowText('mock-reasoner')), { what: 'Default tag' });
-    await page.select(add, 'mock');
-    await waitFor(async () => (await api(base, token, 'GET', '/api/config')).default_models === 'mock-reasoner,mock', { what: 'two defaults' });
-    await shots(s, SHOTS, 'models-defaults');
-    // a new chat starts with the first default
-    await s.goto('/', { waitFor: '[data-testid="model-picker"]' });
-    await waitFor(async () => /mock-reasoner/.test(await page.$eval('[data-testid="model-picker"]', (e) => e.innerText)), { what: 'new chat uses the default' });
-    await openModels(s);
-    await page.click(`${tid('defaults-list')} li[data-model-id="mock-reasoner"] .ui-chip-remove`);
-    await waitFor(async () => (await api(base, token, 'GET', '/api/config')).default_models === 'mock', { what: 'one default left' });
-  });
-
-  await s.step('search and filter', async () => {
-    await page.type('#admin-connections-models-models-search', 'reason');
-    await waitFor(async () => (await rowAttrs(s, 'model-row', 'data-model-id')).join() === 'mock-reasoner', { what: 'search' });
-    await fill(s, '#admin-connections-models-models-search', 'nothing-like-this');
-    await expectText(s, /No model matches/);
-    await shots(s, SHOTS, 'models-no-match', {
-      prepare: async () => {
-        await page.waitForSelector('#admin-connections-models-models-search', { visible: true });
-        await settled(s);
-        if (!(await page.$eval('#admin-connections-models-models-search', (e) => e.value))) await page.type('#admin-connections-models-models-search', 'nothing-like-this');
-        await sleep(200);
-      },
-    });
-    await fill(s, '#admin-connections-models-models-search', '');
-    await page.select(FILTER, 'Changed');
-    await waitFor(async () => (await rowAttrs(s, 'model-row', 'data-model-id')).sort().join() === 'mock,mock-reasoner,mock-tools', { what: 'changed filter' });
-    await page.select(FILTER, 'All');
-  });
-
-  await s.step('reset one model, then all', async () => {
-    await page.click(`${modelRow('mock-tools')} ${tid('model-reset')}`);
-    await page.waitForSelector('[data-testid="confirm-dialog-confirm"]', { visible: true });
-    await sleep(300);
-    await axe(s, 'model-reset');
+  await s.step('MODEL-6 rename a model, then reset it to the connection\'s values', async () => {
+    await click(s, `${row('mock-tools')} [data-testid="${P}-model-edit"]`);
+    await page.waitForSelector(dialog, { visible: true });
+    await fill(s, `${P}-model-name`, 'Tools model');
+    await fill(s, `${P}-model-temperature`, '0.4');
+    await click(s, `[data-testid="${P}-model-save"]`);
+    await gone(s, dialog);
+    await waitFor(async () => /Tools model/.test(await rowText('mock-tools')) && /Changed/.test(await rowText('mock-tools')), { what: 'renamed' });
+    const m = await seed.call('GET', '/api/v1/models/mock-tools');
+    if (!m.overridden || m.version !== 1 || m.params.temperature !== 0.4) throw new Error(JSON.stringify({ o: m.overridden, v: m.version, p: m.params }));
+    await click(s, `${row('mock-tools')} [data-testid="${P}-model-reset"]`);
     await confirm(s);
-    await expectToast(s, /mock-tools reset/);
-    await waitFor(async () => !/Tool runner|Hidden/.test(await rowText('mock-tools')), { what: 'row reset' });
-    if ((await api(base, token, 'GET', '/api/v1/models/base')).some((m) => m.id === 'mock-tools')) throw new Error('row not deleted');
-    let ids = await pickerIds(s);
-    if (!ids.includes('mock-tools')) throw new Error(`picker ${ids}`);
-    await openModels(s);
-    await page.click(tid('reset-all'));
-    await expectText(s, /Reset every connection model\?/);
+    await waitFor(async () => !/Changed/.test(await rowText('mock-tools')) && /^mock-tools/.test(await rowText('mock-tools')), { what: 'reset' });
+  });
+
+  await s.step('MODEL-9 a model turned off is gone for users; admins still see it', async () => {
+    await setSwitch(s, row('mock'), 'Turn mock on', false);
+    await expectToast(s, /mock turned off/);
+    await waitFor(async () => /Off/.test(await rowText('mock')), { what: 'Off tag' });
+    if ((await visible(ann)).includes('mock')) throw new Error('a turned-off model is listed for a user');
+    await setSwitch(s, row('mock'), 'Turn mock on', true);
+    await waitFor(async () => (await visible(ann)).includes('mock'), { what: 'back on' });
+  });
+
+  await s.step('MODEL-12 the picker order', async () => {
+    await click(s, `[data-testid="${P}-order-open"]`);
+    await page.waitForSelector(`[data-testid="${P}-order-dialog"]`, { visible: true });
+    await click(s, `[data-testid="${P}-order-list"] [data-model-id="mock"] [data-testid="${P}-order-down"]`);
+    await click(s, `[data-testid="${P}-order-save"]`);
+    await gone(s, `[data-testid="${P}-order-dialog"]`);
+    await expectToast(s, /Model order saved/);
+    const order = (await seed.call('GET', '/api/v1/models?kind=base&sort=position&limit=10&includeHidden=true')).items.map((m) => m.id);
+    if (order.indexOf('mock') !== 1) throw new Error(`order ${order}`);
+    const st = await seed.call('GET', '/api/v1/admin/settings/models');
+    if (st.order[1] !== 'mock') throw new Error(`stored order ${st.order}`);
+    await click(s, `[data-testid="${P}-order-open"]`);
+    await click(s, `[data-testid="${P}-order-reset"]`);
+    await gone(s, `[data-testid="${P}-order-dialog"]`);
+    await waitFor(async () => (await seed.call('GET', '/api/v1/admin/settings/models')).order.length === 0, { what: 'connections order' });
+  });
+
+  await s.step('default models for new chats, and who may use models by default', async () => {
+    await choose(s, `${P}-defaults-add`, 'mock-reasoner');
+    await expectToast(s, /Default models saved/);
+    await page.waitForSelector(`[data-testid="${P}-defaults-list"] [data-model-id="mock-reasoner"]`);
+    if (!/Default/.test(await rowText('mock-reasoner'))) throw new Error('no Default tag');
+    const st = await seed.call('GET', '/api/v1/admin/settings/models');
+    if (JSON.stringify(st.defaultModelIds) !== '["mock-reasoner"]') throw new Error(`defaults ${st.defaultModelIds}`);
+    await choose(s, `${P}-default-access`, 'everyone');
+    await expectToast(s, /Default access saved/);
+    await waitFor(async () => (await visible(bob)).includes('mock-tools'), { what: 'everyone may use inherited models' });
+    await waitFor(async () => /Everyone \(default\)/.test(await rowText('mock-tools')), { what: 'row says so' });
+    await choose(s, `${P}-default-access`, 'admins');
+    await expectToast(s, /Default access saved/);
+  });
+
+  await s.step('live: a change made elsewhere shows up (models.changed)', async () => {
+    await seed.call('PATCH', '/api/v1/models/mock-tools', { name: 'Renamed elsewhere' });
+    await waitFor(async () => /Renamed elsewhere/.test(await rowText('mock-tools')), { timeout: 10000, what: 'live rename' });
+  });
+
+  await s.step('MODEL-13 reset all: no model stays changed', async () => {
+    await click(s, `[data-testid="${P}-reset-all"]`);
     await confirm(s);
     await expectToast(s, /Connection models reset/);
-    await waitFor(async () => (await api(base, token, 'GET', '/api/v1/models/base')).length === 0, { what: 'rows deleted' });
-    await waitFor(async () => /Admins only/.test(await rowText('mock')), { what: 'mock reset' });
-    if ((await apiModelIds(base, ulaToken)).length) throw new Error('the user still sees models');
-    if (!(await page.$eval(tid('reset-all'), (b) => b.disabled))) throw new Error('reset all still enabled');
+    const changed = (await seed.call('GET', '/api/v1/models?kind=base&limit=100&includeHidden=true&includeDisabled=true')).items.filter((m) => m.overridden);
+    if (changed.length) throw new Error(`still changed: ${changed.map((m) => m.id)}`);
+    await waitFor(async () => /^mock-tools/.test(await rowText('mock-tools')), { what: 'names back' });
+    const st = await seed.call('GET', '/api/v1/admin/settings/models');
+    if (JSON.stringify(st.defaultModelIds) !== '["mock-reasoner"]') throw new Error('reset all dropped the defaults');
   });
 
-  await s.step('arena models: add, edit, turn off and on, remove', async () => {
-    await page.click(tid('arena-add'));
-    await dialog(s, 'arena-dialog');
-    await press(s, tid('arena-save'));
-    await expectText(s, /Give it a name\./);
-    await page.type('#admin-connections-models-arena-name', 'Blind test');
-    if ((await page.$eval('#admin-connections-models-arena-id', (e) => e.value)) !== 'blind-test') throw new Error('id not derived from the name');
-    await page.type('#admin-connections-models-arena-desc', 'Which reply is better?');
-    await page.click(`${tid('arena-models')} input[data-model-id="mock"]`);
-    await page.click(`${tid('arena-models')} input[data-model-id="mock-reasoner"]`);
-    if (!(await switchOn(s, tid('arena-everyone')))) throw new Error('new arena models should default to everyone');
-    await shots(s, SHOTS, 'arena-dialog', {
-      prepare: async () => {
-        if (await page.$(tid('arena-dialog'))) return;
-        await page.waitForSelector(tid('arena-add'), { visible: true });
-        await settled(s);
-        await page.click(tid('arena-add'));
-        await dialog(s, 'arena-dialog');
-        await page.type('#admin-connections-models-arena-name', 'Blind test');
-        await page.type('#admin-connections-models-arena-desc', 'Which reply is better?');
-        await page.click(`${tid('arena-models')} input[data-model-id="mock"]`);
-        await page.click(`${tid('arena-models')} input[data-model-id="mock-reasoner"]`);
-      },
-    });
-    await axe(s, 'arena-dialog');
-    if (!(await page.$(tid('arena-dialog')))) {
-      await page.click(tid('arena-add'));
-      await dialog(s, 'arena-dialog');
-      await page.type('#admin-connections-models-arena-name', 'Blind test');
-      await page.type('#admin-connections-models-arena-desc', 'Which reply is better?');
-      await page.click(`${tid('arena-models')} input[data-model-id="mock"]`);
-      await page.click(`${tid('arena-models')} input[data-model-id="mock-reasoner"]`);
-    }
-    await press(s, tid('arena-save'));
-    await dialogClosed(s, 'arena-dialog');
-    await expectToast(s, /Arena model added/);
-    const cfg = await api(base, token, 'GET', '/api/v1/evaluations/config');
-    const a = cfg.EVALUATION_ARENA_MODELS[0];
-    if (a?.id !== 'blind-test' || a.meta.model_ids.join() !== 'mock,mock-reasoner' || a.meta.access_grants[0].principal_id !== '*') throw new Error(`arena ${JSON.stringify(cfg)}`);
-    await waitFor(async () => /Blind test[\s\S]*Everyone[\s\S]*picks from mock, mock-reasoner/.test(await page.$eval(tid('arena'), (e) => e.innerText)), { what: 'arena row' });
-    if (!(await apiModelIds(base, ulaToken)).includes('blind-test')) throw new Error('the user does not see the arena model');
-    let ids = await pickerIds(s);
-    if (!ids.includes('blind-test') || ids.includes('arena-model')) throw new Error(`picker ${ids}`);
+  await s.step('ARENA-3 with the arena on, the built-in arena appears for admins only', async () => {
+    await setSwitch(s, `[data-testid="${P}-arena-enabled"]`, 'Arena', true);
+    await page.waitForSelector(`[data-testid="${P}-arena-builtin"]`);
+    if ((await visible(ann)).includes('arena')) throw new Error('a user sees the built-in arena');
+  });
 
-    await openModels(s);
-    await page.click(tid('arena-edit'));
-    await dialog(s, 'arena-dialog');
-    if (!(await page.$eval('#admin-connections-models-arena-id', (e) => e.disabled))) throw new Error('id editable after creation');
-    await fill(s, '#admin-connections-models-arena-desc', 'Pick the better reply.');
-    await press(s, tid('arena-save'));
-    await dialogClosed(s, 'arena-dialog');
-    await waitFor(async () => (await api(base, token, 'GET', '/api/v1/evaluations/config')).EVALUATION_ARENA_MODELS[0].meta.description === 'Pick the better reply.', { what: 'edited' });
+  await s.step('ARENA-1 an arena model of two candidates, for everyone', async () => {
+    await click(s, `[data-testid="${P}-arena-add"]`);
+    await page.waitForSelector(`[data-testid="${P}-arena-dialog"]`, { visible: true });
+    await fill(s, `${P}-arena-name`, 'Blind test');
+    const id = await page.$eval(`#${P}-arena-id`, (e) => e.value);
+    if (id !== 'blind-test') throw new Error(`id ${id}`);
+    await choose(s, `${P}-arena-add-candidate`, 'mock');
+    await choose(s, `${P}-arena-add-candidate`, 'mock-reasoner');
+    await page.waitForSelector(`[data-testid="${P}-arena-candidates"] [data-model-id="mock-reasoner"]`);
+    await sleep(600);
+    await axe(s, 'arena dialog');
+    await click(s, `[data-testid="${P}-arena-save"]`);
+    await gone(s, `[data-testid="${P}-arena-dialog"]`);
+    await page.waitForSelector(`[data-testid="${P}-arena-row"][data-arena-id="blind-test"]`);
+    await gone(s, `[data-testid="${P}-arena-builtin"]`);
+    const a = await seed.call('GET', '/api/v1/models/blind-test');
+    if (a.kind !== 'arena' || a.access.everyone !== 'read' || a.arena.builtIn || a.arena.candidateModelIds.length !== 2) throw new Error(JSON.stringify(a.arena));
+    if (!(await visible(ann)).includes('blind-test')) throw new Error('a user does not see the arena');
+    await shots(s, SHOTS, `${P}-arena`, { prepare: () => page.$eval(`[data-testid="${P}-arena"]`, (e) => e.scrollIntoView()) });
+  });
 
-    await flip(s, tid('arena-enabled'));
-    await expectToast(s, /Arena turned off/);
-    if ((await apiModelIds(base, token)).includes('blind-test')) throw new Error('arena still offered');
-    await flip(s, tid('arena-enabled'));
-    await waitFor(async () => (await apiModelIds(base, token)).includes('blind-test'), { what: 'arena back' });
-
-    await waitFor(() => page.$eval(tid('arena-remove'), (b) => !b.disabled), { what: 'remove enabled' });
-    await press(s, tid('arena-remove'));
+  await s.step('edit and remove the arena model', async () => {
+    await click(s, `[data-testid="${P}-arena-row"][data-arena-id="blind-test"] [data-testid="${P}-arena-edit"]`);
+    await page.waitForSelector(`[data-testid="${P}-arena-dialog"]`, { visible: true });
+    await fill(s, `${P}-arena-name`, 'Blind test 2');
+    await click(s, `[data-testid="${P}-arena-save"]`);
+    await gone(s, `[data-testid="${P}-arena-dialog"]`);
+    await expectText(s, /Blind test 2/);
+    await click(s, `[data-testid="${P}-arena-row"][data-arena-id="blind-test"] [data-testid="${P}-arena-remove"]`);
     await confirm(s);
-    await expectToast(s, /Arena model removed/);
-    await expectText(s, /No arena models of your own/);
-    ids = await pickerIds(s);
-    if (ids.includes('blind-test') || !ids.includes('arena-model')) throw new Error(`picker ${ids}`);
+    await gone(s, `[data-testid="${P}-arena-row"][data-arena-id="blind-test"]`);
+    await page.waitForSelector(`[data-testid="${P}-arena-builtin"]`);
   });
 } catch (e) {
-  err = e;
-} finally {
-  if (token) {
-    for (const m of await api(base, token, 'GET', '/api/v1/models/base').catch(() => [])) await api(base, token, 'POST', '/api/v1/models/model/delete', { id: m.id }).catch(() => {});
-    if (configBefore) await api(base, token, 'POST', '/api/v1/configs/models', configBefore).catch(() => {});
-    if (arenaBefore) await api(base, token, 'POST', '/api/v1/evaluations/config', arenaBefore).catch(() => {});
-  }
+  await finish(s, e);
 }
-await finish(s, err);
+await finish(s);

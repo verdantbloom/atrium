@@ -5,6 +5,7 @@ import atrium.app.Seams
 import atrium.app.TopBarItemProps
 import atrium.core.i18n.t
 import atrium.core.nav.Nav
+import atrium.core.session.Auth
 import atrium.core.state.useStore
 import atrium.core.ui.ConfirmDialog
 import atrium.core.ui.Icon
@@ -32,6 +33,7 @@ val TemporaryToggle =
     FC<TopBarItemProps>("ChatThreadTemporary") {
         val store = ThreadStore.instance
         val state = useStore(store.state)
+        useStore(Auth)
         val (confirm, setConfirm) = useState(false)
         if (state.chatId != null || state.loading || state.error != null) return@FC
         if (store.temporaryEnforced()) {
@@ -54,10 +56,7 @@ val TemporaryToggle =
             ariaLabel = t("chat-thread.temporary-toggle", "Temporary chat")
             title =
                 if (on) {
-                    t(
-                        "chat-thread.temporary-on",
-                        "This chat isn't saved",
-                    )
+                    t("chat-thread.temporary-on", "This chat isn't saved")
                 } else {
                     t("chat-thread.temporary-off", "Start a chat that isn't saved")
                 }

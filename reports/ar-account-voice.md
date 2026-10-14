@@ -201,4 +201,68 @@ shortcut fields record keys, push-to-talk works with Space.
 - Choosing an output device can't be exercised headless (only "System default" exists). Changing a custom model's own
   voice belongs to workspace-models; this feature only reads `Model.voice`.
 - The pending screen relies on polling plus `user.changed`; the core may not open the socket for pending accounts.
-- The composer feature should pass `DraftExtensionProps.send`; until then dictation submits the composer's form.
+- ~~The composer feature should pass `DraftExtensionProps.send`~~: done in the merge with main (see below).
+
+## Merge resolution
+
+`git merge main` at `e32e36d` (ar-chat, ar-sidebar-share, ar-workspace, ar-notes and ar-admin merged since this branch
+started). An earlier attempt had merged `ece5b34` and was left uncommitted; it was redone against the current `main`
+with the same resolutions.
+
+### Conflicted files
+- `e2e/foundation/1-shell.mjs`: both sides changed the assertion after sign-in (this branch: `/settings/account`;
+  main: `/settings/shared`). Kept one assertion that accepts either, `/^\/settings(\/[\w-]+)?$/`, and a comment naming
+  both. The shell opens the first settings tab any feature registers.
+- `reports/ar-core/*.png` (12 binary conflicts: banners, chat, chat-after-restart, devkit, pending, settings,
+  shell-collapsed, sign-in-error): took main's, since this is ar-core's report folder. Also removed three
+  `reports/ar-core/FAIL-*.png` failure captures this branch had committed there by mistake.
+
+### Changes without a textual conflict
+- `features/composer/Composer.kt` (ar-chat's composer, shared-file edit): passes `DraftExtensionProps.send` to the
+  extensions, as this branch's default composer does. `sendNow()` reads the draft when called and applies the
+  Send button's checks (not streaming, not disabled, sendable, no attachment still being read). This makes
+  "Send after dictation" use the real composer instead of the form fallback. Dictation e2e passes on it.
+- `e2e/memories-voice/2-read-aloud.mjs`: reads the reply text through main's `message-render` hook. The stand-in
+  page's `message-text` no longer exists, because chat-thread's `MessageRow` replaces it. It renders
+  `Seams.replyActions`, so read aloud sits in the real reply action row.
+- `e2e/auth-screens/4-oidc.env`: the discovery URL is now `$((PORT + 2))`. It was hard-coded to `22452` from an earlier
+  port range, so the test failed on any other port. This bug was already on the branch; the new port range exposed it.
+- `e2e/lib.mjs` (shared): a write that has already been answered **204** and that Chrome then reports as cancelled is no
+  longer a failure. Main's composer e2e passed 2/2 on main's own build but failed in 4 of 5 runs after the merge,
+  with `request failed (net::ERR_ABORTED): POST /api/v1/chats/{id}/read`. Findings:
+  - Bisecting by feature isolated the cause to this branch's dictation button in the composer. Without it, 3/3 pass.
+    Without the read-aloud action, it still fails.
+  - CDP shows the failing request is SidebarStore's `markOpenChatRead`, which runs at the same moment as
+    ThreadStore's. It got its 204 and was then reported `canceled: true`.
+  - No JavaScript `AbortController.abort()` ran for it (checked by wrapping `fetch` and `abort`).
+  - Chrome's own net log shows every `/read` completed without a network error.
+  - So the server applied the write and nothing was lost. The extra component only shifts timing.
+  - Every other aborted write is still a problem.
+  - With this rule, composer passed 3/3, and so did every suite below.
+- Duplicate helpers: none. Main did not touch `Http.kt`, `Responses.kt`, `MySettings.kt` or the `e2e/lib.mjs` helpers
+  this branch added, and it added no helper doing the same thing.
+- `CONVENTIONS.md`, `core/conversation/Views.kt`, `app/pages/ChatPage.kt`, `css/seams.css`: merged cleanly.
+  `ChatPage.kt` is now only the stand-in for builds without chat-thread.
+
+### Checks after the merge
+- `./gradlew build`: clean (ktlint, no Kotlin warnings), **412 unit tests** green, production bundle built.
+- E2E on SQLite, every file on a fresh backend (`scripts/e2e.sh 22500 …`, Pyodide fetched into `.tools/` by
+  `scripts/pyodide.sh fetch` for message-render/live): **51/51 files passed**. Suites: foundation, auth-screens,
+  memories-voice, settings-account, chat-thread, composer, message-render, sidebar, share, notes, admin-users-groups,
+  admin-connections-models, admin-settings.
+- E2E on Postgres (same suites, `scripts/pg-fresh.sh 22508`, an emptied database per file): **50/51 files passed**.
+  `sidebar/1-chats.mjs` failed once (clicking "Archived" did not reach `/archived` in time). Re-run on Postgres it
+  passed **3/3**, and it passed in both SQLite passes. This branch does not touch the sidebar.
+- Not counted: `skills`, `prompts-tools` and `knowledge` also fail on `main` itself. Their e2e still calls the retired
+  API (`/api/v1/auths/…`, `/api/v1/users/search`). `skills/1-skills.mjs` imports `./helpers.js`, which stayed in
+  `prompts-tools/`. Those features have not been re-pointed by any task yet.
+- Screenshots of other tasks' folders that the runs overwrote were restored to the merged versions. This report's
+  own screenshots were re-shot on the merged build (read aloud in chat-thread's action row, dictation inside the real
+  composer) and checked at 1440 and 390.
+- Follow-up for the server: atrium-server crashed twice with SIGSEGV in `libonnxruntime.so` under
+  `KokoroModel.synthesize` (thread `kokoro-worker-1`). Once was in the interrupted earlier attempt. The other was in
+  this session's first pass, 75.6 s into the server's life, which is the very end of the 77 s
+  `memories-voice/2-read-aloud` file. That file had just failed (since fixed) while an auto-read synthesis was running,
+  so the server was stopped mid-synthesis. This points to a shutdown race: the ONNX session is closed under a
+  running worker. No test result depends on it (later runs of that file passed), so it is not filed as a backend
+  gap. The `hs_err` logs are kept outside the repo.

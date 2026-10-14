@@ -114,10 +114,10 @@ try {
   if (!BACKEND_GAP_AR_CORE_1) {
     await s.step('a tool that needs confirmation waits for Allow', async () => {
       const res = await seed.call('POST', `/api/v1/chats/${chatId}/messages`, { parentId: null, content: 'Make a note', models: ['mock-tools'], toolIds: ['builtin:note_create'] }, ann);
-      await page.waitForSelector('.seam-input', { visible: true, timeout: 20000 });
-      await page.evaluate(() => [...document.querySelectorAll('.seam-input button')].find((b) => /Allow/.test(b.textContent)).click());
+      await page.waitForSelector('.seam-input, [data-testid="tool-confirmation"]', { visible: true, timeout: 20000 });
+      await page.evaluate(() => [...document.querySelectorAll('.seam-input button, [data-testid="tool-confirmation"] button')].find((b) => /Allow/.test(b.textContent)).click());
       await seed.waitRun(res.run.id, ann);
-      await waitFor(async () => !(await page.$('.seam-input')), { what: 'request answered' });
+      await waitFor(async () => !(await page.$('.seam-input, [data-testid="tool-confirmation"]')), { what: 'request answered' });
     });
   } else {
     console.error(`[${s.tag}] skipped: "a tool that needs confirmation waits for Allow" (BACKEND-GAP ar-core-1)`);

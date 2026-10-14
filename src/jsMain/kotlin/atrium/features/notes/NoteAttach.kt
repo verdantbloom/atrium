@@ -1,19 +1,14 @@
 package atrium.features.notes
 
-import atrium.core.api.ApiError
-import atrium.core.api.SessionUser
-import atrium.core.api.bool
-import atrium.core.api.jsonObject
-import atrium.core.api.path
-import atrium.core.api.str
-import atrium.core.auth.Session
-import atrium.core.chat.newId
-import atrium.core.config.Config
+import atrium.core.conversation.DraftController
+import atrium.core.conversation.DraftExtensionProps
 import atrium.core.format.Format
 import atrium.core.i18n.t
-import atrium.core.seams.ComposerController
-import atrium.core.seams.ComposerExtensionProps
-import atrium.core.seams.ComposerFile
+import atrium.core.server.ApiProblem
+import atrium.core.server.NoteAttachment
+import atrium.core.server.NoteSummary
+import atrium.core.server.Server
+import atrium.core.session.Auth
 import atrium.core.state.useStore
 import atrium.core.ui.Icon
 import atrium.core.ui.IconButton
@@ -24,7 +19,6 @@ import atrium.core.ui.Spinner
 import atrium.core.ui.TextField
 import atrium.core.ui.cx
 import kotlinx.coroutines.delay
-import kotlinx.serialization.json.JsonObject
 import react.FC
 import react.dom.html.ReactHTML.button
 import react.dom.html.ReactHTML.div
@@ -37,69 +31,64 @@ import react.useState
 import web.html.ButtonType
 import web.html.HTMLSpanElement
 
-/** Whether [user] can use notes: the server's `enable_notes` and the account's `features.notes` (default on). */
-fun notesAvailable(user: SessionUser): Boolean =
-    Config.features?.enableNotes != false && (user.isAdmin || user.permissions.path("features", "notes").bool != false)
-
-/** The `files` entry that gives a chat a note as context (the server reads the note's current text). */
-fun noteFileRecord(note: Note): JsonObject = jsonObject("type" to "note", "id" to note.id, "name" to NotesLogic.titleOf(note.title))
-
-/** Attach [note] to the composer (once). */
+/** Attach [note] to the draft (once): rule 20, the run reads the note's current text when it starts. */
 fun attachNote(
-    controller: ComposerController,
-    note: Note,
+    controller: DraftController,
+    note: NoteAttachment,
 ) {
-    if (controller.value.files.any { it.record?.get("type").str == "note" && it.fileId == note.id }) return
-    controller.addFile(
-        ComposerFile(
-            localId = newId(),
-            name = NotesLogic.titleOf(note.title),
-            type = "file",
-            fileId = note.id,
-            status = ComposerFile.Status.Ready,
-            record = noteFileRecord(note),
-        ),
-    )
+    if (controller.value.attachments.any { (it.attachment as? NoteAttachment)?.noteId == note.noteId }) return
+    controller.attach(note, NotesLogic.titleOf(note.title))
 }
 
+/** The picker's size (`GET /notes?q=…&limit=20`, rule 19). */
+private const val PICKER_LIMIT = 20
+
 /**
- * Composer button "Attach a note": pick one of your notes (searchable) to send with the next message as context.
+ * Composer button "Attach a note": pick a note you can read (searchable) to send with the next message as context.
  * Also attaches the note handed over by "Use in chat" on a note.
  */
 val NoteAttachButton =
-    FC<ComposerExtensionProps>("NoteAttachButton") { props ->
-        val session = useStore(Session)
+    FC<DraftExtensionProps>("NoteAttachButton") { props ->
+        val auth = useStore(Auth)
         val pending = useStore(PendingAttachment)
+        val draft = useStore(props.controller)
+        val attached = draft.attachments.filter { it.attachment is NoteAttachment }
         val anchor = useRef<HTMLSpanElement>(null)
         val (open, setOpen) = useState(false)
         val (query, setQuery) = useState("")
-        val (notes, setNotes) = useState<List<Note>?>(null)
+        val (notes, setNotes) = useState<List<NoteSummary>?>(null)
         val (error, setError) = useState<String?>(null)
+        val q = query.trim().takeIf { NotesLogic.searchable(it) }
 
         useEffect(pending, props.controller) {
             val note = PendingAttachment.take() ?: return@useEffect
             attachNote(props.controller, note)
         }
 
-        useEffect(open, query) {
+        useEffect(open, q) {
             if (!open) return@useEffect
-            if (query.isNotBlank()) delay(250)
+            if (q != null) delay(250)
             try {
-                setNotes(NotesApi.search(query, NoteScope.All).items.take(20))
+                setNotes(Server.notes.listNotes(q = q, limit = PICKER_LIMIT).items)
                 setError(null)
-            } catch (e: ApiError) {
-                setError(e.detail)
+            } catch (e: ApiProblem) {
+                setError(e.text)
             }
         }
 
-        val signedIn = session.user ?: return@FC
-        if (!notesAvailable(signedIn)) return@FC
+        if (auth.me == null || !notesAvailable()) return@FC
         span {
             ref = anchor
             className = cx("notes-attach")
             IconButton {
                 icon = IconName.Note
-                label = t("notes.attach", "Attach a note")
+                label =
+                    if (attached.isEmpty()) {
+                        t("notes.attach", "Attach a note")
+                    } else {
+                        t("notes.attach-n", "Attach a note ({n} attached)", "n" to attached.size.toString())
+                    }
+                pressed = attached.isNotEmpty()
                 hasPopup = true
                 expanded = open
                 testId = "notes-attach-btn"
@@ -107,6 +96,14 @@ val NoteAttachButton =
                 onClick = {
                     setQuery("")
                     setOpen(!open)
+                }
+            }
+            if (attached.isNotEmpty()) {
+                span {
+                    className = cx("notes-attach-count")
+                    ariaHidden = true
+                    asDynamic()["data-testid"] = "notes-attach-count"
+                    +attached.size.toString()
                 }
             }
         }
@@ -130,6 +127,31 @@ val NoteAttachButton =
                     hideLabel = true
                     inputId = "notes-attach-search"
                 }
+                if (attached.isNotEmpty()) {
+                    ul {
+                        className = cx("notes-attach-list", "notes-attach-attached")
+                        ariaLabel = t("notes.attached", "Attached to this message")
+                        for (a in attached) {
+                            li {
+                                key = react.Key(a.localId)
+                                className = cx("notes-attach-chosen")
+                                asDynamic()["data-testid"] = "notes-attached"
+                                Icon { name = IconName.Check }
+                                span {
+                                    className = cx("notes-attach-name", "truncate")
+                                    +a.name
+                                }
+                                IconButton {
+                                    icon = IconName.Close
+                                    label = t("notes.attach-remove", "Remove {title}", "title" to a.name)
+                                    size = atrium.core.ui.ButtonSize.Sm
+                                    testId = "notes-attached-remove"
+                                    onClick = { props.controller.remove(a.localId) }
+                                }
+                            }
+                        }
+                    }
+                }
                 when {
                     error != null -> {
                         div {
@@ -148,15 +170,7 @@ val NoteAttachButton =
                     notes.isEmpty() -> {
                         div {
                             className = cx("notes-attach-empty")
-                            +if (query.isBlank()) {
-                                t("notes.empty", "No notes yet")
-                            } else {
-                                t(
-                                    "notes.no-match",
-                                    "No notes match \"{q}\"",
-                                    "q" to query.trim(),
-                                )
-                            }
+                            +if (q == null) t("notes.empty", "No notes yet") else t("notes.no-match", "No notes match \"{q}\"", "q" to q)
                         }
                     }
 
@@ -172,7 +186,7 @@ val NoteAttachButton =
                                         className = cx("notes-attach-item")
                                         asDynamic()["data-testid"] = "notes-attach-item"
                                         onClick = {
-                                            attachNote(props.controller, n)
+                                            attachNote(props.controller, NoteAttachment(noteId = n.id, title = NotesLogic.titleOf(n.title)))
                                             setOpen(false)
                                         }
                                         Icon { name = IconName.Note }
@@ -182,7 +196,7 @@ val NoteAttachButton =
                                         }
                                         span {
                                             className = cx("notes-attach-age")
-                                            +Format.age(NotesLogic.seconds(n.updatedAt))
+                                            +Format.age(Format.epochSeconds(n.updatedAt))
                                         }
                                     }
                                 }

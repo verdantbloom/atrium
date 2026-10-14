@@ -1,62 +1,29 @@
 package atrium.features.composer
 
-import atrium.core.api.ApiError
-import atrium.core.api.bool
-import atrium.core.api.jsonOf
-import atrium.core.auth.Session
-import atrium.core.settings.UserSettings
-import atrium.core.settings.UserSettingsState
+import atrium.core.realtime.Realtime
+import atrium.core.realtime.RealtimeEvents
+import atrium.core.server.ApiProblem
+import atrium.core.server.File
+import atrium.core.server.FileStatus
+import atrium.core.server.Paging
+import atrium.core.server.Prompt
+import atrium.core.server.Server
+import atrium.core.server.ToolCatalogEntry
+import atrium.core.session.Auth
+import atrium.core.state.AppScope
 import atrium.core.state.Store
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import web.storage.localStorage
 import kotlin.js.Date
 
-/** The user's composer preferences: the server-side settings (`ui.*`) as the shared [UserSettings] store has them. */
-data class ComposerPrefsState(
-    val loaded: Boolean = false,
-    /** `ui.ctrlEnterToSend`: Enter adds a line, Ctrl/⌘+Enter sends. */
-    val ctrlEnterToSend: Boolean = false,
-    /** `ui.models`: the user's default model(s) for new chats. */
-    val defaultModels: List<String> = emptyList(),
-)
-
-/**
- * Follows [UserSettings] (loaded at sign-in, changed at once by the settings dialog), so a change made in Settings
- * applies to an open composer without a reload.
- */
-object ComposerPrefs : Store<ComposerPrefsState>(ComposerPrefsState()) {
-    private var unsubscribe: (() -> Unit)? = null
-
-    fun start() {
-        unsubscribe?.invoke()
-        unsubscribe = UserSettings.subscribe(::follow)
-        follow(UserSettings.value)
-    }
-
-    private fun follow(settings: UserSettingsState) {
-        if (!settings.loaded) return
-        val ui = settings.ui
-        set(
-            ComposerPrefsState(
-                loaded = true,
-                ctrlEnterToSend = ui[UserSettings.CTRL_ENTER_TO_SEND].bool == true,
-                defaultModels = UserSettings.defaultModelsOf(ui),
-            ),
-        )
-    }
-
-    /** Save [ids] as the default models for new chats. */
-    suspend fun saveDefaultModels(ids: List<String>) = UserSettings.save(mapOf(UserSettings.MODELS to jsonOf(ids)))
-
-    fun reset() {
-        unsubscribe?.invoke()
-        unsubscribe = null
-        set(ComposerPrefsState())
-    }
-}
-
 /** Recently chosen models (this browser, per user). */
 object RecentModels : Store<List<String>>(emptyList()) {
-    private fun key(): String? = Session.user?.id?.let { "atrium.composer.recent.$it" }
+    private fun key(): String? = Auth.me?.id?.let { "atrium.composer.recent.$it" }
 
     fun load() {
         val k = key() ?: return set(emptyList())
@@ -92,31 +59,135 @@ open class CachedList<T>(
         try {
             val items = loader()
             set(State(items = items, loadedAt = Date.now()))
-        } catch (e: ApiError) {
-            update { it.copy(loading = false, error = e.detail) }
+        } catch (e: ApiProblem) {
+            update { it.copy(loading = false, error = e.text) }
         }
     }
 
     fun clear() = set(State())
 }
 
-object PromptCache : CachedList<PromptItem>(loader = { ComposerApi.prompts() })
+/** The prompts the user can insert with `/` (every page, live ones only). */
+object PromptCache : CachedList<Prompt>(loader = {
+    Paging.all { c -> Server.prompts.listPrompts(cursor = c, limit = 200, active = true) }.filter { it.active }
+})
 
-object FileCache : CachedList<atrium.core.api.FileItem>(loader = { ComposerApi.files() })
+/** The user's recent uploads, for `#`. */
+object FileCache : CachedList<File>(loader = { Server.files.listFiles(limit = 50).items })
 
-object ToolCache : CachedList<ToolItem>(maxAgeMs = 120_000.0, loader = { ComposerApi.tools() })
+/** The tools the user may turn on with the chosen model (`GET /tools?modelId=`), refreshed when the model changes. */
+object ToolCache : Store<ToolCache.State>(State()) {
+    data class State(
+        val modelId: String? = null,
+        val items: List<ToolCatalogEntry>? = null,
+        val loading: Boolean = false,
+        val error: String? = null,
+        val loadedAt: Double = 0.0,
+    )
 
-/** Upload progress of the composer's attachments, by local id (0..1), and whether the server is reading them. */
-data class UploadPhase(
-    val progress: Double = 0.0,
-    val processing: Boolean = false,
+    private var job: Job? = null
+
+    fun refresh(
+        modelId: String?,
+        force: Boolean = false,
+    ) {
+        val s = value
+        if (!force && s.modelId == modelId && s.items != null && Date.now() - s.loadedAt < 120_000.0) return
+        if (s.loading && s.modelId == modelId) return
+        job?.cancel()
+        set(s.copy(modelId = modelId, loading = true, error = null, items = if (s.modelId == modelId) s.items else null))
+        job =
+            AppScope.launch {
+                try {
+                    val items = Server.tools.listTools(modelId = modelId).items
+                    set(State(modelId, items, loadedAt = Date.now()))
+                } catch (e: ApiProblem) {
+                    update { it.copy(loading = false, error = e.text) }
+                }
+            }
+    }
+
+    fun clear() {
+        job?.cancel()
+        set(State())
+    }
+}
+
+/** Where the server is with reading an attached document (files.md: `pending` → `processing` → `ready`/`failed`). */
+data class Reading(
+    val status: FileStatus,
+    val error: String? = null,
 )
 
-object UploadProgress : Store<Map<String, UploadPhase>>(emptyMap()) {
-    fun put(
-        localId: String,
-        phase: UploadPhase,
-    ) = update { it + (localId to phase) }
+/**
+ * The reading status of files attached in the composer, by file id: from the upload's answer, then `file.changed`
+ * (user topic), with a slow poll of `GET /files/{id}` as a fallback while the socket is down.
+ */
+object FileReading : Store<Map<String, Reading>>(emptyMap()) {
+    private val polls = mutableMapOf<String, Job>()
+    private var off: (() -> Unit)? = null
 
-    fun drop(localId: String) = update { it - localId }
+    fun start() {
+        off?.invoke()
+        off =
+            Realtime.on(RealtimeEvents.FileChanged) { data, _ ->
+                if (data.fileId in value) {
+                    val status = data.status?.let { FileStatus(it) } ?: return@on
+                    put(data.fileId, Reading(status, errorText(data.error)))
+                }
+            }
+    }
+
+    /** Track [fileId], which the upload answered with [status]. */
+    fun track(
+        fileId: String,
+        status: FileStatus,
+        error: String? = null,
+    ) {
+        put(fileId, Reading(status, error))
+        if (!done(status) && fileId !in polls) {
+            polls[fileId] =
+                AppScope.launch {
+                    var wait = 1500L
+                    while (value[fileId]?.let { !done(it.status) } == true) {
+                        delay(wait)
+                        wait = (wait * 2).coerceAtMost(8000)
+                        try {
+                            val f = Server.files.getFile(fileId)
+                            put(fileId, Reading(f.status, f.error?.message))
+                        } catch (e: ApiProblem) {
+                            if (e.isNotFound) put(fileId, Reading(FileStatus.Failed, e.text))
+                        }
+                    }
+                    polls.remove(fileId)
+                }
+        }
+    }
+
+    private fun put(
+        id: String,
+        r: Reading,
+    ) = update { it + (id to r) }
+
+    fun forget(fileId: String) {
+        polls.remove(fileId)?.cancel()
+        update { it - fileId }
+    }
+
+    fun clear() {
+        off?.invoke()
+        off = null
+        polls.values.forEach { it.cancel() }
+        polls.clear()
+        set(emptyMap())
+    }
+
+    fun done(status: FileStatus): Boolean = status == FileStatus.Ready || status == FileStatus.Failed
+
+    private fun errorText(e: kotlinx.serialization.json.JsonElement?): String? =
+        when (e) {
+            is JsonPrimitive -> e.contentOrNull
+            is JsonObject -> (e["message"] as? JsonPrimitive)?.contentOrNull
+            else -> null
+        }
 }

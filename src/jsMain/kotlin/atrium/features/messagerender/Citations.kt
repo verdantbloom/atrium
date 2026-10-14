@@ -1,114 +1,80 @@
 package atrium.features.messagerender
 
-import atrium.core.api.arr
-import atrium.core.api.bool
-import atrium.core.api.double
-import atrium.core.api.obj
-import atrium.core.api.str
-import atrium.core.api.strOrNumber
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
+import atrium.core.server.Citation
 
 /** What kind of thing a source is (picks the icon and the label in the sources panel). */
 enum class SourceKind {
     File,
     Knowledge,
     Web,
+    Note,
     Tool,
+    Memory,
     Other,
 }
 
-/** One retrieved passage of a source. */
+/** One passage of a source the model was given. */
 data class SourcePassage(
     val text: String,
-    /** Relevance as the server reports it (`distances[i]`), when it is a number. */
+    /** Relevance 0–1 after reranking, when known. */
     val score: Double?,
+    val page: Int?,
+    /** Heading path or section ("Results > Q3"). */
+    val location: String?,
 )
 
 /** A numbered source: what the inline `[n]` markers of the reply point at. */
 data class CitedSource(
     val n: Int,
-    val key: String,
     val title: String,
     /** An http(s) link to the original, when there is one. */
     val url: String?,
     val kind: SourceKind,
     val passages: List<SourcePassage>,
+    /** The stored file, for files and knowledge chunks (a link to its content). */
+    val fileId: String?,
 )
 
 /**
- * Turns `message.sources` (`[{source: {...}, document: [...], metadata: [...], distances?: [...]}]`) into numbered
- * sources.
- *
- * The numbering follows the server's RAG context: every document gets `<source id="n">`, where `n` numbers the distinct
- * `metadata.source` (else `source.id`) values in order of appearance. The model cites with those numbers, so `[2]` in
- * the reply means the second distinct key. Sources without documents (rare) are appended after the numbered ones.
+ * The reply's `citations` (streaming.md §5.4): every source given to the model has a number (`index`, 1-based, in
+ * the order sources entered the context); the model cites with `[n]`. Markers without a matching citation stay text.
  */
 object Citations {
-    fun of(sources: JsonArray?): List<CitedSource> {
-        val groups = LinkedHashMap<String, Group>()
-        val extra = mutableListOf<Group>()
-        for (element in sources.orEmpty()) {
-            val entry = element.obj ?: continue
-            val src = entry["source"].obj ?: JsonObject(emptyMap())
-            val documents = entry["document"].arr.orEmpty()
-            val metadatas = entry["metadata"].arr.orEmpty()
-            val distances = entry["distances"].arr.orEmpty()
-            val toolResult = entry["tool_result"].bool == true
-            if (documents.isEmpty()) {
-                val key = truthy(src["id"]) ?: src["url"].str ?: src["name"].str ?: continue
-                extra += Group(key, src, null, toolResult)
-                continue
+    fun of(citations: List<Citation>): List<CitedSource> =
+        citations
+            .sortedBy { it.index }
+            .distinctBy { it.index }
+            .map { c ->
+                val url = c.url?.takeIf { isWebLink(it) } ?: c.sourceId.takeIf { c.sourceType == "web" && isWebLink(it) }
+                CitedSource(
+                    n = c.index,
+                    title = c.title.ifBlank { url?.let { host(it) } ?: "Source ${c.index}" },
+                    url = url,
+                    kind = kindOf(c.sourceType),
+                    passages = c.snippets.map { SourcePassage(it.text, it.score, it.page, it.location) },
+                    fileId = c.fileId,
+                )
             }
-            for (i in documents.indices) {
-                val meta = metadatas.getOrNull(i).obj ?: JsonObject(emptyMap())
-                val key = truthy(meta["source"]) ?: truthy(src["id"]) ?: "N/A"
-                val group = groups.getOrPut(key) { Group(key, src, meta, toolResult) }
-                group.passages += SourcePassage(documents[i].str ?: documents[i].toString(), distances.getOrNull(i).double)
-            }
+
+    fun kindOf(sourceType: String): SourceKind =
+        when (sourceType) {
+            "file" -> SourceKind.File
+            "knowledge" -> SourceKind.Knowledge
+            "web" -> SourceKind.Web
+            "note" -> SourceKind.Note
+            "tool" -> SourceKind.Tool
+            "memory" -> SourceKind.Memory
+            else -> SourceKind.Other
         }
-        val numbered = groups.values.toList()
-        val tail = extra.filter { e -> numbered.none { it.key == e.key } }.distinctBy { it.key }
-        return (numbered + tail).mapIndexed { i, g -> g.toSource(i + 1) }
-    }
 
-    private class Group(
-        val key: String,
-        val src: JsonObject,
-        val meta: JsonObject?,
-        val toolResult: Boolean,
-    ) {
-        val passages = mutableListOf<SourcePassage>()
-
-        fun toSource(n: Int): CitedSource {
-            val m = meta ?: JsonObject(emptyMap())
-            val url =
-                listOf(m["link"].str, m["url"].str, m["source"].str, src["url"].str, key)
-                    .firstOrNull { it != null && isWebLink(it) }
-            val title =
-                listOf(m["title"].str, m["name"].str, src["name"].str, url, key)
-                    .firstOrNull { !it.isNullOrBlank() && it != "N/A" } ?: "Source $n"
-            val kind =
-                when {
-                    toolResult -> SourceKind.Tool
-                    src["type"].str == "file" -> SourceKind.File
-                    src["type"].str == "collection" -> SourceKind.Knowledge
-                    src["type"].str == "web_search" || url != null -> SourceKind.Web
-                    m["file_id"] != null -> SourceKind.File
-                    else -> SourceKind.Other
-                }
-            return CitedSource(n, key, title, url, kind, passages.toList())
-        }
-    }
-
-    /** Python truthiness of a JSON scalar, as the key: non-empty strings and non-zero numbers. */
-    private fun truthy(e: JsonElement?): String? {
-        val p = e as? JsonPrimitive ?: return null
-        val s = p.strOrNumber ?: return null
-        if (s.isEmpty() || (!p.isString && (s == "0" || s == "0.0" || s == "false"))) return null
-        return s
+    /**
+     * The titles by number for the markdown renderer: `titles[n - 1]` is source n's title; numbers without a source
+     * are null (their markers stay plain text).
+     */
+    fun titlesByNumber(sources: List<CitedSource>): List<String?> {
+        val max = sources.maxOfOrNull { it.n } ?: return emptyList()
+        val byN = sources.associateBy { it.n }
+        return (1..max).map { byN[it]?.title }
     }
 
     fun isWebLink(s: String): Boolean = s.startsWith("https://") || s.startsWith("http://")

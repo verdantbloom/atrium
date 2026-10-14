@@ -7,17 +7,26 @@ import atrium.app.Shortcut
 import atrium.app.SidebarEntry
 import atrium.app.SidebarSection
 import atrium.app.TopBarItem
+import atrium.core.conversation.ConversationStore
 import atrium.core.nav.Nav
-import atrium.core.seams.ChatStore
+import atrium.core.server.ApiProblem
+import atrium.core.server.Me
+import atrium.core.server.Server
+import atrium.core.server.Suggestion
+import atrium.core.state.AppScope
+import atrium.core.state.Store
 import atrium.core.ui.IconName
+import kotlinx.coroutines.launch
 
 /**
- * Feature `chat-thread`: the chat page (new chat, `/c/<id>`), sending and streaming replies, stop, regenerate,
- * edit as a new branch, sibling versions, copy, delete, titles/tags/follow-ups, temporary chats. Implements the
- * `ChatStore` seam with [ThreadStore].
+ * Feature `chat-thread`: the chat page (new chat, `/c/<id>`) on Atrium API v1: sending and streaming replies over the
+ * run stream, stop, regenerate, continue, versions (branches), edit as a new version or in place, delete, copy,
+ * follow-ups, several models side by side, tool confirmations, resuming after a reload and following replies written
+ * in other tabs, temporary chats. Implements the `ConversationStore` seam with [ThreadStore].
  */
 object ChatThreadFeature : Feature {
     override val id = "chat-thread"
+    override val usesServerApi = true
 
     override val routes =
         listOf(
@@ -52,7 +61,7 @@ object ChatThreadFeature : Feature {
                 { Nav.go("/?temporary=1") },
                 IconName.Clock,
                 keywords = listOf("incognito", "private", "unsaved"),
-                visible = { it.can("chat", "temporary") },
+                permission = "chat.temporary",
             ),
         )
 
@@ -61,5 +70,26 @@ object ChatThreadFeature : Feature {
             TopBarItem("chat-thread.temporary", TemporaryToggle, showOn = { it.path == "/" }, order = 10),
         )
 
-    override val chatStore: (() -> ChatStore) = { ThreadStore.instance }
+    override val conversationStore: (() -> ConversationStore) = { ThreadStore.instance }
+
+    override fun onSignedIn(me: Me) {
+        ServerSuggestions.load()
+    }
+
+    override fun onSignedOut() {
+        ServerSuggestions.set(emptyList())
+    }
+}
+
+/** The server's suggestions for a new chat (`GET /suggestions`); a model's own suggestions replace them. */
+object ServerSuggestions : Store<List<Suggestion>>(emptyList()) {
+    fun load() {
+        AppScope.launch {
+            try {
+                set(Server.adminSettings.listSuggestions().items)
+            } catch (_: ApiProblem) {
+                set(emptyList())
+            }
+        }
+    }
 }

@@ -19,6 +19,7 @@ import atrium.features.promptstools.PromptsToolsFeature
 import atrium.features.settingsaccount.SettingsAccountFeature
 import atrium.features.share.ShareFeature
 import atrium.features.sidebar.SidebarFeature
+import atrium.features.skills.SkillsFeature
 import atrium.features.workspacemodels.WorkspaceModelsFeature
 
 /**
@@ -40,6 +41,7 @@ object Registry {
             NotesFeature,
             WorkspaceModelsFeature,
             PromptsToolsFeature,
+            SkillsFeature,
             MemoriesVoiceFeature,
             ImagesFeature,
             AdminUsersGroupsFeature,

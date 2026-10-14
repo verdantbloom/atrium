@@ -147,7 +147,7 @@ try {
     await page.click('[data-testid="composer-send"]');
     const req = await nextAudio(sent, 'speech', since, 40000);
     await waitFor(async () => (await page.$$('[data-testid="message-assistant"]')).length === 2, { what: 'the second reply' });
-    const second = await page.$$eval('[data-testid="message-assistant"] [data-testid="message-text"]', (els) => els[1].textContent);
+    const second = await page.$$eval('[data-testid="message-assistant"] [data-testid="message-render"]', (els) => els[1].textContent);
     if (!second.startsWith(req.body.text.slice(0, 10))) throw new Error(`auto-read ${req.body.text} vs ${second}`);
     await waitFor(async () => (await readState(page, 1)) !== 'idle', { what: 'reading the new reply' });
     await readClick(page, 'read-aloud-stop', 1);

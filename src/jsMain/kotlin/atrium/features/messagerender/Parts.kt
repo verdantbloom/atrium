@@ -2,13 +2,14 @@ package atrium.features.messagerender
 
 import atrium.core.i18n.t
 import atrium.core.js.browser
+import atrium.core.server.FileRef
+import atrium.core.server.ToolCallStatus
 import atrium.core.ui.Icon
 import atrium.core.ui.IconName
 import atrium.core.ui.Modal
 import atrium.core.ui.cx
 import atrium.core.ui.id
 import kotlinx.coroutines.delay
-import kotlinx.serialization.json.JsonArray
 import react.FC
 import react.Props
 import react.PropsWithChildren
@@ -37,6 +38,9 @@ external interface DisclosureProps : PropsWithChildren {
     var defaultOpen: Boolean?
     var testId: String
     var meta: String?
+
+    /** `data-state` (defaults to running / the tone / done). */
+    var state: String?
 }
 
 /** A header button that shows or hides its body (`aria-expanded`), used for every collapsible block. */
@@ -47,7 +51,7 @@ private val Disclosure =
         div {
             className = cx("message-render-block", "message-render-${props.kind}", props.tone?.let { "message-render-block--$it" })
             asDynamic()["data-testid"] = props.testId
-            asDynamic()["data-state"] = if (props.busy == true) "running" else props.tone ?: "done"
+            asDynamic()["data-state"] = props.state ?: if (props.busy == true) "running" else props.tone ?: "done"
             button {
                 type = "button".unsafeCast<ButtonType>()
                 className = cx("message-render-block-head")
@@ -107,33 +111,37 @@ fun fenced(
 
 external interface ReasoningProps : Props {
     var block: Block.Reasoning
+
+    /** The reply is still streaming. */
+    var active: Boolean
 }
 
-fun reasoningLabel(block: Block.Reasoning): String =
-    when {
+fun reasoningLabel(block: Block.Reasoning): String {
+    val s = block.seconds
+    return when {
         !block.done -> {
             t("message-render.reasoning.active", "Thinking…")
         }
 
-        block.seconds == null -> {
+        s == null -> {
             t("message-render.reasoning.done", "Thought it through")
         }
 
-        block.seconds < 1 -> {
+        s < 1 -> {
             t("message-render.reasoning.instant", "Thought for under a second")
         }
 
-        block.seconds == 1L -> {
+        s == 1L -> {
             t("message-render.reasoning.one", "Thought for 1 second")
         }
 
-        block.seconds < 60 -> {
-            t("message-render.reasoning.seconds", "Thought for {n} seconds", "n" to block.seconds)
+        s < 60 -> {
+            t("message-render.reasoning.seconds", "Thought for {n} seconds", "n" to s)
         }
 
         else -> {
-            val minutes = block.seconds / 60
-            val rest = block.seconds % 60
+            val minutes = s / 60
+            val rest = s % 60
             if (rest == 0L) {
                 t("message-render.reasoning.minutes", "Thought for {m} min", "m" to minutes)
             } else {
@@ -141,25 +149,38 @@ fun reasoningLabel(block: Block.Reasoning): String =
             }
         }
     }
+}
 
 val ReasoningBlock =
     FC<ReasoningProps>("ReasoningBlock") { props ->
-        val b = props.block
+        // A reply that stopped while thinking has no duration: it is not thinking any more.
+        val b = if (!props.active && !props.block.done) props.block.copy(done = true) else props.block
         Disclosure {
             kind = "reasoning"
             icon = IconName.Spark
             label = reasoningLabel(b)
             busy = !b.done
             testId = "mr-reasoning"
-            if (b.text.isBlank()) {
-                p {
-                    className = cx("message-render-muted")
-                    +t("message-render.reasoning.empty", "No thoughts were shared.")
+            when {
+                b.text.isBlank() && b.redacted -> {
+                    p {
+                        className = cx("message-render-muted")
+                        +t("message-render.reasoning.redacted", "The model keeps its thoughts private.")
+                    }
                 }
-            } else {
-                MarkdownView {
-                    source = b.text
-                    caret = !b.done
+
+                b.text.isBlank() -> {
+                    p {
+                        className = cx("message-render-muted")
+                        +t("message-render.reasoning.empty", "No thoughts were shared.")
+                    }
+                }
+
+                else -> {
+                    MarkdownView {
+                        source = b.text
+                        caret = !b.done
+                    }
                 }
             }
         }
@@ -170,57 +191,133 @@ val ReasoningBlock =
 external interface ToolCallProps : Props {
     var block: Block.ToolCall
 
-    /** The reply is still streaming (a call without a result is running, not stopped). */
+    /** The reply is still streaming (a running call is running, not stopped). */
     var active: Boolean
 }
+
+/** The header of a tool call and its tone (`error`, `waiting`, or null). */
+fun toolCallLabel(
+    b: Block.ToolCall,
+    active: Boolean,
+): Pair<String, String?> =
+    when (b.status) {
+        ToolCallStatus.PendingApproval -> {
+            t("message-render.tool.pending", "{name} is waiting for your approval", "name" to b.name) to "waiting"
+        }
+
+        ToolCallStatus.Running -> {
+            if (active) {
+                t("message-render.tool.running", "Running {name}…", "name" to b.name) to null
+            } else {
+                t("message-render.tool.stopped", "{name} did not finish", "name" to b.name) to "waiting"
+            }
+        }
+
+        ToolCallStatus.Succeeded -> {
+            if (b.failed) {
+                t("message-render.tool.failed", "{name} failed", "name" to b.name) to "error"
+            } else {
+                t("message-render.tool.done", "Used {name}", "name" to b.name) to null
+            }
+        }
+
+        ToolCallStatus.Failed -> {
+            t("message-render.tool.failed", "{name} failed", "name" to b.name) to "error"
+        }
+
+        ToolCallStatus.Denied -> {
+            t("message-render.tool.denied", "{name} was declined", "name" to b.name) to "waiting"
+        }
+
+        ToolCallStatus.Expired -> {
+            t("message-render.tool.expired", "{name} was not approved in time", "name" to b.name) to "waiting"
+        }
+
+        ToolCallStatus.Cancelled -> {
+            t("message-render.tool.cancelled", "{name} was stopped", "name" to b.name) to "waiting"
+        }
+
+        else -> {
+            b.name to null
+        }
+    }
 
 val ToolCallBlock =
     FC<ToolCallProps>("ToolCallBlock") { props ->
         val b = props.block
-        val result = b.result
-        val pending = b.status == "pending" || b.status == "queued"
-        val running = result == null && props.active && !pending
-        val (labelText, tone) =
-            when {
-                result?.failed == true -> t("message-render.tool.failed", "{name} failed", "name" to b.name) to "error"
-                result != null -> t("message-render.tool.done", "Used {name}", "name" to b.name) to null
-                pending -> t("message-render.tool.pending", "{name} is waiting for approval", "name" to b.name) to "waiting"
-                running -> t("message-render.tool.running", "Running {name}…", "name" to b.name) to null
-                else -> t("message-render.tool.stopped", "{name} did not finish", "name" to b.name) to "waiting"
-            }
+        val (labelText, tone) = toolCallLabel(b, props.active)
+        val running = props.active && b.status == ToolCallStatus.Running
         Disclosure {
             kind = "tool"
-            icon = if (result?.failed == true) IconName.Alert else IconName.Plug
+            icon = if (tone == "error") IconName.Alert else IconName.Plug
             label = labelText
             busy = running
             this.tone = tone
             testId = "mr-tool"
+            state = b.status.value
             div {
                 className = cx("message-render-section-label")
                 +t("message-render.tool.input", "Input")
             }
             val args = b.arguments.ifBlank { "{}" }
             MarkdownView { source = fenced(Blocks.prettyJson(args), if (Blocks.isJson(args)) "json" else "") }
-            if (result != null) {
+            val text = b.resultText
+            if (text != null || b.resultFiles.isNotEmpty()) {
                 div {
                     className = cx("message-render-section-label")
                     +t("message-render.tool.result", "Result")
                 }
-                if (result.text.isNotEmpty()) {
-                    MarkdownView { source = fenced(Blocks.prettyJson(result.text), if (Blocks.isJson(result.text)) "json" else "") }
+                if (!text.isNullOrEmpty()) {
+                    MarkdownView { source = fenced(Blocks.prettyJson(text), if (Blocks.isJson(text)) "json" else "") }
                 }
-                for ((i, url) in result.images.mapNotNull(::safeImageUrl).withIndex()) {
-                    img {
-                        key = react.Key("tool-img-$i")
-                        className = cx("message-render-image")
-                        src = url
-                        alt = t("message-render.tool.image", "Image from {name}", "name" to b.name)
-                    }
+                FileRefs {
+                    files = b.resultFiles
+                    alt = t("message-render.tool.image", "Image from {name}", "name" to b.name)
                 }
-                if (result.text.isEmpty() && result.images.isEmpty()) {
+                if (text.isNullOrEmpty() && b.resultFiles.isEmpty()) {
                     p {
                         className = cx("message-render-muted")
                         +t("message-render.tool.no-output", "No output.")
+                    }
+                }
+                if (b.truncated) {
+                    p {
+                        className = cx("message-render-muted")
+                        +t("message-render.tool.cut", "The result was cut before it went to the model.")
+                    }
+                }
+            }
+        }
+    }
+
+private external interface FileRefsProps : Props {
+    var files: List<FileRef>
+    var alt: String
+}
+
+/** Files a tool or a code run made: images inline, other files as download chips. */
+private val FileRefs =
+    FC<FileRefsProps>("MessageFileRefs") { props ->
+        for ((i, f) in props.files.withIndex()) {
+            val url = ownFileUrl(f.contentUrl) ?: continue
+            if (f.mediaType.startsWith("image/") && f.mediaType != "image/svg+xml") {
+                img {
+                    key = react.Key("f$i")
+                    className = cx("message-render-image")
+                    src = url
+                    alt = "${props.alt} ${i + 1}"
+                    asDynamic().loading = "lazy"
+                }
+            } else {
+                a {
+                    key = react.Key("f$i")
+                    className = cx("ui-chip", "ui-chip--sm", "message-render-file")
+                    href = url
+                    asDynamic().download = f.name
+                    Icon { name = IconName.Download }
+                    span {
+                        className = cx("truncate")
+                        +f.name
                     }
                 }
             }
@@ -231,64 +328,69 @@ val ToolCallBlock =
 
 external interface CodeRunProps : Props {
     var block: Block.CodeRun
+    var active: Boolean
 }
 
 val CodeRunBlock =
     FC<CodeRunProps>("CodeRunBlock") { props ->
         val b = props.block
-        val out = b.output
-        val failed = out != null && out.stderr.isNotBlank() && out.stdout.isBlank() && out.result.isBlank()
+        val running = b.running && props.active
+        val lang = b.lang
         Disclosure {
             kind = "run"
-            icon = if (failed) IconName.Alert else IconName.Terminal
+            icon = if (b.failed) IconName.Alert else IconName.Terminal
             label =
-                (
-                    if (b.done) {
-                        t("message-render.run.done", "Ran {lang} code", "lang" to b.lang)
-                    } else {
-                        t("message-render.run.active", "Running {lang} code…", "lang" to b.lang)
-                    }
-                )
-            busy = !b.done
-            tone = if (failed) "error" else null
+                when {
+                    running -> t("message-render.run.active", "Running {lang} code…", "lang" to lang)
+                    b.status == "timeout" -> t("message-render.run.timed-out", "{lang} code ran too long", "lang" to lang)
+                    b.failed -> t("message-render.run.failed", "{lang} code failed", "lang" to lang)
+                    b.running -> t("message-render.run.stopped", "{lang} code did not finish", "lang" to lang)
+                    else -> t("message-render.run.done", "Ran {lang} code", "lang" to lang)
+                }
+            busy = running
+            tone = if (b.failed) "error" else null
             defaultOpen = true
             testId = "mr-run"
-            meta = b.seconds?.takeIf { it > 0 }?.let { t("message-render.run.seconds", "{n} s", "n" to it) }
-            MarkdownView { source = fenced(b.code, b.lang) }
-            if (out != null) {
+            state = b.status
+            meta =
+                listOfNotNull(
+                    t("message-render.run.browser", "in your browser").takeIf { b.executedBy == "browser" },
+                    b.seconds?.takeIf { it > 0 }?.let { seconds(it) },
+                ).joinToString(" · ").ifEmpty { null }
+            MarkdownView { source = fenced(b.code, lang) }
+            val result = b.result
+            val hasOutput = b.stdout.isNotEmpty() || b.stderr.isNotEmpty() || !result.isNullOrEmpty() || b.files.isNotEmpty()
+            if (hasOutput) {
                 div {
                     className = cx("message-render-section-label")
                     +t("message-render.run.output", "Output")
                 }
-                if (out.stdout.isNotEmpty()) OutputText { text = out.stdout }
-                if (out.result.isNotEmpty()) OutputText { text = out.result }
-                if (out.stderr.isNotEmpty()) {
+                if (b.stdout.isNotEmpty()) OutputText { text = b.stdout }
+                if (!result.isNullOrEmpty()) OutputText { text = result }
+                if (b.stderr.isNotEmpty()) {
                     OutputText {
-                        text = out.stderr
+                        text = b.stderr
                         error = true
                     }
                 }
-                for ((i, url) in out.images.mapNotNull(::safeImageUrl).withIndex()) {
-                    img {
-                        key = react.Key("run-img-$i")
-                        className = cx("message-render-image")
-                        src = url
-                        alt = t("message-render.run.image", "Output image {n}", "n" to i + 1)
-                    }
+                FileRefs {
+                    files = b.files
+                    alt = t("message-render.run.images", "Output image")
                 }
-                if (out.stdout.isEmpty() && out.result.isEmpty() && out.stderr.isEmpty() && out.images.isEmpty()) {
-                    p {
-                        className = cx("message-render-muted")
-                        +t("message-render.run.no-output", "No output.")
-                    }
-                }
-            } else if (b.done) {
+            } else if (!running) {
                 p {
                     className = cx("message-render-muted")
                     +t("message-render.run.no-output", "No output.")
                 }
             }
         }
+    }
+
+private fun seconds(s: Double): String =
+    if (s < 10) {
+        t("message-render.run.seconds", "{n} s", "n" to ((s * 10).toLong() / 10.0))
+    } else {
+        t("message-render.run.seconds", "{n} s", "n" to s.toLong())
     }
 
 private external interface OutputTextProps : Props {
@@ -309,7 +411,7 @@ private val OutputText =
 // ---- status lines ----
 
 external interface StatusLinesProps : Props {
-    var history: JsonArray?
+    var lines: List<StatusLine>
 
     /** The reply is still streaming (an unfinished step shows a spinner). */
     var active: Boolean
@@ -317,7 +419,7 @@ external interface StatusLinesProps : Props {
 
 val StatusLines =
     FC<StatusLinesProps>("StatusLines") { props ->
-        val steps = Status.steps(props.history)
+        val steps = props.lines
         val (open, setOpen) = useState(false)
         val listId = ("mrs" + useId()).replace(":", "")
         if (steps.isEmpty()) return@FC
@@ -328,11 +430,12 @@ val StatusLines =
             className = cx("message-render-status", "message-render-status--error".takeIf { last.error })
             asDynamic()["data-testid"] = "mr-status"
             asDynamic()["data-state"] = if (running) "running" else "done"
+            asDynamic()["data-kind"] = last.kind
             val inner: react.ChildrenBuilder.() -> Unit = {
                 if (running) {
                     BusyMark {}
                 } else {
-                    Icon { name = if (last.error) IconName.Alert else statusIcon(last.action) }
+                    Icon { name = if (last.error) IconName.Alert else statusIcon(last.kind) }
                 }
                 span {
                     className = cx("message-render-status-text", "message-render-shimmer".takeIf { running })
@@ -365,7 +468,7 @@ val StatusLines =
                     className = cx("message-render-status-list")
                     for ((i, step) in steps.withIndex()) {
                         li {
-                            key = react.Key("s$i")
+                            key = react.Key(step.id.ifEmpty { "s$i" })
                             span {
                                 className = cx("message-render-status-step", "message-render-status-step--error".takeIf { step.error })
                                 +step.text
@@ -392,10 +495,15 @@ val StatusLines =
         }
     }
 
-private fun statusIcon(action: String?): IconName =
-    when (action) {
-        "web_search", "web_search_queries_generated" -> IconName.Globe
-        "knowledge_search", "queries_generated", "sources_retrieved" -> IconName.Book
+private fun statusIcon(kind: String): IconName =
+    when (kind) {
+        "web_search", "page_fetch" -> IconName.Globe
+        "knowledge_search", "query_generation", "file_reading" -> IconName.Book
+        "memory" -> IconName.Memory
+        "tool", "skill" -> IconName.Plug
+        "image" -> IconName.Image
+        "code" -> IconName.Terminal
+        "waiting_input" -> IconName.Clock
         else -> IconName.Check
     }
 
@@ -434,10 +542,12 @@ private val ExternalLink =
 
 private fun sourceIcon(kind: SourceKind): IconName =
     when (kind) {
-        SourceKind.File -> IconName.Note
+        SourceKind.File -> IconName.Clip
         SourceKind.Knowledge -> IconName.Book
         SourceKind.Web -> IconName.Globe
+        SourceKind.Note -> IconName.Note
         SourceKind.Tool -> IconName.Plug
+        SourceKind.Memory -> IconName.Memory
         SourceKind.Other -> IconName.Link
     }
 
@@ -446,7 +556,9 @@ private fun kindLabel(kind: SourceKind): String =
         SourceKind.File -> t("message-render.source.file", "File")
         SourceKind.Knowledge -> t("message-render.source.knowledge", "Knowledge")
         SourceKind.Web -> t("message-render.source.web", "Web")
+        SourceKind.Note -> t("message-render.source.note", "Note")
         SourceKind.Tool -> t("message-render.source.tool", "Tool")
+        SourceKind.Memory -> t("message-render.source.memory", "Memory")
         SourceKind.Other -> t("message-render.source.other", "Source")
     }
 
@@ -580,6 +692,20 @@ val SourcesPanel =
                                     text = Citations.host(url) ?: url
                                 }
                             }
+                            val fileId = s.fileId
+                            if (url == null && fileId != null) {
+                                a {
+                                    className = cx("message-render-link")
+                                    href = "/api/v1/files/${encodeURIComponent(fileId)}/content?disposition=inline"
+                                    asDynamic().target = "_blank"
+                                    rel = "noopener noreferrer"
+                                    span { +t("message-render.source.open", "Open file") }
+                                    Icon {
+                                        name = IconName.External
+                                        size = 12
+                                    }
+                                }
+                            }
                         }
                         for ((i, passage) in s.passages.withIndex()) {
                             Passage {
@@ -624,6 +750,17 @@ private val Passage =
             }
             div {
                 className = cx("message-render-passage-foot")
+                val where =
+                    listOfNotNull(
+                        props.passage.page?.let { t("message-render.source.page", "page {n}", "n" to it) },
+                        props.passage.location?.takeIf { it.isNotBlank() },
+                    )
+                if (where.isNotEmpty()) {
+                    span {
+                        className = cx("message-render-muted")
+                        +where.joinToString(" · ")
+                    }
+                }
                 props.passage.score?.let { score ->
                     span {
                         className = cx("message-render-muted")
@@ -642,3 +779,5 @@ private val Passage =
             }
         }
     }
+
+private external fun encodeURIComponent(s: String): String

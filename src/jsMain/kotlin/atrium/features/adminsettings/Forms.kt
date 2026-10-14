@@ -1,7 +1,9 @@
 package atrium.features.adminsettings
 
-import atrium.core.api.ApiError
 import atrium.core.i18n.t
+import atrium.core.realtime.Realtime
+import atrium.core.realtime.RealtimeEvents
+import atrium.core.server.ApiProblem
 import atrium.core.state.AppScope
 import atrium.core.state.Store
 import atrium.core.ui.ToastKind
@@ -18,12 +20,14 @@ import react.useState
 data class FormState(
     val original: JsonObject? = null,
     val draft: JsonObject? = null,
-    val loadError: ApiError? = null,
+    val loadError: ApiProblem? = null,
     val saving: Boolean = false,
     val errors: FieldErrors = emptyMap(),
     val formError: String? = null,
     /** A note shown after the last save (e.g. a setting the server turned back off). */
     val savedNote: String? = null,
+    /** Someone saved this section elsewhere while it had unsaved edits here (`settings.changed`, or a `412`). */
+    val stale: Boolean = false,
 )
 
 /** Forms with unsaved changes, by form id (the page asks before leaving a section with changes). */
@@ -45,6 +49,8 @@ class ConfigForm(
     val rules: List<NumberRule>,
     val lists: ListRules,
     val reload: () -> Unit,
+    /** The settings section this form edits (`general`, `web-search`), or null for other config objects. */
+    val section: String? = null,
 ) {
     val draft: JsonObject? get() = state.draft
     val loaded: Boolean get() = state.draft != null
@@ -55,6 +61,19 @@ class ConfigForm(
     fun flag(p: Path): Boolean = state.draft?.flag(p) == true
 
     fun error(p: Path): String? = state.errors[pathKey(p)]
+
+    /** Fields the server environment pins (rule S3): shown, not editable. */
+    val lockedFields: Set<String>
+        get() {
+            // the server may name them with the section in front (`general.channelsEnabled`)
+            val prefix = section?.let { sectionCamel(it) + "." }
+            return state.original
+                ?.lockedFields()
+                .orEmpty()
+                .mapTo(LinkedHashSet()) { if (prefix != null) it.removePrefix(prefix) else it }
+        }
+
+    fun locked(p: Path): Boolean = lockedFields.locks(p)
 
     /** A stable DOM id for the field at [p] (`as-general-jwt_expires_in`). */
     fun fieldId(p: Path): String = "as-$id-" + pathKey(p).lowercase().replace('.', '-')
@@ -108,9 +127,32 @@ class ConfigForm(
                 val note = after(normalized, saved)
                 setState { FormState(original = saved, draft = saved, savedNote = note) }
                 toast(t("admin-settings.saved", "Settings saved"), ToastKind.Ok)
-            } catch (e: ApiError) {
-                setState { s -> s.copy(saving = false, formError = e.detail) }
+            } catch (e: ApiProblem) {
+                setState { s ->
+                    s.copy(
+                        saving = false,
+                        errors = e.fieldErrors(),
+                        formError = saveProblemText(e),
+                        stale =
+                            s.stale || e.code == ApiProblem.VERSION_MISMATCH,
+                    )
+                }
             }
+        }
+    }
+
+    /**
+     * Save a settings section ([section]): the merge patch from the stored values to the normalized draft, with the
+     * stored `version` as `If-Match`. Nothing changed: nothing is sent.
+     */
+    fun saveSection(
+        check: (JsonObject) -> FieldErrors = { emptyMap() },
+        after: (sent: JsonObject, saved: JsonObject) -> String? = { _, _ -> null },
+    ) {
+        val name = section ?: error("saveSection needs a section")
+        save(check, after) { normalized, original ->
+            val patch = mergePatch(original, normalized)
+            if (patch.isEmpty()) original else SettingsApi.patch(name, patch, original.sectionVersion())
         }
     }
 
@@ -118,6 +160,26 @@ class ConfigForm(
         val FIX_FIELDS = t("admin-settings.fix-fields", "Some fields need attention before saving.")
     }
 }
+
+/** What a failed save says above the save bar. */
+fun saveProblemText(e: ApiProblem): String =
+    when {
+        e.code == ApiProblem.VERSION_MISMATCH -> {
+            t("admin-settings.stale", "Someone else changed these settings since you opened them. Reload to see their changes.")
+        }
+
+        e.code == "settings.locked" -> {
+            t("admin-settings.locked-save", "Some of these settings are set by the server's environment and can't be changed here.")
+        }
+
+        e.code == ApiProblem.VALIDATION_FAILED && e.errors.isNotEmpty() -> {
+            ConfigForm.FIX_FIELDS
+        }
+
+        else -> {
+            e.text
+        }
+    }
 
 /**
  * Load a config object with [load] and edit it as a [ConfigForm]. [prepare] cleans what the server sends (e.g.
@@ -137,14 +199,62 @@ fun useConfigForm(
         try {
             val value = prepare(load())
             setState { FormState(original = value, draft = value) }
-        } catch (e: ApiError) {
+        } catch (e: ApiProblem) {
             setState { s -> s.copy(loadError = e) }
         }
     }
-    val form = ConfigForm(id, state, setState, rules, lists) { setReloadKey { it + 1 } }
+    val form = ConfigForm(id, state, setState, rules, lists, { setReloadKey { it + 1 } })
     useUnsavedMark(id, form.dirty)
     return form
 }
+
+/**
+ * Edit the settings section [section] (kebab-case, `web-search`) as a [ConfigForm]; save with
+ * [ConfigForm.saveSection]. When the section changes elsewhere (`settings.changed` on topic `admin`) the form
+ * reloads, unless it has unsaved edits: then it says so and the admin decides.
+ */
+fun useSectionForm(
+    id: String,
+    section: String,
+    rules: List<NumberRule> = emptyList(),
+    lists: ListRules = emptyMap(),
+    prepare: (JsonObject) -> JsonObject = { it },
+): ConfigForm {
+    val (state, setState) = useState(FormState())
+    val (reloadKey, setReloadKey) = useState(0)
+    useEffect(reloadKey) {
+        setState { s -> s.copy(loadError = null) }
+        try {
+            val value = prepare(SettingsApi.get(section))
+            setState { FormState(original = value, draft = value) }
+        } catch (e: ApiProblem) {
+            setState { s -> s.copy(loadError = e) }
+        }
+    }
+    val form = ConfigForm(id, state, setState, rules, lists, { setReloadKey { it + 1 } }, section)
+    val dirty = form.dirty
+    useEffect(section, dirty, state.original?.sectionVersion()) {
+        val camel = sectionCamel(section)
+        val off =
+            Realtime.on(RealtimeEvents.SettingsChanged) { data, _ ->
+                val mine = state.original?.sectionVersion() ?: 0
+                if (data.section == camel && data.version > mine) {
+                    if (dirty) setState { s -> s.copy(stale = true) } else setReloadKey { it + 1 }
+                }
+            }
+        try {
+            kotlinx.coroutines.awaitCancellation()
+        } finally {
+            off()
+        }
+    }
+    useUnsavedMark(id, dirty)
+    return form
+}
+
+/** `web-search` → `webSearch` (realtime events name sections in camelCase). */
+fun sectionCamel(kebab: String): String =
+    kebab.split('-').mapIndexed { i, w -> if (i == 0) w else w.replaceFirstChar { it.uppercase() } }.joinToString("")
 
 /** Keep [UnsavedForms] in step with a form's [dirty] flag (and clear it when the form goes away). */
 fun useUnsavedMark(

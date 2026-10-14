@@ -1,23 +1,20 @@
 package atrium.features.adminconnectionsmodels
 
-import atrium.core.api.ApiError
-import atrium.core.i18n.plural
 import atrium.core.i18n.t
+import atrium.core.server.ApiProblem
+import atrium.core.server.Model
 import atrium.core.state.AppScope
 import atrium.core.ui.Button
-import atrium.core.ui.ButtonSize
 import atrium.core.ui.ButtonVariant
-import atrium.core.ui.Icon
-import atrium.core.ui.IconButton
-import atrium.core.ui.IconName
 import atrium.core.ui.Modal
 import atrium.core.ui.Notice
 import atrium.core.ui.NoticeKind
+import atrium.core.ui.SelectField
+import atrium.core.ui.SelectOption
 import atrium.core.ui.TextArea
 import atrium.core.ui.TextField
 import atrium.core.ui.Toggle
 import atrium.core.ui.cx
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import react.FC
 import react.Props
@@ -26,44 +23,71 @@ import react.dom.html.ReactHTML.div
 import react.dom.html.ReactHTML.fieldset
 import react.dom.html.ReactHTML.form
 import react.dom.html.ReactHTML.legend
-import react.dom.html.ReactHTML.li
 import react.dom.html.ReactHTML.p
-import react.dom.html.ReactHTML.span
-import react.dom.html.ReactHTML.ul
-import react.useEffect
-import react.useEffectOnce
 import react.useState
 
 internal external interface ModelDialogProps : Props {
-    var model: AdminModel
+    var model: Model
+
+    /** The models settings' `defaultAccess` (`admins` or `everyone`). */
+    var defaultAccess: String
+
+    /** Store the change; throws an [ApiProblem] to show. */
     var onSave: suspend (ModelDraft) -> Unit
     var onClose: () -> Unit
 }
 
-/** Settings of one connection model: name, description, picker visibility, on/off and who may use it. */
+/**
+ * The settings of one base model (its override, rule 20): name, description, on/off, shown in the picker, tags, who
+ * can use it, the system prompt, generation parameters and capabilities. Fields never changed show the connection's
+ * values.
+ */
 internal val ModelDialog =
-    FC<ModelDialogProps>("AdminModelsDialog") { props ->
+    FC<ModelDialogProps>("AdminModelDialog") { props ->
         val m = props.model
         val (draft, setDraft) = useState { ModelDraft.of(m) }
+        val (errors, setErrors) = useState<Map<String, String>>(emptyMap())
         val (saving, setSaving) = useState(false)
-        val (error, setError) = useState<String?>(null)
+        val (saveError, setSaveError) = useState<String?>(null)
 
         fun save() {
+            val local = draft.errors()
+            setErrors(local)
+            if (local.isNotEmpty()) return
             setSaving(true)
-            setError(null)
+            setSaveError(null)
             AppScope.launch {
                 try {
                     props.onSave(draft)
-                } catch (e: Throwable) {
-                    setError(ConnectionsLogic.errorText(e))
+                } catch (e: ApiProblem) {
+                    setErrors(e.errors.associate { it.field.removePrefix("params.") to it.message })
+                    setSaveError(problemText(e))
                     setSaving(false)
                 }
             }
         }
+
+        fun num(
+            field: String,
+            label: String,
+            value: String,
+            hint: String? = null,
+            set: (String) -> ModelDraft,
+        ) = TextField.create {
+            this.label = label
+            this.value = value
+            inputId = "$P-model-$field"
+            this.hint = hint
+            autoComplete = "off"
+            asDynamic().inputMode = "decimal"
+            error = errors[field]
+            onChange = { v -> setDraft(set(v)) }
+        }
+
         Modal {
             open = true
-            title = t("$P.model.title", "Model settings")
             wide = true
+            title = t("$P.model.title", "Settings of {name}", "name" to m.name)
             testId = "$P-model-dialog"
             onClose = { if (!saving) props.onClose() }
             footer =
@@ -91,247 +115,140 @@ internal val ModelDialog =
                     save()
                 }
                 p {
-                    className = cx("$P-hint", "$P-model-id")
-                    +t("$P.model.from", "{id} · {source}", "id" to m.id, "source" to m.sourceLabel())
+                    className = cx("$P-hint")
+                    +listOfNotNull(
+                        m.id,
+                        m.connection?.let { t("$P.model.from", "from {c}", "c" to it.name) },
+                        m.upstreamId?.takeIf { it != m.id }?.let { t("$P.model.upstream", "upstream id {u}", "u" to it) },
+                    ).joinToString(" · ")
                 }
-                TextField {
-                    label = t("$P.model.name", "Name")
-                    value = draft.name
-                    inputId = "$P-model-name"
-                    autoFocus = true
-                    autoComplete = "off"
-                    placeholder = m.providerName
-                    hint = t("$P.model.name-hint", "What people see in the model picker. Empty: {name}.", "name" to m.providerName)
-                    onChange = { v -> setDraft { it.copy(name = v) } }
-                }
-                TextArea {
-                    label = t("$P.model.desc", "Description (optional)")
-                    value = draft.description
-                    inputId = "$P-model-desc"
-                    rows = 2
-                    onChange = { v -> setDraft { it.copy(description = v) } }
-                }
-                div {
-                    className = cx("$P-grid")
-                    div {
-                        className = cx("$P-field-switch")
-                        asDynamic()["data-testid"] = "$P-model-active"
-                        Toggle {
-                            label = t("$P.model.active", "Turned on")
-                            checked = draft.active
-                            onChange = { v -> setDraft { it.copy(active = v) } }
-                        }
-                        p {
-                            className = cx("$P-hint")
-                            +t("$P.model.active-hint", "Off: nobody can chat with it, admins included.")
-                        }
-                    }
-                    div {
-                        className = cx("$P-field-switch")
-                        asDynamic()["data-testid"] = "$P-model-visible"
-                        Toggle {
-                            label = t("$P.model.visible", "Shown in the model picker")
-                            checked = !draft.hidden
-                            onChange = { v -> setDraft { it.copy(hidden = !v) } }
-                        }
-                        p {
-                            className = cx("$P-hint")
-                            +t("$P.model.visible-hint", "Hidden models still answer in chats that already use them.")
-                        }
-                    }
-                }
-                AccessPicker {
-                    everyone = draft.everyone
-                    principals = draft.principals
-                    onEveryone = { v -> setDraft { it.copy(everyone = v) } }
-                    onPrincipals = { list -> setDraft { it.copy(principals = list) } }
-                }
-                error?.let {
+                saveError?.let {
                     Notice {
                         kind = NoticeKind.Error
                         +it
                     }
                 }
-            }
-        }
-    }
-
-internal external interface AccessPickerProps : Props {
-    var everyone: Boolean
-    var principals: List<Principal>
-    var onEveryone: (Boolean) -> Unit
-    var onPrincipals: (List<Principal>) -> Unit
-}
-
-/** "Who can use it": everyone signed in, or admins plus the listed groups and people. */
-internal val AccessPicker =
-    FC<AccessPickerProps>("AdminModelsAccess") { props ->
-        val (groups, setGroups) = useState<List<GroupRow>>(emptyList())
-        val (people, setPeople) = useState<Map<String, UserRow>>(emptyMap())
-        val (query, setQuery) = useState("")
-        val (hits, setHits) = useState<List<UserRow>>(emptyList())
-
-        useEffectOnce {
-            try {
-                setGroups(AdminModelsApi.groups())
-            } catch (_: ApiError) {
-                setGroups(emptyList())
-            }
-        }
-        val unknown = props.principals.filter { it.type == "user" && it.id !in people }.map { it.id }
-        useEffect(unknown.joinToString(",")) {
-            for (id in unknown) {
-                val u = runCatching { AdminModelsApi.userInfo(id) }.getOrNull() ?: UserRow(id, "Unknown person")
-                setPeople { it + (id to u) }
-            }
-        }
-        useEffect(query) {
-            if (query.isBlank()) {
-                setHits(emptyList())
-                return@useEffect
-            }
-            delay(250)
-            try {
-                val found = AdminModelsApi.searchUsers(query)
-                setHits(found)
-                setPeople { known -> known + found.associateBy { it.id } }
-            } catch (_: ApiError) {
-                setHits(emptyList())
-            }
-        }
-
-        val listed = props.principals.toSet()
-        val q = query.trim()
-        val candidates =
-            if (q.isEmpty()) {
-                emptyList()
-            } else {
-                groups.filter { it.name.contains(q, ignoreCase = true) }.map {
-                    Triple(
-                        Principal("group", it.id),
-                        it.name,
-                        plural(it.memberCount, "member", "members"),
-                    )
-                } +
-                    hits.map { Triple(Principal("user", it.id), it.name.ifBlank { it.email.ifBlank { it.id } }, it.email) }
-            }.filter { it.first !in listed }.take(8)
-
-        fieldset {
-            className = cx("$P-access")
-            legend {
-                className = cx("ui-field-label")
-                +t("$P.access.title", "Who can use it")
-            }
-            div {
-                className = cx("$P-field-switch")
-                asDynamic()["data-testid"] = "$P-access-everyone"
-                Toggle {
-                    label = t("$P.access.everyone", "Everyone signed in")
-                    checked = props.everyone
-                    onChange = props.onEveryone
+                TextField {
+                    label = t("$P.model.name", "Name")
+                    value = draft.name
+                    inputId = "$P-model-name"
+                    autoComplete = "off"
+                    error = errors["name"]
+                    onChange = { v -> setDraft(draft.copy(name = v)) }
                 }
-                p {
-                    className = cx("$P-hint")
-                    +(
-                        if (props.everyone) {
-                            t("$P.access.everyone-on", "Every user can pick this model.")
-                        } else {
-                            t("$P.access.everyone-off", "Only admins and the groups and people below can pick it.")
-                        }
-                    )
+                TextArea {
+                    label = t("$P.model.description", "Description")
+                    value = draft.description
+                    inputId = "$P-model-description"
+                    rows = 2
+                    error = errors["description"]
+                    onChange = { v -> setDraft(draft.copy(description = v)) }
                 }
-            }
-            if (!props.everyone) {
-                if (props.principals.isEmpty()) {
+                div {
+                    className = cx("$P-field-switch")
+                    Toggle {
+                        label = t("$P.model.enabled", "Turned on")
+                        checked = draft.enabled
+                        onChange = { v -> setDraft(draft.copy(enabled = v)) }
+                    }
                     p {
                         className = cx("$P-hint")
-                        +t("$P.access.nobody", "Nobody added yet.")
+                        +t("$P.model.enabled-hint", "Off: nobody can use it, admins included.")
                     }
-                } else {
-                    ul {
-                        className = cx("$P-access-list")
-                        asDynamic()["data-testid"] = "$P-access-list"
-                        for (pr in props.principals) {
-                            val group = if (pr.type == "group") groups.firstOrNull { it.id == pr.id } else null
-                            val person = if (pr.type == "user") people[pr.id] else null
-                            val display = group?.name ?: person?.name?.ifBlank { null } ?: pr.id
-                            li {
-                                key = react.Key("${pr.type}:${pr.id}")
-                                className = cx("$P-access-row")
-                                Icon { name = if (pr.type == "group") IconName.Users else IconName.User }
-                                span {
-                                    className = cx("$P-access-name", "truncate")
-                                    +display
-                                }
-                                span {
-                                    className = cx("$P-hint", "truncate")
-                                    +(
-                                        if (pr.type ==
-                                            "group"
-                                        ) {
-                                            t("$P.access.group", "Group")
-                                        } else {
-                                            person?.email ?: t("$P.access.person", "Person")
-                                        }
-                                    )
-                                }
-                                IconButton {
-                                    icon = IconName.Close
-                                    label = t("$P.access.remove", "Remove {name}", "name" to display)
-                                    size = ButtonSize.Sm
-                                    onClick = { props.onPrincipals(props.principals - pr) }
-                                }
-                            }
-                        }
+                }
+                div {
+                    className = cx("$P-field-switch")
+                    Toggle {
+                        label = t("$P.model.hidden", "Hidden from the model picker")
+                        checked = draft.hidden
+                        onChange = { v -> setDraft(draft.copy(hidden = v)) }
+                    }
+                    p {
+                        className = cx("$P-hint")
+                        +t("$P.model.hidden-hint", "Still usable by its id (for example from a workspace model).")
                     }
                 }
                 TextField {
-                    label = t("$P.access.add", "Add groups or people")
-                    type = "search"
-                    value = query
-                    inputId = "$P-access-search"
+                    label = t("$P.model.tags", "Tags")
+                    value = draft.tags
+                    inputId = "$P-model-tags"
+                    hint = t("$P.model.tags-hint", "Separated by commas.")
                     autoComplete = "off"
-                    placeholder = t("$P.access.add-placeholder", "Search by name or email…")
-                    onChange = { setQuery(it) }
+                    error = errors["tags"]
+                    onChange = { v -> setDraft(draft.copy(tags = v)) }
                 }
-                if (q.isNotEmpty()) {
-                    if (candidates.isEmpty()) {
-                        p {
-                            className = cx("$P-hint")
-                            +t("$P.access.no-match", "No group or person matches “{q}”.", "q" to q)
-                        }
-                    } else {
-                        ul {
-                            className = cx("$P-access-results")
-                            asDynamic()["data-testid"] = "$P-access-results"
-                            for ((pr, who, sub) in candidates) {
-                                li {
-                                    key = react.Key("${pr.type}:${pr.id}")
-                                    className = cx("$P-access-row")
-                                    Icon { name = if (pr.type == "group") IconName.Users else IconName.User }
-                                    span {
-                                        className = cx("$P-access-name", "truncate")
-                                        +who
-                                    }
-                                    sub.takeIf { it.isNotBlank() }?.let {
-                                        span {
-                                            className = cx("$P-hint", "truncate")
-                                            +it
-                                        }
-                                    }
-                                    Button {
-                                        variant = ButtonVariant.Secondary
-                                        size = ButtonSize.Sm
-                                        icon = IconName.Plus
-                                        ariaLabel = t("$P.access.add-one", "Add {name}", "name" to who)
-                                        testId = "$P-access-add"
-                                        onClick = {
-                                            props.onPrincipals(props.principals + pr)
-                                            setQuery("")
-                                        }
-                                        +t("$P.add", "Add")
-                                    }
-                                }
+            }
+            AccessEditor {
+                value = draft.access
+                defaultAccess = props.defaultAccess
+                idPrefix = "$P-model"
+                onChange = { a -> setDraft(draft.copy(access = a)) }
+            }
+            TextArea {
+                label = t("$P.model.system", "System prompt")
+                value = draft.systemPrompt
+                inputId = "$P-model-system"
+                rows = 4
+                hint = t("$P.model.system-hint", "Put before every chat with this model. A workspace model's own prompt wins.")
+                error = errors["systemPrompt"]
+                onChange = { v -> setDraft(draft.copy(systemPrompt = v)) }
+            }
+            fieldset {
+                className = cx("$P-fieldset")
+                legend {
+                    className = cx("ui-field-label")
+                    +t("$P.model.params", "Parameters")
+                }
+                p {
+                    className = cx("$P-hint")
+                    +t("$P.model.params-hint", "Empty: the provider's default. Providers ignore what they don't support.")
+                }
+                div {
+                    className = cx("$P-grid")
+                    +num("temperature", t("$P.model.temperature", "Temperature"), draft.temperature, "0–2") { draft.copy(temperature = it) }
+                    +num("maxTokens", t("$P.model.max-tokens", "Max tokens"), draft.maxTokens) { draft.copy(maxTokens = it) }
+                    +num("topP", t("$P.model.top-p", "Top P"), draft.topP, "0–1") { draft.copy(topP = it) }
+                    +num("topK", t("$P.model.top-k", "Top K"), draft.topK) { draft.copy(topK = it) }
+                    +num(
+                        "contextWindow",
+                        t("$P.model.context", "Context window (Ollama)"),
+                        draft.contextWindow,
+                    ) { draft.copy(contextWindow = it) }
+                    TextField {
+                        label = t("$P.model.keep-alive", "Keep loaded (Ollama)")
+                        value = draft.keepAlive
+                        inputId = "$P-model-keepAlive"
+                        placeholder = "5m"
+                        autoComplete = "off"
+                        error = errors["keepAlive"]
+                        onChange = { v -> setDraft(draft.copy(keepAlive = v)) }
+                    }
+                    SelectField {
+                        label = t("$P.model.reasoning", "Reasoning effort")
+                        value = draft.reasoningEffort
+                        inputId = "$P-model-reasoningEffort"
+                        options = REASONING_EFFORTS.map { (v, l) -> SelectOption(v, l) }
+                        onChange = { v -> setDraft(draft.copy(reasoningEffort = v)) }
+                    }
+                }
+            }
+            fieldset {
+                className = cx("$P-fieldset")
+                asDynamic()["data-testid"] = "$P-model-capabilities"
+                legend {
+                    className = cx("ui-field-label")
+                    +t("$P.model.capabilities", "What it can do")
+                }
+                div {
+                    className = cx("$P-grid")
+                    for ((key, label) in CAPABILITIES) {
+                        div {
+                            this.key = react.Key(key)
+                            className = cx("$P-field-switch")
+                            Toggle {
+                                this.label = label
+                                checked = draft.capabilities[key] == true
+                                onChange = { v -> setDraft(draft.copy(capabilities = draft.capabilities + (key to v))) }
                             }
                         }
                     }

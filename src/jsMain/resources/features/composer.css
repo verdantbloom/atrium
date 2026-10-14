@@ -166,3 +166,6 @@
 @media (prefers-reduced-motion: reduce) {
   .composer-file-bar--busy .composer-file-bar-fill { animation: none; }
 }
+
+/* a tool the user can't turn on right now */
+.composer-options-row--off .ui-toggle-label { color: var(--muted); }

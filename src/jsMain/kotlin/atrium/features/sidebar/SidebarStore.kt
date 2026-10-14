@@ -1,21 +1,17 @@
 package atrium.features.sidebar
 
 import atrium.app.Seams
-import atrium.core.api.ApiError
-import atrium.core.api.ChatListItem
-import atrium.core.api.ChatsApi
-import atrium.core.api.FolderForm
-import atrium.core.api.FolderListItem
-import atrium.core.api.FoldersApi
-import atrium.core.auth.Session
-import atrium.core.config.Config
+import atrium.core.conversation.ConversationSignals
 import atrium.core.nav.Nav
-import atrium.core.seams.ChatListSignal
-import atrium.core.socket.ChatActive
-import atrium.core.socket.EventTypes
-import atrium.core.socket.ServerEventCall
-import atrium.core.socket.Socket
-import atrium.core.socket.decodeAs
+import atrium.core.realtime.Realtime
+import atrium.core.realtime.RealtimeEvents
+import atrium.core.server.ApiProblem
+import atrium.core.server.ChatSummary
+import atrium.core.server.ChatUpdate
+import atrium.core.server.Project
+import atrium.core.server.ProjectCreate
+import atrium.core.server.ProjectUpdate
+import atrium.core.server.Server
 import atrium.core.state.AppScope
 import atrium.core.state.Store
 import atrium.core.ui.ToastKind
@@ -27,39 +23,48 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import web.storage.localStorage
 
-/** The loaded chats of one open project. */
-data class FolderChats(
-    val chats: List<ChatListItem> = emptyList(),
-    val pages: Int = 0,
-    val hasMore: Boolean = false,
-    val loading: Boolean = true,
+/** One cursor-paged list of chats (a section, or a project's chats). */
+data class ChatList(
+    val items: List<ChatSummary> = emptyList(),
+    val cursor: String? = null,
+    val loading: Boolean = false,
     val error: String? = null,
-)
+) {
+    val hasMore: Boolean get() = cursor != null
+}
 
 data class SidebarState(
     /** The first load finished (successfully or with [error]). */
     val loaded: Boolean = false,
     val error: String? = null,
-    val pinned: List<ChatListItem> = emptyList(),
-    /** Chats that are neither pinned nor in a project, [pages] pages of them so far. */
-    val chats: List<ChatListItem> = emptyList(),
-    val pages: Int = 0,
-    val hasMore: Boolean = false,
-    val loadingMore: Boolean = false,
-    /** Projects are switched on for this server and user. */
-    val foldersEnabled: Boolean = false,
-    val folders: List<FolderListItem> = emptyList(),
+    /** Pinned, not archived (project chats included). */
+    val pinned: ChatList = ChatList(),
+    /** Neither pinned nor in a project. */
+    val chats: ChatList = ChatList(),
+    /** Projects are on for this server and user. */
+    val projectsEnabled: Boolean = false,
+    val projects: List<Project> = emptyList(),
     /** Chats of the open projects, by project id. */
-    val folderChats: Map<String, FolderChats> = emptyMap(),
+    val projectChats: Map<String, ChatList> = emptyMap(),
     val archivedCount: Int = 0,
     val sort: ChatSort = ChatSort.Updated,
-    /** Chats with a reply being written right now (`chat:active`). */
+    /** Chats with a reply being written right now (`active`, `run.started` / `run.finished`). */
     val active: Set<String> = emptySet(),
-)
+) {
+    /** Every loaded summary of [id]. */
+    fun find(id: String): ChatSummary? =
+        pinned.items.firstOrNull { it.id == id }
+            ?: chats.items.firstOrNull { it.id == id }
+            ?: projectChats.values.firstNotNullOfOrNull { l -> l.items.firstOrNull { it.id == id } }
+}
 
-/** What the sidebar lists, kept in step with the server: socket events and [ChatListSignal] reload it. */
+/**
+ * What the sidebar lists, kept in step with the server: `chat.*`, `chats.bulk_changed`, `project.changed` and run
+ * events on the user topic, reconnects and [ConversationSignals] reload or patch it.
+ */
 object SidebarStore : Store<SidebarState>(SidebarState(sort = ChatSort.parse(localStorage.getItem(SORT_KEY)))) {
-    private const val MAX_CLIENT_SORTED_PAGES = 50
+    /** At most this many rows are read again on a reload of a list the user scrolled far into. */
+    private const val MAX_RELOAD_ROWS = 600
     private val mutex = Mutex()
     private var job: Job? = null
     private var again = false
@@ -71,6 +76,9 @@ object SidebarStore : Store<SidebarState>(SidebarState(sort = ChatSort.parse(loc
     /** Counts local (optimistic) edits: a reload that overlapped one is stale and runs again instead of applying. */
     private var edits = 0
 
+    /** Chats asked to be marked read and not answered yet. */
+    private val marking = mutableSetOf<String>()
+
     private fun edit(transform: (SidebarState) -> SidebarState) {
         edits++
         update(transform)
@@ -81,8 +89,26 @@ object SidebarStore : Store<SidebarState>(SidebarState(sort = ChatSort.parse(loc
         stop()
         subscriptions =
             listOf(
-                ChatListSignal.subscribe { reload() },
-                Socket.onEvent { handle(it) },
+                ConversationSignals.subscribe { reload() },
+                Realtime.on(RealtimeEvents.ChatCreated) { data, _ -> created(data.chat) },
+                Realtime.on(RealtimeEvents.ChatUpdated) { data, _ -> updated(data.chatId, data.changes, data.updatedAt) },
+                Realtime.on(RealtimeEvents.ChatDeleted) { data, _ -> removed(data.chatId) },
+                Realtime.on(RealtimeEvents.ChatsBulkChanged) { _, _ -> reload() },
+                Realtime.on(RealtimeEvents.ProjectChanged) { data, _ ->
+                    if (data.change == "deleted") {
+                        val gone = data.deletedProjectIds.toSet() + data.projectId
+                        update { s -> s.copy(projects = s.projects.filterNot { it.id in gone }, projectChats = s.projectChats - gone) }
+                    }
+                    reload()
+                },
+                Realtime.on(RealtimeEvents.RunStarted) { data, _ ->
+                    data.chatId?.let { id -> update { it.copy(active = it.active + id) } }
+                },
+                Realtime.on(RealtimeEvents.RunFinished) { data, _ ->
+                    data.chatId?.let { id -> update { it.copy(active = it.active - id) } }
+                },
+                Realtime.onReconnect { reload() },
+                Nav.subscribe { markOpenChatRead() },
             )
         reload()
     }
@@ -95,13 +121,8 @@ object SidebarStore : Store<SidebarState>(SidebarState(sort = ChatSort.parse(loc
         job = null
         again = false
         pendingExpanded.clear()
+        marking.clear()
         set(SidebarState(sort = value.sort))
-    }
-
-    /** Whether this server and user have projects (folders) at all. */
-    fun foldersAllowed(): Boolean {
-        val user = Session.user ?: return false
-        return Config.features?.enableFolders != false && user.can("features", "folders")
     }
 
     /** Reload every list (coalesced: calls during a reload trigger one more afterwards). */
@@ -123,166 +144,204 @@ object SidebarStore : Store<SidebarState>(SidebarState(sort = ChatSort.parse(loc
     private suspend fun fetchAll() {
         val sort = value.sort
         val editsAtStart = edits
-        val foldersOn = foldersAllowed()
+        val projectsOn = SidebarApi.projectsAllowed()
         try {
-            val pinned = SidebarApi.pinned()
-            val (chats, pages, more) = fetchPages(maxOf(1, value.pages), sort) { SidebarApi.chats(it, sort) }
-            val fetched = if (foldersOn) FoldersApi.list() else emptyList()
-            val open = fetched.filter { pendingExpanded[it.id] ?: it.isExpanded }
-            val folderChats = mutableMapOf<String, FolderChats>()
-            for (f in open) folderChats[f.id] = fetchFolder(f.id, sort, value.folderChats[f.id]?.pages ?: 1)
-            val archived = SidebarApi.archivedCount()
+            val pinned = readList(value.pinned) { c -> SidebarApi.page(c, sort, pinned = true) }
+            val chats = readList(value.chats) { c -> SidebarApi.page(c, sort, pinned = false, projectId = chatsProjectFilter(projectsOn)) }
+            val fetched = if (projectsOn) Server.projects.listProjects().items else emptyList()
+            val open = fetched.filter { pendingExpanded[it.id] ?: it.expanded }
+            val projectChats = mutableMapOf<String, ChatList>()
+            for (p in open) projectChats[p.id] = fetchProject(p.id, sort, value.projectChats[p.id])
+            val stats = Server.chats.getChatStats()
             if (edits != editsAtStart || sort != value.sort) {
                 again = true
                 return
             }
-            val folders = fetched.map { f -> pendingExpanded[f.id]?.let { f.copy(isExpanded = it) } ?: f }
+            val projects = fetched.map { p -> pendingExpanded[p.id]?.let { p.copy(expanded = it) } ?: p }
+            val all = pinned.items + chats.items + projectChats.values.flatMap { it.items }
             update {
                 it.copy(
                     loaded = true,
                     error = null,
                     pinned = pinned,
                     chats = chats,
-                    pages = pages,
-                    hasMore = more,
-                    foldersEnabled = foldersOn,
-                    folders = folders,
-                    folderChats = folderChats,
-                    archivedCount = archived,
+                    projectsEnabled = projectsOn,
+                    projects = projects,
+                    projectChats = projectChats,
+                    archivedCount = stats.archived,
+                    active = all.filter { c -> c.active }.mapTo(HashSet()) { c -> c.id },
                 )
             }
-        } catch (e: ApiError) {
-            update { it.copy(loaded = true, error = friendlyError(e)) }
+            markOpenChatRead()
+        } catch (e: ApiProblem) {
+            update { it.copy(loaded = true, error = friendly(e)) }
         }
     }
 
-    private suspend fun fetchFolder(
+    /** The rows of a list again, as many as were loaded (at least one page). */
+    private suspend fun readList(
+        before: ChatList,
+        fetch: suspend (String?) -> atrium.core.server.ChatPage,
+    ): ChatList {
+        val (rows, cursor) = SidebarApi.firstRows(before.items.size.coerceIn(1, MAX_RELOAD_ROWS)) { fetch(it) }
+        return ChatList(rows, cursor)
+    }
+
+    private suspend fun fetchProject(
         id: String,
         sort: ChatSort,
-        pages: Int,
-    ): FolderChats =
+        before: ChatList?,
+    ): ChatList =
         try {
-            val (list, p, more) = fetchPages(maxOf(1, pages), sort) { SidebarApi.folderChats(id, it, sort) }
-            FolderChats(list, p, more, loading = false)
-        } catch (e: ApiError) {
-            FolderChats(loading = false, error = friendlyError(e))
+            readList(before ?: ChatList()) { c -> SidebarApi.page(c, sort, projectId = id) }
+        } catch (e: ApiProblem) {
+            ChatList(error = friendly(e))
         }
 
-    /** Pages 1..[count] (every page for client-side sorts), merged and ordered; returns rows, pages read, more left. */
-    private suspend fun fetchPages(
-        count: Int,
-        sort: ChatSort,
-        page: suspend (Int) -> List<ChatListItem>,
-    ): Triple<List<ChatListItem>, Int, Boolean> {
-        var all = emptyList<ChatListItem>()
-        var read = 0
-        var more = true
-        val limit = if (sort.clientSorted) MAX_CLIENT_SORTED_PAGES else count
-        while (more && read < limit) {
-            val rows = page(read + 1)
-            read++
-            all = SidebarLogic.merge(all, rows)
-            more = rows.size >= PAGE_SIZE
+    /** Infinite scroll: the next page of the Chats section. */
+    fun loadMore() =
+        loadMoreIn({ it.chats }, { s, l -> s.copy(chats = l) }) { c, sort ->
+            SidebarApi.page(c, sort, pinned = false, projectId = chatsProjectFilter(value.projectsEnabled))
         }
-        return Triple(SidebarLogic.order(all, sort), read, more)
-    }
 
-    /** Infinite scroll: the next page of the chats list. */
-    fun loadMore() {
-        val s = value
-        if (!s.loaded || !s.hasMore || s.loadingMore) return
-        update { it.copy(loadingMore = true) }
-        AppScope.launch {
-            mutex.withLock {
-                val sort = value.sort
-                try {
-                    val rows = SidebarApi.chats(value.pages + 1, sort)
-                    update {
-                        it.copy(
-                            chats = SidebarLogic.order(SidebarLogic.merge(it.chats, rows), sort),
-                            pages = it.pages + 1,
-                            hasMore = rows.size >= PAGE_SIZE,
-                            loadingMore = false,
-                        )
-                    }
-                } catch (e: ApiError) {
-                    update { it.copy(loadingMore = false, hasMore = false) }
-                    toast(friendlyError(e), ToastKind.Error)
-                }
-            }
-        }
-    }
+    /**
+     * The Chats section holds chats outside projects; with projects off (feature or permission) there is no Projects
+     * section, so it holds every unpinned chat (chats keep their project, features/projects.md Rule 1).
+     */
+    private fun chatsProjectFilter(projectsOn: Boolean): String? = if (projectsOn) "none" else null
+
+    /** The next page of pinned chats. */
+    fun loadMorePinned() = loadMoreIn({ it.pinned }, { s, l -> s.copy(pinned = l) }) { c, sort -> SidebarApi.page(c, sort, pinned = true) }
 
     /** The next page of a project's chats. */
-    fun loadMoreInFolder(id: String) {
-        val cur = value.folderChats[id] ?: return
-        if (!cur.hasMore || cur.loading) return
-        setFolderChats(id) { it.copy(loading = true) }
+    fun loadMoreInProject(id: String) =
+        loadMoreIn(
+            { it.projectChats[id] ?: ChatList() },
+            { s, l -> s.copy(projectChats = s.projectChats + (id to l)) },
+        ) { c, sort -> SidebarApi.page(c, sort, projectId = id) }
+
+    private fun loadMoreIn(
+        get: (SidebarState) -> ChatList,
+        put: (SidebarState, ChatList) -> SidebarState,
+        fetch: suspend (String?, ChatSort) -> atrium.core.server.ChatPage,
+    ) {
+        val cur = get(value)
+        if (!value.loaded || cur.cursor == null || cur.loading) return
+        update { put(it, get(it).copy(loading = true)) }
         AppScope.launch {
             mutex.withLock {
-                val sort = value.sort
+                val list = get(value)
+                val cursor = list.cursor
+                if (cursor == null) {
+                    update { put(it, get(it).copy(loading = false)) }
+                    return@withLock
+                }
                 try {
-                    val rows = SidebarApi.folderChats(id, cur.pages + 1, sort)
-                    setFolderChats(id) {
-                        it.copy(
-                            chats = SidebarLogic.order(SidebarLogic.merge(it.chats, rows), sort),
-                            pages = it.pages + 1,
-                            hasMore = rows.size >= PAGE_SIZE,
-                            loading = false,
+                    val page = fetch(cursor, value.sort)
+                    update {
+                        put(
+                            it,
+                            get(it).copy(items = SidebarLogic.merge(get(it).items, page.items), cursor = page.nextCursor, loading = false),
                         )
                     }
-                } catch (e: ApiError) {
-                    setFolderChats(id) { it.copy(loading = false, hasMore = false, error = friendlyError(e)) }
+                } catch (e: ApiProblem) {
+                    update { put(it, get(it).copy(loading = false, cursor = null, error = friendly(e))) }
+                    toast(friendly(e), ToastKind.Error)
                 }
             }
         }
     }
-
-    private fun setFolderChats(
-        id: String,
-        transform: (FolderChats) -> FolderChats,
-    ) = update { s -> s.copy(folderChats = s.folderChats + (id to transform(s.folderChats[id] ?: FolderChats()))) }
 
     fun setSort(sort: ChatSort) {
         if (sort == value.sort) return
         localStorage.setItem(SORT_KEY, sort.id)
-        // Reorder what is loaded now (the reload replaces it), so the list never shows one order in the other's groups.
-        edit { s ->
-            s.copy(
-                sort = sort,
-                pages = 1,
-                chats = SidebarLogic.order(s.chats, sort),
-                folderChats = s.folderChats.mapValues { it.value.copy(pages = 1, chats = SidebarLogic.order(it.value.chats, sort)) },
-            )
-        }
+        edit { it.copy(sort = sort) }
         reload()
     }
 
-    private fun handle(call: ServerEventCall) {
-        when (call.type) {
-            EventTypes.CHAT_ACTIVE -> {
-                val id = call.chatId ?: return
-                val active = call.payload.decodeAs<ChatActive>()?.active ?: return
-                update { it.copy(active = if (active) it.active + id else it.active - id) }
-                if (!active) reload()
-            }
+    // ---- realtime -------------------------------------------------------------------------------------------------
 
-            EventTypes.CHAT_LIST, EventTypes.CHAT_TITLE, EventTypes.CHAT_TAGS -> {
-                reload()
+    private fun created(chat: ChatSummary) {
+        if (chat.archived || value.find(chat.id) != null) return
+        if (value.sort == ChatSort.Title) return reload()
+        update { s ->
+            s.copy(
+                pinned = if (SidebarLogic.inPinned(chat)) s.pinned.copy(items = listOf(chat) + s.pinned.items) else s.pinned,
+                chats = if (SidebarLogic.inChats(chat, s.projectsEnabled)) s.chats.copy(items = listOf(chat) + s.chats.items) else s.chats,
+                projectChats =
+                    s.projectChats.mapValues { (pid, l) ->
+                        if (SidebarLogic.inProject(chat, pid)) l.copy(items = listOf(chat) + l.items) else l
+                    },
+                active = if (chat.active) s.active + chat.id else s.active,
+            )
+        }
+        if (chat.projectId != null) reload()
+    }
+
+    private fun updated(
+        id: String,
+        changes: kotlinx.serialization.json.JsonObject,
+        updatedAt: String?,
+    ) {
+        val before = value.find(id)
+        if (before == null || SidebarLogic.movesRows(changes, updatedAt, before, value.sort)) reload()
+        if (before !=
+            null
+        ) {
+            everywhere(edit = false) { list ->
+                list.map {
+                    if (it.id ==
+                        id
+                    ) {
+                        SidebarLogic.applyChanges(it, changes, updatedAt)
+                    } else {
+                        it
+                    }
+                }
+            }
+        }
+        markOpenChatRead()
+    }
+
+    private fun removed(id: String) {
+        everywhere(edit = false) { list -> list.filterNot { it.id == id } }
+        reload()
+    }
+
+    /** Mark the open chat read when the sidebar shows it unread (Rule 4: the server writes only when it is unread). */
+    private fun markOpenChatRead() {
+        val path = Nav.value.path
+        if (!path.startsWith("/c/")) return
+        val id = path.removePrefix("/c/").substringBefore('/')
+        val c = value.find(id) ?: return
+        if (!c.unread || !marking.add(id)) return
+        AppScope.launch {
+            try {
+                Server.chats.markChatRead(id)
+                everywhere(edit = false) { list -> list.map { if (it.id == id) it.copy(unread = false) else it } }
+            } catch (_: ApiProblem) {
+                // Gone or not ours: the next event or reload shows the truth.
+            } finally {
+                marking.remove(id)
             }
         }
     }
 
-    // ---- chat actions -------------------------------------------------------------------------------------------
+    // ---- chat actions ---------------------------------------------------------------------------------------------
 
-    private fun everywhere(transform: (List<ChatListItem>) -> List<ChatListItem>) =
-        edit { s ->
+    private fun everywhere(
+        edit: Boolean = true,
+        transform: (List<ChatSummary>) -> List<ChatSummary>,
+    ) {
+        val apply = { s: SidebarState ->
             s.copy(
-                pinned = transform(s.pinned),
-                chats = transform(s.chats),
-                folderChats = s.folderChats.mapValues { (_, v) -> v.copy(chats = transform(v.chats)) },
+                pinned = s.pinned.copy(items = transform(s.pinned.items)),
+                chats = s.chats.copy(items = transform(s.chats.items)),
+                projectChats = s.projectChats.mapValues { (_, v) -> v.copy(items = transform(v.items)) },
             )
         }
+        if (edit) edit(apply) else update(apply)
+    }
 
     /** Run [call]; on failure show why. Either way reload, so the lists match the server again. */
     private fun act(
@@ -293,89 +352,167 @@ object SidebarStore : Store<SidebarState>(SidebarState(sort = ChatSort.parse(loc
             try {
                 call()
                 done?.let { toast(it, ToastKind.Ok) }
-            } catch (e: ApiError) {
-                toast(friendlyError(e), ToastKind.Error)
+            } catch (e: ApiProblem) {
+                toast(friendly(e), ToastKind.Error)
             }
-            ChatListSignal.bump()
+            reload()
         }
     }
 
-    fun togglePin(
-        chat: ChatListItem,
-        pinned: Boolean,
-    ) {
-        if (pinned) {
-            edit { it.copy(pinned = SidebarLogic.without(it.pinned, chat.id).orEmpty()) }
-        } else {
-            everywhere { list -> list.filterNot { it.id == chat.id } }
-            edit { it.copy(pinned = listOf(chat) + it.pinned) }
+    fun togglePin(chat: ChatSummary) {
+        val pin = !chat.pinned
+        val next = chat.copy(pinned = pin)
+        everywhere { list -> list.map { if (it.id == chat.id) next else it } }
+        edit { s ->
+            s.copy(
+                pinned =
+                    s.pinned.copy(
+                        items =
+                            if (pin) {
+                                listOf(next) + s.pinned.items.filterNot { it.id == chat.id }
+                            } else {
+                                s.pinned.items.filterNot {
+                                    it.id ==
+                                        chat.id
+                                }
+                            },
+                    ),
+                chats = if (pin) s.chats.copy(items = s.chats.items.filterNot { it.id == chat.id }) else s.chats,
+            )
         }
-        act({ ChatsApi.togglePin(chat.id) })
+        act({ Server.chats.updateChat(chat.id, ChatUpdate(pinned = pin)) })
     }
 
-    fun rename(
-        chat: ChatListItem,
+    /** Rename; returns an error to show, or null. */
+    suspend fun rename(
+        chat: ChatSummary,
         title: String,
-    ) {
+    ): String? {
         val t = title.trim()
-        if (t.isEmpty() || t == chat.title) return
-        everywhere { SidebarLogic.retitled(it, chat.id, t).orEmpty() }
+        if (t.isEmpty() || t == chat.title) return null
+        return try {
+            Server.chats.updateChat(chat.id, ChatUpdate(title = t))
+            everywhere { list -> list.map { if (it.id == chat.id) it.copy(title = t) else it } }
+            null
+        } catch (e: ApiProblem) {
+            friendly(e)
+        }
+    }
+
+    /** Replace a chat's tags; returns an error to show, or null. */
+    suspend fun setTags(
+        chat: ChatSummary,
+        tags: List<String>,
+    ): String? =
+        try {
+            val saved = Server.chats.updateChat(chat.id, ChatUpdate(tags = tags))
+            everywhere { list -> list.map { if (it.id == chat.id) it.copy(tags = saved.tags) else it } }
+            null
+        } catch (e: ApiProblem) {
+            friendly(e)
+        }
+
+    /** Rule 4: `lastReadAt: null` makes the chat unread (on every device). */
+    fun markUnread(chat: ChatSummary) {
+        everywhere { list -> list.map { if (it.id == chat.id) it.copy(unread = true, lastReadAt = null) else it } }
+        act({ Server.chats.updateChat(chat.id, ChatUpdate(), clear = setOf("lastReadAt")) })
+    }
+
+    fun archive(chat: ChatSummary) {
+        everywhere { list -> list.filterNot { it.id == chat.id } }
+        edit { it.copy(archivedCount = it.archivedCount + 1) }
+        act({ Server.chats.updateChat(chat.id, ChatUpdate(archived = true)) }, "Chat archived")
+    }
+
+    fun delete(chat: ChatSummary) {
+        everywhere { list -> list.filterNot { it.id == chat.id } }
+        leaveIfOpen(chat.id)
+        act({ Server.chats.deleteChat(chat.id) }, "Chat deleted")
+    }
+
+    /** The chat is going away: if it is open, start a new chat instead (the conversation first, then the address). */
+    fun leaveIfOpen(chatId: String) {
+        if (Nav.value.path != "/c/$chatId") return
+        Seams.conversationStore.open(null)
+        Nav.go("/")
+    }
+
+    /** Put a chat in a project ([projectId] null: take it out of its project). */
+    fun moveChat(
+        chat: ChatSummary,
+        projectId: String?,
+    ) {
+        if (chat.projectId == projectId) return
+        // Pinned rows stay (they only change project); the row leaves Chats or its old project until the reload.
+        edit { s ->
+            s.copy(
+                pinned = s.pinned.copy(items = s.pinned.items.map { if (it.id == chat.id) it.copy(projectId = projectId) else it }),
+                chats =
+                    if (projectId != null || !s.projectsEnabled) {
+                        s.chats.copy(
+                            items =
+                                s.chats.items
+                                    .map {
+                                        if (it.id ==
+                                            chat.id
+                                        ) {
+                                            it.copy(projectId = projectId)
+                                        } else {
+                                            it
+                                        }
+                                    }.filter { SidebarLogic.inChats(it, s.projectsEnabled) },
+                        )
+                    } else {
+                        s.chats
+                    },
+                projectChats = s.projectChats.mapValues { (_, l) -> l.copy(items = l.items.filterNot { it.id == chat.id }) },
+            )
+        }
+        if (projectId != null) setExpanded(projectId, true)
         act({
-            SidebarApi.rename(chat.id, t)
-            // The open chat names itself in its header and the tab title: keep it in step.
-            Seams.chatStore.state.update { if (it.chatId == chat.id) it.copy(title = t) else it }
+            if (projectId == null) {
+                Server.chats.updateChat(chat.id, ChatUpdate(), clear = setOf("projectId"))
+            } else {
+                Server.chats.updateChat(chat.id, ChatUpdate(projectId = projectId))
+            }
         })
     }
 
-    fun archive(chat: ChatListItem) {
-        everywhere { SidebarLogic.without(it, chat.id).orEmpty() }
-        edit { it.copy(archivedCount = it.archivedCount + 1) }
-        act({ ChatsApi.toggleArchive(chat.id) }, "Chat archived")
+    /** Copy a chat (`cloneChat`) and open the copy. */
+    fun duplicate(chat: ChatSummary) {
+        act({
+            val copy = Server.chats.cloneChat(chat.id)
+            Nav.go("/c/${copy.id}")
+        }, "Chat copied")
     }
 
-    fun delete(chat: ChatListItem) {
-        everywhere { SidebarLogic.without(it, chat.id).orEmpty() }
-        if (Nav.value.path == "/c/${chat.id}") Nav.go("/")
-        act({ ChatsApi.delete(chat.id) }, "Chat deleted")
-    }
+    // ---- project actions ------------------------------------------------------------------------------------------
 
-    /** Put a chat in a project ([folderId] null: take it out of its project). */
-    fun moveChat(
-        chat: ChatListItem,
-        folderId: String?,
-    ) {
-        everywhere { SidebarLogic.without(it, chat.id).orEmpty() }
-        if (folderId != null) setExpanded(folderId, true)
-        act({ ChatsApi.moveToFolder(chat.id, folderId) })
-    }
-
-    // ---- project actions ----------------------------------------------------------------------------------------
-
-    /** Open or close a project (remembered by the server). */
-    fun toggleFolder(id: String) {
-        val folder = value.folders.firstOrNull { it.id == id } ?: return
-        setExpanded(id, !folder.isExpanded)
+    /** Open or close a project (remembered by the server, so other devices follow). */
+    fun toggleProject(id: String) {
+        val p = value.projects.firstOrNull { it.id == id } ?: return
+        setExpanded(id, !p.expanded)
     }
 
     fun setExpanded(
         id: String,
         expanded: Boolean,
     ) {
-        val folder = value.folders.firstOrNull { it.id == id } ?: return
-        if (folder.isExpanded == expanded) return
+        val p = value.projects.firstOrNull { it.id == id } ?: return
+        if (p.expanded == expanded) return
         pendingExpanded[id] = expanded
-        edit { s -> s.copy(folders = s.folders.map { if (it.id == id) it.copy(isExpanded = expanded) else it }) }
+        edit { s -> s.copy(projects = s.projects.map { if (it.id == id) it.copy(expanded = expanded) else it }) }
         AppScope.launch {
-            if (expanded && value.folderChats[id] == null) {
-                setFolderChats(id) { FolderChats(loading = true) }
+            if (expanded && value.projectChats[id] == null) {
+                update { s -> s.copy(projectChats = s.projectChats + (id to ChatList(loading = true))) }
                 mutex.withLock {
-                    val loaded = fetchFolder(id, value.sort, 1)
-                    setFolderChats(id) { loaded }
+                    val loaded = fetchProject(id, value.sort, null)
+                    update { s -> s.copy(projectChats = s.projectChats + (id to loaded)) }
                 }
             }
             try {
-                FoldersApi.setExpanded(id, expanded)
-            } catch (_: ApiError) {
+                Server.projects.updateProject(id, ProjectUpdate(expanded = expanded))
+            } catch (_: ApiProblem) {
                 // Only the remembered state is lost; the project still opens here.
             } finally {
                 pendingExpanded.remove(id)
@@ -384,63 +521,72 @@ object SidebarStore : Store<SidebarState>(SidebarState(sort = ChatSort.parse(loc
     }
 
     /** Create a project; returns an error to show, or null. */
-    suspend fun createFolder(
+    suspend fun createProject(
         name: String,
         parentId: String?,
     ): String? {
         val n = name.trim()
         if (n.isEmpty()) return "Give the project a name."
         return try {
-            FoldersApi.create(FolderForm(name = n, parentId = parentId))
+            val p = Server.projects.createProject(ProjectCreate(name = n, parentId = parentId))
+            edit { s -> s.copy(projects = s.projects + p) }
             parentId?.let { setExpanded(it, true) }
             reload()
             null
-        } catch (e: ApiError) {
-            friendlyError(e)
+        } catch (e: ApiProblem) {
+            friendly(e)
         }
     }
 
     /** Rename a project; returns an error to show, or null. */
-    suspend fun renameFolder(
+    suspend fun renameProject(
         id: String,
         name: String,
     ): String? {
         val n = name.trim()
-        val folder = value.folders.firstOrNull { it.id == id } ?: return null
-        if (n.isEmpty() || n == folder.name) return null
+        val p = value.projects.firstOrNull { it.id == id } ?: return null
+        if (n.isEmpty() || n == p.name) return null
         return try {
-            FoldersApi.rename(id, n)
-            edit { s -> s.copy(folders = s.folders.map { if (it.id == id) it.copy(name = n) else it }) }
-            reload()
+            val saved = Server.projects.updateProject(id, ProjectUpdate(name = n))
+            projectSaved(saved)
             null
-        } catch (e: ApiError) {
-            friendlyError(e)
+        } catch (e: ApiProblem) {
+            friendly(e)
         }
     }
 
+    /** A project changed through a dialog: show it at once. */
+    fun projectSaved(p: Project) {
+        edit { s -> s.copy(projects = s.projects.map { if (it.id == p.id) p.copy(expanded = it.expanded) else it }) }
+        reload()
+    }
+
     /** Move a project under [parentId] (null: top level). */
-    fun moveFolder(
+    fun moveProject(
         id: String,
         parentId: String?,
     ) {
-        if (!SidebarLogic.canNest(value.folders, id, parentId)) return
-        edit { s -> s.copy(folders = s.folders.map { if (it.id == id) it.copy(parentId = parentId) else it }) }
+        if (!SidebarLogic.canNest(value.projects, id, parentId)) return
+        edit { s -> s.copy(projects = s.projects.map { if (it.id == id) it.copy(parentId = parentId) else it }) }
         parentId?.let { setExpanded(it, true) }
-        act({ SidebarApi.moveFolder(id, parentId) })
+        act({
+            if (parentId == null) {
+                Server.projects.updateProject(id, ProjectUpdate(), clear = setOf("parentId"))
+            } else {
+                Server.projects.updateProject(id, ProjectUpdate(parentId = parentId))
+            }
+        })
     }
 
     /** Delete a project and its subprojects; their chats are deleted too or moved out ([deleteChats]). */
-    fun deleteFolder(
+    fun deleteProject(
         id: String,
         deleteChats: Boolean,
     ) {
-        val gone = SidebarLogic.subtree(value.folders, id)
-        edit { s -> s.copy(folders = s.folders.filterNot { it.id in gone }, folderChats = s.folderChats - gone) }
-        act({ FoldersApi.delete(id, deleteContents = deleteChats) }, "Project deleted")
+        val gone = SidebarLogic.subtree(value.projects, id)
+        edit { s -> s.copy(projects = s.projects.filterNot { it.id in gone }, projectChats = s.projectChats - gone) }
+        act({ Server.projects.deleteProject(id, deleteChats = deleteChats) }, "Project deleted")
     }
-
-    /** After un-archiving from the archived view. */
-    fun archivedChanged() = ChatListSignal.bump()
 }
 
 private const val SORT_KEY = "atrium.sidebar.sort"

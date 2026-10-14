@@ -184,7 +184,7 @@ class ImageUrlTest {
     fun onlyOurOwnImagePathsLoadFromThisOrigin() {
         assertEquals("/api/v1/files/x/content", safeImageUrl("/api/v1/files/x/content"))
         assertEquals("/api/v1/files/x/content?v=2", safeImageUrl("/api/v1/files/x/content?v=2"))
-        assertEquals("/cache/image/generations/a.png", safeImageUrl("/cache/image/generations/a.png"))
+        assertNull(safeImageUrl("/cache/image/generations/a.png"), "the retired server's image cache is not ours any more")
         // Same-origin pages that render HTML, API reads and traversal tricks are not images.
         assertNull(safeImageUrl("/api/v1/files/x/content/html"))
         assertNull(safeImageUrl("/api/v1/auths/"))

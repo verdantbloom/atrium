@@ -1,165 +1,114 @@
 package atrium.features.adminconnectionsmodels
 
-import atrium.core.api.Api
-import atrium.core.api.ApiJson
-import atrium.core.api.EmptyBody
-import atrium.core.api.GroupSummary
-import atrium.core.api.ModelTag
-import atrium.core.api.PeopleApi
-import atrium.core.api.Person
-import atrium.core.api.jsonObject
-import kotlinx.serialization.SerialName
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.JsonArray
+import atrium.core.server.Connection
+import atrium.core.server.Http
+import atrium.core.server.Model
+import atrium.core.server.ModelKind
+import atrium.core.server.Paging
+import atrium.core.server.Server
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 
-typealias GroupRow = GroupSummary
-typealias UserRow = Person
+// The calls of Admin → Connections and Admin → Models (Atrium API v1, `models` area). Almost everything goes
+// through the generated client (`Server.models.*`). The two `PATCH` operations whose merge patches need a `null`
+// inside an object (`timeouts.connectTimeoutMs`, `params.temperature`: "null clears one") are sent as JSON merge
+// patches built from the form, because the generated request classes can only clear top-level fields.
 
-// Endpoints of the admin side of the `openai`, `ollama`, `models`, `configs` (connections, models) and `evaluations`
-// (arena) modules. Shapes from contract/fixtures/{openai-admin,ollama-admin,models-workspace,configs,evaluations}.
+object AdminApi {
+    /** Every base model (admin view: also turned off, hidden and unavailable ones), in the effective order. */
+    suspend fun baseModels(): List<Model> =
+        Paging
+            .all { c ->
+                Server.models.listModels(
+                    cursor = c,
+                    limit = 1000,
+                    kind = listOf(ModelKind.Base),
+                    includeHidden = true,
+                    includeDisabled = true,
+                    includeUnavailable = true,
+                    sort = "position",
+                )
+            }.filter { it.connection?.personal != true }
 
-/** `GET /openai/config` / `POST /openai/config/update` (`OpenAIConfigForm`). */
-@Serializable
-data class OpenAIConfig(
-    @SerialName("ENABLE_OPENAI_API") val enabled: Boolean? = null,
-    @SerialName("OPENAI_API_BASE_URLS") val urls: List<String> = emptyList(),
-    @SerialName("OPENAI_API_KEYS") val keys: List<String> = emptyList(),
-    @SerialName("OPENAI_API_CONFIGS") val configs: JsonObject = EmptyBody,
-)
+    /** Arena models (the built-in one while none is stored), also while the `arena` feature is off. */
+    suspend fun arenaModels(): List<Model> =
+        Paging.all { c ->
+            Server.models.listModels(
+                cursor = c,
+                limit = 1000,
+                kind = listOf(ModelKind.Arena),
+                includeHidden = true,
+                includeDisabled = true,
+                includeUnavailable = true,
+                sort = "position",
+            )
+        }
 
-/** `GET /ollama/config` / `POST /ollama/config/update` (`OllamaConfigForm`). The key lives in each config. */
-@Serializable
-data class OllamaConfig(
-    @SerialName("ENABLE_OLLAMA_API") val enabled: Boolean? = null,
-    @SerialName("OLLAMA_BASE_URLS") val urls: List<String> = emptyList(),
-    @SerialName("OLLAMA_API_CONFIGS") val configs: JsonObject = EmptyBody,
-)
-
-/** `GET|POST /api/v1/configs/connections` (`ConnectionsConfigForm`). */
-@Serializable
-data class ConnectionsOptions(
-    @SerialName("ENABLE_DIRECT_CONNECTIONS") val directConnections: Boolean = false,
-    @SerialName("ENABLE_DIRECT_INTEGRATIONS") val directIntegrations: Boolean = false,
-    @SerialName("ENABLE_BASE_MODELS_CACHE") val baseModelsCache: Boolean = false,
-)
-
-/** `GET /api/models/base` row: a model as a connection lists it (OpenAI or Ollama), before any admin changes. */
-@Serializable
-data class ProviderModel(
-    val id: String,
-    val name: String? = null,
-    @SerialName("owned_by") val ownedBy: String? = null,
-    @SerialName("connection_type") val connectionType: String? = null,
-    val urlIdx: Int? = null,
-    val ollama: JsonObject? = null,
-    val tags: List<ModelTag> = emptyList(),
-)
-
-@Serializable
-data class ProviderModelList(
-    val data: List<ProviderModel> = emptyList(),
-)
-
-/** One access grant of a model row (`AccessGrantModel`). */
-@Serializable
-data class Grant(
-    @SerialName("principal_type") val principalType: String,
-    @SerialName("principal_id") val principalId: String,
-    val permission: String,
-)
-
-/** A `model` table row (`ModelModel`): for connection models, the admin's changes (name, on/off, meta, access). */
-@Serializable
-data class ModelRecord(
-    val id: String,
-    @SerialName("user_id") val userId: String? = null,
-    @SerialName("base_model_id") val baseModelId: String? = null,
-    val name: String = id,
-    val params: JsonObject = EmptyBody,
-    val meta: JsonObject = EmptyBody,
-    @SerialName("access_grants") val accessGrants: List<Grant> = emptyList(),
-    @SerialName("is_active") val isActive: Boolean = true,
-    @SerialName("updated_at") val updatedAt: Long? = null,
-    @SerialName("created_at") val createdAt: Long? = null,
-)
-
-object ConnectionsApi {
-    suspend fun openai(): OpenAIConfig = Api.get("/openai/config")
-
-    suspend fun saveOpenai(config: OpenAIConfig): OpenAIConfig = Api.post("/openai/config/update", config)
-
-    suspend fun ollama(): OllamaConfig = Api.get("/ollama/config")
-
-    suspend fun saveOllama(config: OllamaConfig): OllamaConfig = Api.post("/ollama/config/update", config)
-
-    suspend fun options(): ConnectionsOptions = Api.get("/api/v1/configs/connections")
-
-    suspend fun saveOptions(options: ConnectionsOptions): ConnectionsOptions = Api.post("/api/v1/configs/connections", options)
-
-    /** `POST /openai/verify`: the connection's raw model list (or the upstream's error, passed through). */
-    suspend fun verifyOpenai(
-        url: String,
-        key: String,
-        config: JsonObject,
-    ): JsonElement = Api.json("POST", "/openai/verify", jsonObject("url" to url, "key" to key, "config" to config))
-
-    /** `POST /ollama/verify`: `{"version": "..."}`. */
-    suspend fun verifyOllama(
-        url: String,
-        key: String,
-    ): JsonElement = Api.json("POST", "/ollama/verify", jsonObject("url" to url, "key" to key.ifBlank { null }))
-
-    /** Every model the connections offer right now (`GET /api/models/base`, admin). */
-    suspend fun providerModels(): List<ProviderModel> = Api.get<ProviderModelList>("/api/models/base").data
-}
-
-object AdminModelsApi {
-    /** Rows of connection models the admin changed (`base_model_id` is null), including turned-off ones. */
-    suspend fun records(): List<ModelRecord> = Api.get("/api/v1/models/base")
-
-    suspend fun create(body: JsonObject): ModelRecord = Api.post("/api/v1/models/create", body)
-
-    suspend fun update(body: JsonObject): ModelRecord = Api.post("/api/v1/models/model/update", body)
-
-    suspend fun toggle(id: String): ModelRecord =
-        Api.decode(
-            ModelRecord.serializer(),
-            "POST",
-            "/api/v1/models/model/toggle",
-            null,
-            mapOf("id" to id),
+    /** `PATCH /connections/{id}` with a JSON merge patch and `If-Match`. */
+    suspend fun patchConnection(
+        id: String,
+        patch: JsonObject,
+        version: Int?,
+    ): Connection =
+        Http.json(
+            Connection.serializer(),
+            "PATCH",
+            "/api/v1/connections/${Http.seg(id)}",
+            headers = listOf("If-Match" to version?.let { "\"$it\"" }),
+            body = Http.RequestBody.JsonBody(patch),
         )
 
-    suspend fun delete(id: String): Boolean = Api.post("/api/v1/models/model/delete", jsonObject("id" to id))
-
-    /** `GET /api/v1/configs/models`: kept as an object because a POST without the optional dicts nulls them. */
-    suspend fun modelsConfig(): JsonObject = Api.get("/api/v1/configs/models")
-
-    suspend fun saveModelsConfig(config: JsonObject): JsonObject = Api.post("/api/v1/configs/models", config)
-
-    suspend fun arena(): ArenaConfig = Api.get("/api/v1/evaluations/config")
-
-    suspend fun saveArena(body: JsonObject): ArenaConfig = Api.post("/api/v1/evaluations/config", body)
-
-    suspend fun groups(): List<GroupRow> = PeopleApi.shareableGroups()
-
-    suspend fun searchUsers(query: String): List<UserRow> = PeopleApi.search(query).users
-
-    suspend fun userInfo(id: String): UserRow = PeopleApi.info(id)
+    /** `PATCH /models/{id}` (override of a base model, or an arena model) with a JSON merge patch and `If-Match`. */
+    suspend fun patchModel(
+        id: String,
+        patch: JsonObject,
+        version: Int?,
+    ): Model =
+        Http.json(
+            Model.serializer(),
+            "PATCH",
+            "/api/v1/models/${Http.seg(id)}",
+            headers = listOf("If-Match" to version?.let { "\"$it\"" }),
+            body = Http.RequestBody.JsonBody(patch),
+        )
 }
 
-/** `GET|POST /api/v1/evaluations/config`. */
-@Serializable
-data class ArenaConfig(
-    @SerialName("ENABLE_EVALUATION_ARENA_MODELS") val enabled: Boolean = true,
-    @SerialName("EVALUATION_ARENA_MODELS") val models: List<JsonObject> = emptyList(),
-)
+/**
+ * The JSON merge patch (RFC 7396) that turns [original] into [edited]: changed values, `null` for keys [edited]
+ * sets to null or leaves out, nested objects as patches of their own; arrays are replaced whole.
+ */
+fun mergePatch(
+    original: JsonObject,
+    edited: JsonObject,
+): JsonObject {
+    val out = LinkedHashMap<String, JsonElement>()
+    for (key in original.keys + edited.keys) {
+        val before = original[key] ?: JsonNull
+        val after = edited[key] ?: JsonNull
+        when {
+            before is JsonObject && after is JsonObject -> {
+                mergePatch(before, after).takeIf { it.isNotEmpty() }?.let { out[key] = it }
+            }
 
-/** A list of JSON objects as a [JsonArray] (request bodies). */
-internal fun List<JsonObject>.toJsonArray(): JsonArray = JsonArray(this)
+            before != after -> {
+                out[key] = after
+            }
+        }
+    }
+    return JsonObject(out)
+}
 
-/** Encode a [Grant] list for a request body. */
-internal fun List<Grant>.toJson(): JsonElement =
-    ApiJson.encodeToJsonElement(kotlinx.serialization.builtins.ListSerializer(Grant.serializer()), this)
+/** [mergePatch], except that the objects under [whole] are sent whole when they changed (the server replaces them). */
+fun patchReplacingWhole(
+    original: JsonObject,
+    edited: JsonObject,
+    whole: Set<String>,
+): JsonObject {
+    val out = LinkedHashMap(mergePatch(JsonObject(original.filterKeys { it !in whole }), JsonObject(edited.filterKeys { it !in whole })))
+    for (key in whole) {
+        val after = edited[key] ?: JsonNull
+        if ((original[key] ?: JsonNull) != after) out[key] = after
+    }
+    return JsonObject(out)
+}

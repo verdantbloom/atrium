@@ -127,6 +127,9 @@ export async function launch(base, { tag = 'e2e', out = null, viewport = DESKTOP
       // test declared it (s.expectAbort: e.g. speech streamed by a POST that "Stop" cuts off).
       if (navigating > 0 || r.stream || r.path === '/api/v1/realtime' || r.method === 'GET' || r.method === 'HEAD') return;
       if (expectedAborts.some((x) => x.path.test(r.path) && (!x.method || x.method === r.method))) return;
+      // Already answered 204: the server did the write and there is no body left to load. Chrome sometimes reports
+      // such a request cancelled afterwards (its net log shows it completed), e.g. one of two `POST .../read` at once.
+      if (r.status === 204) return;
     }
     problem(`request failed (${e.errorText}): ${r.method} ${r.path}`);
   });

@@ -1,170 +1,160 @@
 package atrium.features.share
 
-import atrium.core.api.ApiError
-import atrium.core.api.ApiJson
-import atrium.core.api.Chat
-import atrium.core.api.PeoplePage
-import atrium.core.api.SessionUser
-import atrium.core.api.jsonObject
-import kotlinx.serialization.builtins.ListSerializer
+import atrium.core.server.ApiProblem
+import atrium.core.server.DirectoryEntry
+import atrium.core.server.FieldError
+import atrium.core.server.FileAttachment
+import atrium.core.server.ServerJson
+import atrium.core.server.ShareLink
+import atrium.core.server.ShareLinkAudience
+import atrium.core.server.SharedChat
+import atrium.core.server.SharedChatFile
+import kotlin.js.Date
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** Shapes from the chats-rest fixtures (share, shared list, access) and users/all.json. */
-class ShareModelsTest {
+class ShareTest {
+    private val linkJson =
+        """{"id":"l1","token":"AbCdEfGhIjKlMnOpQrStUv","url":"http://127.0.0.1:22430/s/AbCdEfGhIjKlMnOpQrStUv",
+        "chatId":"c1","owner":{"id":"u1","name":"Ann","avatarUrl":null},"title":"Q3 budget","audience":"public",
+        "effectiveAudience":"signed_in","grants":[
+          {"principalType":"user","principalId":"u2","principal":{"id":"u2","name":"Bob","avatarUrl":null}},
+          {"principalType":"group","principalId":"g1","principal":{"id":"g1","name":"Finance","memberCount":3}}],
+        "snapshotAt":"2026-10-13T14:05:09.120Z","messageCount":2,"models":["Mock"],"expiresAt":null,"expired":false,
+        "createdAt":"2026-10-13T14:05:09.120Z","updatedAt":"2026-10-13T14:05:09.120Z","somethingNew":true}"""
+
     @Test
-    fun sharedListRow() {
-        val json =
-            """[{"id":"c0000000-0000-0000-0000-000000000002","chat_id":"c0000000-0000-0000-0000-000000000002","title":"Beta",
-            "share_id":"s0000000-0000-0000-0000-000000000002","updated_at":1700000300,"created_at":1700000200}]"""
-        val rows = ApiJson.decodeFromString(ListSerializer(SharedChatItem.serializer()), json)
-        assertEquals(1, rows.size)
-        assertEquals("s0000000-0000-0000-0000-000000000002", rows[0].shareId)
-        assertEquals("c0000000-0000-0000-0000-000000000002", rows[0].chatId)
-        assertEquals("Beta", rows[0].title)
-        assertEquals(1700000300L, rows[0].updatedAt)
+    fun decodesALinkAndItsGrants() {
+        val link = ServerJson.decodeFromString(ShareLink.serializer(), linkJson)
+        assertEquals(Audience.Public, Audience.of(link.audience))
+        assertEquals(Audience.SignedIn, Audience.of(link.effectiveAudience))
+        val grants = link.grants.map { ShareLogic.principalOf(it) }
+        assertEquals(listOf("Bob", "Finance"), grants.map { it.name })
+        assertFalse(grants[0].isGroup)
+        assertTrue(grants[1].isGroup)
+        assertEquals("3 members", grants[1].sub)
+        assertEquals("group", grants[1].input.principalType)
+        assertEquals(Audience.People, Audience.of(ShareLinkAudience("someday")))
     }
 
     @Test
-    fun shareResponseCarriesShareId() {
-        val json =
-            """{"id":"c1","user_id":"u2","title":"Alpha","chat":{"id":"","title":"Alpha","models":["mock"],"params":{},
-            "history":{"currentId":"m2","messages":{
-            "m1":{"id":"m1","parentId":null,"childrenIds":["m2"],"role":"user","content":"hello there","timestamp":1700000000,"models":["mock"]},
-            "m2":{"id":"m2","parentId":"m1","childrenIds":[],"role":"assistant","content":"General Kenobi","model":"mock","done":true,"timestamp":1700000003}}},
-            "messages":[],"tags":[],"files":[],"timestamp":1700000000000},
-            "updated_at":1700001000,"created_at":1700001000,"share_id":"sid-1","archived":false,"pinned":false,"meta":{},
-            "variables":{},"folder_id":null,"tasks":null,"summary":null,"current_message_id":null,"context_usage":null}"""
-        val chat = ApiJson.decodeFromString(Chat.serializer(), json)
-        assertEquals("sid-1", chat.shareId)
-        val t = ShareLogic.transcript(chat)
-        assertEquals(listOf("hello there", "General Kenobi"), t.map { it.content })
-        assertEquals(listOf("mock"), ShareLogic.modelsOf(t))
+    fun audiencesNeedTheirPermission() {
+        val keys = setOf("sharing.chats_signed_in")
+        assertTrue(ShareLogic.allowed(Audience.People) { it in keys })
+        assertTrue(ShareLogic.allowed(Audience.SignedIn) { it in keys })
+        assertFalse(ShareLogic.allowed(Audience.Public) { it in keys })
     }
 
     @Test
-    fun accessGrants() {
-        val json = """[{"id":"g1","principal_type":"user","principal_id":"00000000-0000-0000-0000-000000000003","permission":"read"}]"""
-        val grants = ApiJson.decodeFromString(ListSerializer(AccessGrant.serializer()), json)
-        assertEquals("user", grants[0].principalType)
-        assertEquals(listOf("00000000-0000-0000-0000-000000000003"), ShareLogic.peopleOf(grants))
-        assertEquals(Audience.People, ShareLogic.audienceOf(grants))
+    fun grantsAreAddedOnceAndRemoved() {
+        val bob = Principal("user", "u2", "Bob")
+        val fin = Principal("group", "g1", "Finance")
+        val list = ShareLogic.withGrant(ShareLogic.withGrant(listOf(bob), bob), fin)
+        assertEquals(listOf(bob, fin), list)
+        assertEquals(listOf(fin), ShareLogic.withoutGrant(list, bob))
+        // A user and a group with the same id are different principals.
+        assertEquals(3, ShareLogic.withGrant(list, Principal("group", "u2", "Odd")).size)
     }
 
     @Test
-    fun userSearch() {
-        val json =
-            """{"users":[{"status_emoji":null,"id":"u3","name":"Other","email":"other@example.com","role":"user","bio":null,
-            "groups":[],"is_active":false}],"total":1}"""
-        val list = ApiJson.decodeFromString(PeoplePage.serializer(), json)
-        assertEquals("Other", list.users.single().name)
-        assertEquals(1, list.total)
-    }
-}
-
-class ShareLogicTest {
-    private fun grant(
-        type: String,
-        id: String,
-    ) = AccessGrant(principalType = type, principalId = id, permission = "read")
-
-    @Test
-    fun audienceIsTheBroadestGrant() {
-        assertEquals(Audience.People, ShareLogic.audienceOf(emptyList()))
-        assertEquals(Audience.SignedIn, ShareLogic.audienceOf(listOf(grant("user", "*"), grant("user", "u3"))))
-        assertEquals(Audience.Anyone, ShareLogic.audienceOf(listOf(grant("user", "*"), grant("anyone", "*"))))
-        // A write grant to anyone is not an open link.
-        assertEquals(Audience.People, ShareLogic.audienceOf(listOf(AccessGrant(principalType = "anyone", principalId = "*", permission = "write"))))
+    fun directoryEntries() {
+        val u = ShareLogic.principalOf(DirectoryEntry(kind = "user", id = "u2", name = "Bob", avatarUrl = null, email = "bob@x", memberCount = null))
+        assertEquals(Principal("user", "u2", "Bob", "bob@x"), u)
+        val g = ShareLogic.principalOf(DirectoryEntry(kind = "group", id = "g1", name = "Ops", avatarUrl = null, email = null, memberCount = 1))
+        assertEquals("1 member", g.sub)
+        assertTrue(g.isGroup)
     }
 
+    private fun problem(
+        status: Int,
+        code: String,
+        errors: List<FieldError> = emptyList(),
+    ) = ApiProblem(
+        status = status,
+        code = code,
+        title = "t",
+        detail = "server says no",
+        errors = errors,
+    )
+
     @Test
-    fun grantsKeepPeopleAndGroups() {
-        val existing = listOf(AccessGrant("x1", "group", "g1", "read"), grant("user", "*"), grant("user", "u3"))
-        val anyone = ShareLogic.grantsFor(Audience.Anyone, listOf("u3", "u4", "u3"), existing)
+    fun openingProblemsFollowRule7() {
+        assertEquals(ShareLogic.Problem.NotFound, ShareLogic.problemOf(problem(404, "not_found")))
+        assertEquals(ShareLogic.Problem.Expired, ShareLogic.problemOf(problem(410, "sharing.link_expired")))
+        assertEquals(ShareLogic.Problem.SignInNeeded, ShareLogic.problemOf(problem(401, "unauthenticated")))
+        assertEquals(ShareLogic.Problem.NoAccess, ShareLogic.problemOf(problem(403, "sharing.not_admitted")))
+        assertEquals(ShareLogic.Problem.Pending, ShareLogic.problemOf(problem(403, "account_pending")))
+        assertEquals(ShareLogic.Problem.Offline, ShareLogic.problemOf(problem(0, "network_error")))
+        assertEquals(ShareLogic.Problem.Failed, ShareLogic.problemOf(problem(500, "internal")))
+    }
+
+    @Test
+    fun refusedChangesInOurWords() {
+        val grants = listOf(Principal("user", "u2", "Bob"), Principal("group", "g1", "Finance"))
         assertEquals(
-            listOf(grant("anyone", "*"), grant("user", "u3"), grant("user", "u4"), grant("group", "g1")),
-            anyone,
+            "Your account may not share this widely.",
+            ShareLogic.changeProblem(problem(422, "validation_failed", listOf(FieldError("audience", "not_allowed", "x"))), grants),
         )
-        val people = ShareLogic.grantsFor(Audience.People, listOf("u3"), existing)
-        assertEquals(listOf(grant("user", "u3"), grant("group", "g1")), people)
-        assertEquals(listOf(grant("user", "*")), ShareLogic.grantsFor(Audience.SignedIn, emptyList(), emptyList()))
-        // Round trip: what we send reads back as the same audience and people.
-        assertEquals(Audience.Anyone, ShareLogic.audienceOf(anyone))
-        assertEquals(listOf("u3", "u4"), ShareLogic.peopleOf(anyone))
+        assertEquals(
+            "You can only share with groups you belong to (Finance).",
+            ShareLogic.changeProblem(problem(422, "validation_failed", listOf(FieldError("grants[1]", "not_allowed", "x"))), grants),
+        )
+        assertEquals(
+            "Bob is no longer available.",
+            ShareLogic.changeProblem(problem(422, "validation_failed", listOf(FieldError("grants[0]", "not_found", "x"))), grants),
+        )
+        assertEquals("This chat has no messages to share yet.", ShareLogic.changeProblem(problem(409, "sharing.chat_empty"), grants))
+        assertEquals("server says no", ShareLogic.changeProblem(problem(500, "internal"), grants))
     }
 
     @Test
-    fun permissionsDecideTheOptions() {
-        val perms = jsonObject("sharing" to mapOf("public_chats" to false, "open_chats" to true), "access_grants" to mapOf("allow_users" to true))
-        val user = SessionUser(id = "u", role = "user", permissions = perms)
-        assertTrue(ShareLogic.allowed(user, Audience.People))
-        assertFalse(ShareLogic.allowed(user, Audience.SignedIn))
-        assertTrue(ShareLogic.allowed(user, Audience.Anyone))
-        assertTrue(ShareLogic.canAddPeople(user))
-        val admin = SessionUser(id = "a", role = "admin")
-        assertTrue(Audience.entries.all { ShareLogic.allowed(admin, it) })
-        assertFalse(ShareLogic.allowed(null, Audience.Anyone))
-        assertFalse(ShareLogic.canAddPeople(SessionUser(id = "u", role = "user")))
+    fun expiryIsCountedFromNow() {
+        val now = Date(2026, 9, 12, 12, 0, 0).getTime()
+        assertNull(ShareLogic.expiresAt(Expiry.Never, now))
+        assertEquals(Date(now + 7 * 86_400_000.0).toISOString(), ShareLogic.expiresAt(Expiry.Week, now))
     }
 
     @Test
-    fun problems() {
-        val notFound = ApiError(401, "We could not find what you're looking for :/")
-        val invalid = ApiError(401, "Your session has expired or the token is invalid. Please sign in again.")
-        val denied = ApiError(401, "You do not have permission to access this resource. Please contact your administrator for assistance.")
-        assertEquals(ShareLogic.Problem.NotFound, ShareLogic.problemOf(notFound, signedIn = false))
-        assertEquals(ShareLogic.Problem.NotFound, ShareLogic.problemOf(notFound, signedIn = true))
-        assertEquals(ShareLogic.Problem.SignInNeeded, ShareLogic.problemOf(invalid, signedIn = false))
-        assertEquals(ShareLogic.Problem.NoAccess, ShareLogic.problemOf(denied, signedIn = true))
-        assertEquals(ShareLogic.Problem.Offline, ShareLogic.problemOf(ApiError(0, "Can't reach the server."), signedIn = true))
-        assertEquals(ShareLogic.Problem.Failed, ShareLogic.problemOf(ApiError(500, "boom"), signedIn = true))
-        assertEquals(ShareLogic.Problem.NotFound, ShareLogic.problemOf(ApiError(404, "nope"), signedIn = false))
-    }
-
-    @Test
-    fun linksAndPaths() {
-        assertEquals("http://h:1/s/abc", ShareLogic.linkFor("http://h:1/", "abc"))
-        assertEquals("c1", chatIdOf("/c/c1"))
-        assertNull(chatIdOf("/c/"))
-        assertNull(chatIdOf("/"))
-        assertNull(chatIdOf("/c/c1/extra"))
-        assertNull(chatIdOf("/s/c1"))
+    fun titles() {
+        assertEquals("Untitled chat", ShareLogic.titleOf(null))
         assertEquals("Untitled chat", ShareLogic.titleOf("  "))
-        assertEquals("Alpha", ShareLogic.titleOf(" Alpha "))
+        assertEquals("Trip", ShareLogic.titleOf(" Trip "))
     }
 
     @Test
-    fun transcriptFollowsTheCurrentBranchAndSkipsSystem() {
-        val json =
-            """{"id":"c","chat":{"history":{"currentId":"a2","messages":{
-            "s":{"id":"s","parentId":null,"childrenIds":["u"],"role":"system","content":"be nice"},
-            "u":{"id":"u","parentId":"s","childrenIds":["a1","a2"],"role":"user","content":"q"},
-            "a1":{"id":"a1","parentId":"u","childrenIds":[],"role":"assistant","content":"first","modelName":"Mock"},
-            "a2":{"id":"a2","parentId":"u","childrenIds":[],"role":"assistant","content":"second","model":"mock"}}}}}"""
-        val chat = ApiJson.decodeFromString(Chat.serializer(), json)
-        assertEquals(listOf("q", "second"), ShareLogic.transcript(chat).map { it.content })
+    fun onlyFilesTheLinkMakesReadableAreShown() {
+        val img = FileAttachment(fileId = "f1", name = "cat.png", mediaType = "image/png")
+        val pdf = FileAttachment(fileId = "f2", name = "report.pdf", mediaType = "application/pdf")
+        val files = listOf(SharedChatFile(fileId = "f1", name = "cat.png", mediaType = "image/png", sizeBytes = 10, contentUrl = "/api/v1/shared/t/files/f1/content"))
+        assertEquals("/api/v1/shared/t/files/f1/content", ShareLogic.readableFile(img, files)?.contentUrl)
+        assertNull(ShareLogic.readableFile(pdf, files))
+        assertEquals("report.pdf", ShareLogic.attachmentName(pdf))
     }
 
     @Test
-    fun transcriptFallsBackToTheFlatList() {
+    fun decodesASharedChat() {
         val json =
-            """{"id":"c","chat":{"messages":[{"id":"m1","role":"user","content":"hi"},{"id":"m2","role":"assistant","content":"yo","model":"x"}]}}"""
-        val chat = ApiJson.decodeFromString(Chat.serializer(), json)
-        val t = ShareLogic.transcript(chat)
-        assertEquals(listOf("hi", "yo"), t.map { it.content })
-        assertEquals(listOf("x"), ShareLogic.modelsOf(t))
+            """{"token":"t","title":null,"owner":null,"snapshotAt":"2026-10-13T14:05:09.120Z","messageCount":2,"models":["Mock"],
+            "messages":[{"id":"m1","chatId":"c1","parentId":null,"role":"user","content":"Hi","parts":[],"attachments":[],
+            "model":null,"modelName":null,"arena":null,"status":"completed","finishReason":null,"error":null,"citations":[],
+            "statusSteps":[],"usage":null,"followUps":[],"rating":null,"runId":null,"edited":false,
+            "createdAt":"2026-10-13T14:05:09.120Z","updatedAt":"2026-10-13T14:05:09.120Z","completedAt":null}],
+            "files":[],"audience":"public","expiresAt":null,"isOwner":false,"canContinue":false}"""
+        val chat = ServerJson.decodeFromString(SharedChat.serializer(), json)
+        assertNull(chat.owner)
+        assertFalse(chat.canContinue)
+        assertEquals("Hi", chat.messages.single().content)
+        assertEquals("Untitled chat", ShareLogic.titleOf(chat.title))
     }
 
     @Test
-    fun transcriptWithAStaleCurrentIdUsesTheNewest() {
-        val json =
-            """{"id":"c","chat":{"history":{"currentId":"gone","messages":{
-            "u":{"id":"u","parentId":null,"childrenIds":["a"],"role":"user","content":"q","timestamp":1},
-            "a":{"id":"a","parentId":"u","childrenIds":[],"role":"assistant","content":"r","timestamp":2}}}}}"""
-        val chat = ApiJson.decodeFromString(Chat.serializer(), json)
-        assertEquals(listOf("q", "r"), ShareLogic.transcript(chat).map { it.content })
+    fun chatIdsOfPaths() {
+        assertEquals("abc", chatIdOf("/c/abc"))
+        assertNull(chatIdOf("/c/"))
+        assertNull(chatIdOf("/c/abc/x"))
+        assertNull(chatIdOf("/notes"))
     }
 }

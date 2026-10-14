@@ -1,9 +1,11 @@
 package atrium.features.share
 
-import atrium.core.api.ApiError
 import atrium.core.format.Format
 import atrium.core.nav.Link
 import atrium.core.nav.Nav
+import atrium.core.server.ApiProblem
+import atrium.core.server.Server
+import atrium.core.server.ShareLink
 import atrium.core.state.AppScope
 import atrium.core.state.useStore
 import atrium.core.ui.Button
@@ -18,6 +20,7 @@ import atrium.core.ui.NoticeKind
 import atrium.core.ui.SelectField
 import atrium.core.ui.SelectOption
 import atrium.core.ui.Skeleton
+import atrium.core.ui.Tag
 import atrium.core.ui.TextField
 import atrium.core.ui.ToastKind
 import atrium.core.ui.Toasts
@@ -35,12 +38,23 @@ import react.dom.html.ReactHTML.ul
 import react.useEffect
 import react.useState
 
-/** What the list shows: the loaded rows and whether the server may have more. */
+/** Sort orders of the links list (`GET /share-links?sort=`). */
+enum class SharedOrder(
+    val server: String,
+    val label: String,
+) {
+    Updated("-updatedAt", "Last updated"),
+    Created("-createdAt", "Newest first"),
+    Title("title", "Title A–Z"),
+}
+
+/** What the list shows: the loaded rows and the cursor of the next page. */
 private data class SharedPage(
-    val items: List<SharedChatItem>,
-    val page: Int,
-    val more: Boolean,
-)
+    val items: List<ShareLink>,
+    val cursor: String?,
+) {
+    val more: Boolean get() = cursor != null
+}
 
 /** Settings → Shared links: every link the user created, with copy, open, delete and "delete all". */
 val SharedLinksTab =
@@ -52,30 +66,33 @@ val SharedLinksTab =
         val (error, setError) = useState<String?>(null)
         val (reload, setReload) = useState(0)
         val (loadingMore, setLoadingMore) = useState(false)
-        val (deleting, setDeleting) = useState<SharedChatItem?>(null)
+        val (deleting, setDeleting) = useState<ShareLink?>(null)
+        val q = query.trim().takeIf { it.length >= 2 }
         val (confirmAll, setConfirmAll) = useState(false)
         val (busy, setBusy) = useState(false)
 
-        useEffect(query, order, signal, reload) {
-            if (query.isNotEmpty()) delay(250)
+        useEffect(q, order, signal, reload) {
+            if (q != null) delay(250)
             try {
-                val items = ShareApi.list(1, query, order)
-                setData(SharedPage(items, 1, items.size >= ShareApi.PAGE_SIZE))
+                val page = Server.sharing.listShareLinks(q = q, sort = order.server)
+                setData(SharedPage(page.items, page.nextCursor))
                 setError(null)
-            } catch (e: ApiError) {
-                setError(e.detail)
+            } catch (e: ApiProblem) {
+                setError(e.text)
             }
         }
 
         fun loadMore() {
             val current = data ?: return
+            val cursor = current.cursor ?: return
             setLoadingMore(true)
             AppScope.launch {
                 try {
-                    val next = ShareApi.list(current.page + 1, query, order)
-                    setData(SharedPage(current.items + next, current.page + 1, next.size >= ShareApi.PAGE_SIZE))
-                } catch (e: ApiError) {
-                    Toasts.show(e.detail, ToastKind.Error)
+                    val next = Server.sharing.listShareLinks(cursor = cursor, q = q, sort = order.server)
+                    val seen = current.items.mapTo(HashSet()) { it.id }
+                    setData(SharedPage(current.items + next.items.filter { seen.add(it.id) }, next.nextCursor))
+                } catch (e: ApiProblem) {
+                    Toasts.show(e.text, ToastKind.Error)
                 } finally {
                     setLoadingMore(false)
                 }
@@ -157,9 +174,9 @@ val SharedLinksTab =
                 data.items.isEmpty() -> {
                     EmptyState {
                         icon = IconName.Link
-                        title = if (query.isEmpty()) "No shared links yet" else "No links match \"$query\""
+                        title = if (q == null) "No shared links yet" else "No links match \"$q\""
                         body =
-                            if (query.isEmpty()) {
+                            if (q == null) {
                                 "Open a chat and use the share button at the top to create a link."
                             } else {
                                 null
@@ -172,21 +189,46 @@ val SharedLinksTab =
                         className = cx("share-list")
                         ariaLabel = "Shared links"
                         for (item in data.items) {
+                            val audience = Audience.of(item.effectiveAudience)
                             li {
-                                key = react.Key(item.shareId)
+                                key = react.Key(item.id)
                                 className = cx("share-row")
                                 asDynamic()["data-testid"] = "shared-row"
                                 div {
                                     className = cx("share-row-main")
                                     Link {
-                                        to = "/s/${item.shareId}"
+                                        to = "/s/${item.token}"
                                         className = cx("share-row-title", "truncate")
                                         title = ShareLogic.titleOf(item.title)
                                         +ShareLogic.titleOf(item.title)
                                     }
                                     span {
                                         className = cx("share-row-meta")
-                                        +"Updated ${Format.age(item.updatedAt)} · created ${Format.dateTime(item.createdAt)}"
+                                        Tag {
+                                            icon =
+                                                if (audience ==
+                                                    Audience.Public
+                                                ) {
+                                                    IconName.Globe
+                                                } else if (audience ==
+                                                    Audience.SignedIn
+                                                ) {
+                                                    IconName.Users
+                                                } else {
+                                                    IconName.Lock
+                                                }
+                                            +audience.label
+                                        }
+                                        if (item.expired) {
+                                            Tag { +"Expired" }
+                                        }
+                                        span {
+                                            +(
+                                                " ${if (item.messageCount == 1) "1 message" else "${item.messageCount} messages"} · " +
+                                                    "snapshot ${Format.age(Format.epochSeconds(item.snapshotAt))} · " +
+                                                    "created ${Format.dateTime(Format.epochSeconds(item.createdAt))}"
+                                            )
+                                        }
                                     }
                                 }
                                 div {
@@ -195,7 +237,7 @@ val SharedLinksTab =
                                         icon = IconName.Copy
                                         label = "Copy link to ${ShareLogic.titleOf(item.title)}"
                                         testId = "shared-copy"
-                                        onClick = { AppScope.launch { copyText(ShareLogic.linkFor(pageOrigin(), item.shareId)) } }
+                                        onClick = { AppScope.launch { copyText(item.url) } }
                                     }
                                     IconButton {
                                         icon = IconName.Prompt
@@ -242,12 +284,12 @@ val SharedLinksTab =
                     setBusy(true)
                     AppScope.launch {
                         try {
-                            ShareApi.unshare(item.chatId)
+                            Server.sharing.deleteShareLink(item.id)
                             setDeleting(null)
                             ShareSignal.bump()
                             Toasts.show("Link deleted", ToastKind.Ok)
-                        } catch (e: ApiError) {
-                            Toasts.show(e.detail, ToastKind.Error)
+                        } catch (e: ApiProblem) {
+                            Toasts.show(e.text, ToastKind.Error)
                         } finally {
                             setBusy(false)
                         }
@@ -269,13 +311,13 @@ val SharedLinksTab =
                     setBusy(true)
                     AppScope.launch {
                         try {
-                            ShareApi.unshareAll()
+                            Server.sharing.deleteAllShareLinks(confirm = true)
                             setConfirmAll(false)
                             setQuery("")
                             ShareSignal.bump()
                             Toasts.show("All links deleted", ToastKind.Ok)
-                        } catch (e: ApiError) {
-                            Toasts.show(e.detail, ToastKind.Error)
+                        } catch (e: ApiProblem) {
+                            Toasts.show(e.text, ToastKind.Error)
                         } finally {
                             setBusy(false)
                         }

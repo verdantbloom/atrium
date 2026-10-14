@@ -1,140 +1,152 @@
 package atrium.features.adminconnectionsmodels
 
-import atrium.core.api.ApiError
-import atrium.core.api.ApiJson
-import atrium.core.api.EmptyBody
-import atrium.core.api.arr
-import atrium.core.api.bool
-import atrium.core.api.obj
-import atrium.core.api.str
-import atrium.core.api.strOrNumber
+import atrium.core.server.ApiProblem
+import atrium.core.server.Connection
+import atrium.core.server.ConnectionAuth
+import atrium.core.server.ConnectionAuthType
+import atrium.core.server.ConnectionAzure
+import atrium.core.server.ConnectionCheckModel
+import atrium.core.server.ConnectionCheckRequest
+import atrium.core.server.ConnectionCheckResult
+import atrium.core.server.ConnectionCreate
+import atrium.core.server.ConnectionKind
+import atrium.core.server.ConnectionStatus
+import atrium.core.server.ConnectionTimeoutsInput
+import atrium.core.server.ModelsSettings
+import atrium.core.server.ModelsSettingsUpdate
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
-/** The two kinds of connection the server stores. */
-enum class ConnKind(
-    val label: String,
-) {
-    OpenAI("OpenAI-compatible"),
-    Ollama("Ollama"),
+/** What the page says about each connection kind (`ConnectionKind`). */
+object Kinds {
+    val all = listOf(ConnectionKind.Openai, ConnectionKind.OpenaiResponses, ConnectionKind.Ollama, ConnectionKind.Anthropic)
+
+    fun label(kind: ConnectionKind): String =
+        when (kind) {
+            ConnectionKind.Openai -> "OpenAI-compatible"
+            ConnectionKind.OpenaiResponses -> "OpenAI Responses"
+            ConnectionKind.Ollama -> "Ollama"
+            ConnectionKind.Anthropic -> "Anthropic"
+            else -> kind.value
+        }
+
+    fun description(kind: ConnectionKind): String =
+        when (kind) {
+            ConnectionKind.Openai -> {
+                "OpenAI and every server that speaks its chat API: " +
+                    "vLLM, LM Studio, llama.cpp, OpenRouter, Azure OpenAI."
+            }
+
+            ConnectionKind.OpenaiResponses -> {
+                "OpenAI's Responses API."
+            }
+
+            ConnectionKind.Ollama -> {
+                "Ollama servers on your machines or network."
+            }
+
+            ConnectionKind.Anthropic -> {
+                "Anthropic's Messages API (Claude models)."
+            }
+
+            else -> {
+                ""
+            }
+        }
+
+    fun urlPlaceholder(kind: ConnectionKind): String =
+        when (kind) {
+            ConnectionKind.Ollama -> "http://localhost:11434"
+            ConnectionKind.Anthropic -> "https://api.anthropic.com"
+            else -> "https://api.openai.com/v1"
+        }
+
+    fun urlHint(kind: ConnectionKind): String =
+        when (kind) {
+            ConnectionKind.Ollama -> "Where the Ollama server listens."
+            ConnectionKind.Anthropic -> "The API's address, without /v1."
+            else -> "The API's base URL, usually ending in /v1."
+        }
+
+    /** The kind's master switch in the models settings. */
+    fun isOn(
+        settings: ModelsSettings,
+        kind: ConnectionKind,
+    ): Boolean =
+        when (kind) {
+            ConnectionKind.Openai -> settings.openaiEnabled
+            ConnectionKind.OpenaiResponses -> settings.responsesEnabled
+            ConnectionKind.Ollama -> settings.ollamaEnabled
+            ConnectionKind.Anthropic -> settings.anthropicEnabled
+            else -> true
+        }
+
+    /** The settings field of the kind's master switch (for `lockedFields`). */
+    fun settingKey(kind: ConnectionKind): String =
+        when (kind) {
+            ConnectionKind.OpenaiResponses -> "responsesEnabled"
+            else -> "${kind.value}Enabled"
+        }
+
+    fun switchPatch(
+        kind: ConnectionKind,
+        on: Boolean,
+    ): ModelsSettingsUpdate =
+        when (kind) {
+            ConnectionKind.Openai -> ModelsSettingsUpdate(openaiEnabled = on)
+            ConnectionKind.OpenaiResponses -> ModelsSettingsUpdate(responsesEnabled = on)
+            ConnectionKind.Ollama -> ModelsSettingsUpdate(ollamaEnabled = on)
+            else -> ModelsSettingsUpdate(anthropicEnabled = on)
+        }
 }
 
-/**
- * One connection as the page shows it. The server keeps connections as parallel lists (URLs, keys) plus a config
- * object per index; [config] is that object as stored, so keys Atrium doesn't edit survive a save.
- */
-data class Connection(
-    val url: String,
-    val key: String,
-    val config: JsonObject,
-) {
-    val enabled: Boolean get() = config["enable"].bool ?: true
-    val prefixId: String? get() = config["prefix_id"].str?.trim()?.takeIf { it.isNotEmpty() }
-    val tags: List<String> get() = config["tags"].arr?.mapNotNull { it.obj?.get("name").str ?: it.str }.orEmpty()
-    val modelIds: List<String> get() = config["model_ids"].arr?.mapNotNull { it.str }.orEmpty()
-    val authType: String get() = config["auth_type"].str ?: "bearer"
-    val azure: Boolean get() = config["azure"].bool == true || config["provider"].str == "azure"
-    val headers: JsonObject? get() = config["headers"].obj?.takeIf { it.isNotEmpty() }
+/** How a connection signs in upstream (`ConnectionAuthType`). */
+object AuthTypes {
+    val all =
+        listOf(ConnectionAuthType.ApiKey, ConnectionAuthType.None, ConnectionAuthType.AtriumIdentity, ConnectionAuthType.UserOauthToken)
 
-    fun connectionType(kind: ConnKind): String = config["connection_type"].str ?: if (kind == ConnKind.Ollama) "local" else "external"
+    fun label(type: String): String =
+        when (type) {
+            "api_key" -> "API key"
+            "none" -> "None"
+            "atrium_identity" -> "Atrium identity token"
+            "user_oauth_token" -> "The person's sign-in token"
+            else -> type
+        }
+
+    fun hint(type: String): String =
+        when (type) {
+            "api_key" -> "The key is stored encrypted and never shown again."
+            "none" -> "The server needs no credentials."
+            "atrium_identity" -> "Each request carries a short-lived token signed by Atrium for the person who sends it."
+            "user_oauth_token" -> "Each request carries the token of the identity provider the person signed in with."
+            else -> ""
+        }
+
+    /** Auth types that use the stored key (`user_oauth_token` uses it for model list reads, if set). */
+    fun usesKey(type: String) = type == "api_key" || type == "user_oauth_token"
 }
-
-/** Both connection lists and their on/off switches, as loaded. */
-data class ConnectionsState(
-    val openaiEnabled: Boolean,
-    val openai: List<Connection>,
-    val ollamaEnabled: Boolean,
-    val ollama: List<Connection>,
-)
 
 object ConnectionsLogic {
-    /** The config stored for index [i] (older servers keyed configs by URL). */
-    private fun configAt(
-        configs: JsonObject,
-        i: Int,
-        url: String,
-    ): JsonObject = configs[i.toString()].obj ?: configs[url].obj ?: EmptyBody
-
-    fun openaiList(c: OpenAIConfig): List<Connection> =
-        c.urls.mapIndexed { i, url -> Connection(url, c.keys.getOrNull(i) ?: "", configAt(c.configs, i, url)) }
-
-    fun ollamaList(c: OllamaConfig): List<Connection> =
-        c.urls.mapIndexed { i, url ->
-            val cfg = configAt(c.configs, i, url)
-            Connection(url, cfg["key"].str ?: "", cfg)
-        }
-
-    private fun indexed(list: List<Connection>): JsonObject = JsonObject(list.withIndex().associate { (i, c) -> i.toString() to c.config })
-
-    /** The `POST /openai/config/update` body for [list] (keys padded to the URLs, configs re-indexed). */
-    fun openaiForm(
-        enabled: Boolean,
-        list: List<Connection>,
-    ): OpenAIConfig = OpenAIConfig(enabled, list.map { it.url }, list.map { it.key }, indexed(list))
-
-    /** The `POST /ollama/config/update` body; an Ollama key is stored in the connection's config. */
-    fun ollamaForm(
-        enabled: Boolean,
-        list: List<Connection>,
-    ): OllamaConfig =
-        OllamaConfig(
-            enabled,
-            list.map { it.url },
-            indexed(
-                list.map { c ->
-                    c.copy(
-                        config =
-                            JsonObject(
-                                if (c.key.isBlank()) {
-                                    c.config - "key"
-                                } else {
-                                    c.config +
-                                        ("key" to JsonPrimitive(c.key))
-                                },
-                            ),
-                    )
-                },
-            ),
-        )
-
-    /** [list] with [index] replaced by [conn] (or [conn] added when [index] is null). */
-    fun upsert(
-        list: List<Connection>,
-        index: Int?,
-        conn: Connection,
-    ): List<Connection> =
-        if (index == null ||
-            index !in list.indices
-        ) {
-            list + conn
-        } else {
-            list.mapIndexed { i, c -> if (i == index) conn else c }
-        }
-
-    fun remove(
-        list: List<Connection>,
-        index: Int,
-    ): List<Connection> = list.filterIndexed { i, _ -> i != index }
-
-    fun withEnabled(
-        conn: Connection,
-        on: Boolean,
-    ): Connection = conn.copy(config = JsonObject(conn.config + ("enable" to JsonPrimitive(on))))
-
-    /** A short name for a connection: host and path, without the scheme. */
-    fun displayName(url: String): String {
+    /** A short name for an address: host and path, without the scheme. */
+    fun displayUrl(url: String): String {
         val trimmed = url.trim().removeSuffix("/")
-        val noScheme = trimmed.substringAfter("://", trimmed)
-        return noScheme.ifEmpty { url }
+        return trimmed.substringAfter("://", trimmed).ifEmpty { url }
     }
 
-    /** Trim spaces and trailing slashes; the server appends paths (`/models`, `/api/tags`) to the base URL. */
+    /** Trim spaces and trailing slashes, as the server does (rule 2). */
     fun normalizeUrl(url: String): String = url.trim().trimEnd('/')
 
     /** `http(s)://host...`: anything else can't be a connection. */
     fun isValidUrl(url: String): Boolean = Regex("^https?://[^\\s/]+.*$", RegexOption.IGNORE_CASE).matches(url.trim())
+
+    /** `ConnectionPrefix`: letters, digits, `_` and `-` (no dots or slashes), at most 32, not `my`. */
+    fun isValidPrefix(prefix: String): Boolean =
+        Regex("^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$").matches(prefix) && !prefix.equals("my", ignoreCase = true)
 
     /** Split a comma/newline separated list (model ids, tags), trimmed, without blanks or duplicates. */
     fun splitList(text: String): List<String> =
@@ -145,187 +157,345 @@ object ConnectionsLogic {
             .distinct()
 
     /**
-     * Extra headers typed as a JSON object. Blank = none (null), otherwise an object of string/number values, or an
+     * Extra headers typed as a JSON object of text (or number) values. Blank = none, otherwise the headers or an
      * error message.
      */
-    fun parseHeaders(text: String): Result<JsonObject?> {
-        if (text.isBlank()) return Result.success(null)
+    fun parseHeaders(text: String): Result<Map<String, String>> {
+        if (text.isBlank()) return Result.success(emptyMap())
+        val bad = IllegalArgumentException("Headers must be a JSON object, like {\"X-Team\": \"blue\"}.")
         val parsed =
             try {
-                ApiJson.parseToJsonElement(text)
+                Json.parseToJsonElement(text)
             } catch (_: Throwable) {
-                return Result.failure(IllegalArgumentException("Headers must be a JSON object, like {\"X-Team\": \"blue\"}."))
+                return Result.failure(bad)
             }
-        val obj =
-            parsed as? JsonObject
-                ?: return Result.failure(IllegalArgumentException("Headers must be a JSON object, like {\"X-Team\": \"blue\"}."))
-        if (obj.values.any { (it as? JsonPrimitive)?.strOrNumber == null }) {
-            return Result.failure(IllegalArgumentException("Each header value must be text or a number."))
+        val obj = parsed as? JsonObject ?: return Result.failure(bad)
+        val out = LinkedHashMap<String, String>()
+        for ((k, v) in obj) {
+            val p = v as? JsonPrimitive
+            if (p == null || p is JsonNull) return Result.failure(IllegalArgumentException("Each header value must be text or a number."))
+            out[k] = p.content
         }
-        return Result.success(obj.takeIf { it.isNotEmpty() })
+        return Result.success(out)
     }
+
+    fun headersText(headers: Map<String, String>): String =
+        if (headers.isEmpty()) "" else JsonObject(headers.mapValues { JsonPrimitive(it.value) }).toString()
+
+    /** Seconds as typed ("" = use the setting) to milliseconds; null for blank, failure for anything else. */
+    fun parseSeconds(text: String): Result<Int?> {
+        if (text.isBlank()) return Result.success(null)
+        val v =
+            text.trim().replace(',', '.').toDoubleOrNull() ?: return Result.failure(IllegalArgumentException("Enter a number of seconds."))
+        if (v <= 0) return Result.failure(IllegalArgumentException("Enter a number of seconds above 0."))
+        return Result.success((v * 1000).toInt())
+    }
+
+    fun secondsText(ms: Int?): String {
+        if (ms == null) return ""
+        return if (ms % 1000 == 0) (ms / 1000).toString() else (ms / 1000.0).toString()
+    }
+
+    /** Status of a connection, in a few words, with how it should look. */
+    fun statusLabel(c: Connection): Pair<String, String> =
+        when (c.status) {
+            ConnectionStatus.Off -> "Off" to "warn"
+            ConnectionStatus.Paused -> "Paused" to "muted"
+            ConnectionStatus.NoModels -> "No models" to "danger"
+            ConnectionStatus.Ready -> (c.modelCount?.let { if (it == 1) "1 model" else "$it models" } ?: "Ready") to "ok"
+            else -> c.status.value to "muted"
+        }
+
+    /** What a check found, in one line. */
+    fun checkSummary(
+        r: ConnectionCheckResult,
+        kind: ConnectionKind,
+    ): String {
+        if (!r.ok) {
+            val why = r.error?.let { reasonLabel(it.reason) + (it.upstreamStatus?.let { s -> " (HTTP $s)" } ?: "") } ?: "Failed"
+            return "Couldn't connect: $why. ${r.error?.message ?: ""}".trim()
+        }
+        val n = r.modelCount
+        val offered = r.models.count { it.offered && it.skipped == null }
+        val count =
+            when (n) {
+                0 -> "it lists no models"
+                1 -> "1 model"
+                else -> "$n models"
+            }
+        val head = if (kind == ConnectionKind.Ollama && r.version != null) "Connected to Ollama ${r.version}" else "Connected"
+        val extra = if (n > 0 && offered != n) " ($offered offered)" else ""
+        return if (n == 0) "$head, but $count." else "$head. $count$extra."
+    }
+
+    fun reasonLabel(reason: String): String =
+        when (reason) {
+            "unreachable" -> "nothing answers at this address"
+            "timeout" -> "no answer in time"
+            "address_not_allowed" -> "the address is not allowed"
+            "tls_failed" -> "the secure connection failed"
+            "refused" -> "the provider refused the credentials"
+            "rejected" -> "the provider rejected the request"
+            "upstream_status" -> "the provider answered with an error"
+            "invalid_response" -> "the answer is not a model list"
+            else -> reason
+        }
+
+    /** A model a check found, with why it isn't offered (if it isn't). */
+    fun checkNote(m: ConnectionCheckModel): String? =
+        when {
+            m.skipped != null -> "skipped: ${m.skipped}"
+            m.shadowedBy?.startsWith("connection:") == true -> "served by an earlier connection"
+            m.shadowedBy?.startsWith("model:") == true -> "an Atrium model uses this id"
+            !m.listed -> "not listed by the provider"
+            !m.offered -> "not offered"
+            else -> null
+        }
 
     /**
-     * What a check of the connection found: the ids of the models an OpenAI-compatible server lists (objects with
-     * `id`, or plain strings for Azure deployments), or Ollama's version.
+     * The form field a server field problem belongs to (`baseUrl` → `url`, `timeouts.idleTimeoutMs` →
+     * `timeouts`).
      */
-    fun checkResult(
-        kind: ConnKind,
-        response: JsonElement,
-    ): CheckResult {
-        if (kind == ConnKind.Ollama) {
-            val version = response.obj?.get("version").str
-            return CheckResult.Ok(emptyList(), version)
+    fun formField(serverField: String): String {
+        val head = serverField.substringBefore('.').substringBefore('[')
+        return when (head) {
+            "baseUrl" -> "url"
+            "apiKey" -> "key"
+            "modelAllowlist" -> "allowlist"
+            "azure" -> "apiVersion"
+            "auth" -> "auth"
+            else -> head
         }
-        val obj = response.obj
-        obj?.get("error")?.let { err ->
-            val msg = err.str ?: err.obj?.get("message").str ?: err.toString()
-            return CheckResult.Failed(msg)
-        }
-        val list = (obj?.get("data") ?: response) as? JsonArray ?: return CheckResult.Failed("The server's answer doesn't list any models.")
-        val ids = list.mapNotNull { it.obj?.get("id").str ?: it.str }
-        return CheckResult.Ok(ids, null)
     }
 
-    /**
-     * An error from a check or a save, in our words. The server reports unreachable hosts with a generic "Server
-     * Connection Error" (prefixed by its own name), and passes upstream errors through with their status.
-     */
-    fun errorText(e: Throwable): String {
-        if (e !is ApiError) return e.message ?: "Something went wrong."
-        val detail = e.detail.trim()
-        return when {
-            e.status == 0 -> detail
-            detail.endsWith("Server Connection Error") -> "Couldn't reach a server at this address."
-            e.status == 401 || e.status == 403 -> "The server refused the request ($detail)."
-            e.status >= 500 && detail.isEmpty() -> "The server answered with an error (${e.status})."
-            e.status == 422 -> "The server rejected the settings: $detail"
-            else -> "The server answered ${e.status}: $detail"
-        }
-    }
-}
-
-/** The outcome of "Check connection". */
-sealed interface CheckResult {
-    data class Ok(
-        val models: List<String>,
-        val version: String?,
-    ) : CheckResult {
-        fun summary(kind: ConnKind): String =
-            if (kind == ConnKind.Ollama) {
-                "Connected" + (version?.let { " to Ollama $it." } ?: ".")
-            } else {
-                when (models.size) {
-                    0 -> "Connected, but the server lists no models."
-                    1 -> "Connected. 1 model."
-                    else -> "Connected. ${models.size} models."
+    /** Field problems of a `422` by form field (first message each), with the server's wording. */
+    fun fieldErrors(e: ApiProblem): Map<String, String> =
+        buildMap {
+            for (err in e.errors) {
+                val f = formField(err.field)
+                if (f !in this) {
+                    put(
+                        f,
+                        when (err.code) {
+                            "secret_required" -> "Enter the key again: a stored key is never sent to a new address."
+                            "address_not_allowed" -> "This address is not allowed. A local address needs the kind \"Local\"."
+                            else -> err.message.replaceFirstChar { it.uppercase() }
+                        },
+                    )
                 }
             }
-    }
-
-    data class Failed(
-        val message: String,
-    ) : CheckResult
+        }
 }
 
-/** Sign-in choices for an OpenAI-compatible connection (`auth_type`). */
-val AUTH_TYPES =
-    listOf(
-        "bearer" to "API key",
-        "none" to "None",
-        "session" to "The person's Atrium session",
-    )
-
-/** The connection form's state. */
+/** The connection form's state (text as typed). */
 data class ConnectionDraft(
+    val kind: ConnectionKind = ConnectionKind.Openai,
+    val name: String = "",
     val url: String = "",
+    val authType: String = "api_key",
+    /** The key as typed, or [MASK] for the stored one (unchanged). */
     val key: String = "",
-    val authType: String = "bearer",
-    val prefixId: String = "",
-    val connectionType: String = "external",
-    val modelIds: String = "",
+    val locality: String = "external",
+    val prefix: String = "",
+    val allowlist: String = "",
     val tags: String = "",
     val headers: String = "",
     val enabled: Boolean = true,
     val azure: Boolean = false,
     val apiVersion: String = "",
+    val connectTimeout: String = "",
+    val firstTokenTimeout: String = "",
+    val idleTimeout: String = "",
 ) {
+    val keyUsed: Boolean get() = AuthTypes.usesKey(authType)
+
+    /** The key to send: the typed one, the mask (keep the stored key), or null (none). */
+    val keyValue: String? get() = key.trim().takeIf { keyUsed && it.isNotEmpty() }
+
+    /** The stored key is still masked while the address changed: the server will ask for the key again. */
+    fun needsKeyAgain(original: Connection?): Boolean =
+        original != null && keyValue == MASK && ConnectionsLogic.normalizeUrl(url) != original.baseUrl
+
     /** Field errors (empty = valid). */
     fun errors(): Map<String, String> {
         val out = mutableMapOf<String, String>()
+        if (name.isBlank()) out["name"] = "Give the connection a name."
         if (url.isBlank()) {
             out["url"] = "Enter the server's address."
         } else if (!ConnectionsLogic.isValidUrl(url)) {
             out["url"] = "Use an address that starts with http:// or https://."
         }
-        if (prefixId.isNotBlank() && prefixId.trim().any { it.isWhitespace() || it == '/' }) out["prefix"] = "No spaces or slashes."
+        if (authType == "api_key" && keyValue == null) out["key"] = "Enter the API key."
+        if (prefix.isNotBlank() && !ConnectionsLogic.isValidPrefix(prefix.trim())) {
+            out["prefix"] = "Letters, digits, - and _ only (no dots, spaces or slashes), at most 32, not \"my\"."
+        }
         ConnectionsLogic.parseHeaders(headers).exceptionOrNull()?.let { out["headers"] = it.message ?: "Not valid JSON." }
+        if (azure && kind == ConnectionKind.Openai) {
+            if (apiVersion.isBlank()) out["apiVersion"] = "Azure needs an API version."
+            if (ConnectionsLogic.splitList(allowlist).isEmpty()) out["allowlist"] = "List the deployment names for Azure."
+        }
+        for (t in listOf(connectTimeout, firstTokenTimeout, idleTimeout)) {
+            ConnectionsLogic.parseSeconds(t).exceptionOrNull()?.let { out["timeouts"] = it.message ?: "Enter a number." }
+        }
         return out
     }
 
-    /** The connection to store. Keys of [base] that the form doesn't edit are kept. */
-    fun toConnection(
-        kind: ConnKind,
-        base: JsonObject = EmptyBody,
-    ): Connection {
-        val cfg = base.toMutableMap()
+    private fun azureValue(): ConnectionAzure? = if (azure && kind == ConnectionKind.Openai) ConnectionAzure(apiVersion.trim()) else null
 
-        fun put(
-            k: String,
-            v: JsonElement?,
-        ) {
-            if (v == null) cfg.remove(k) else cfg[k] = v
-        }
-        put("enable", JsonPrimitive(enabled))
-        put("prefix_id", prefixId.trim().takeIf { it.isNotEmpty() }?.let(::JsonPrimitive))
-        put("connection_type", JsonPrimitive(connectionType))
-        put(
-            "model_ids",
-            ConnectionsLogic.splitList(modelIds).takeIf { it.isNotEmpty() }?.let { ids ->
-                JsonArray(ids.map(::JsonPrimitive))
-            },
+    private fun timeoutsInput() =
+        ConnectionTimeoutsInput(
+            ConnectionsLogic.parseSeconds(connectTimeout).getOrNull(),
+            ConnectionsLogic.parseSeconds(firstTokenTimeout).getOrNull(),
+            ConnectionsLogic.parseSeconds(idleTimeout).getOrNull(),
         )
-        put(
-            "tags",
-            ConnectionsLogic.splitList(tags).takeIf { it.isNotEmpty() }?.let { t ->
-                JsonArray(
-                    t.map {
-                        JsonObject(
-                            mapOf("name" to JsonPrimitive(it)),
-                        )
-                    },
-                )
-            },
+
+    /** `POST /connections`. */
+    fun toCreate(): ConnectionCreate =
+        ConnectionCreate(
+            kind = kind,
+            name = name.trim(),
+            baseUrl = ConnectionsLogic.normalizeUrl(url),
+            auth = ConnectionAuth(ConnectionAuthType(authType)),
+            apiKey = keyValue,
+            prefix = prefix.trim().ifEmpty { null },
+            locality = locality,
+            modelAllowlist = ConnectionsLogic.splitList(allowlist),
+            tags = ConnectionsLogic.splitList(tags),
+            headers = ConnectionsLogic.parseHeaders(headers).getOrNull().orEmpty(),
+            enabled = enabled,
+            azure = azureValue(),
+            timeouts = timeoutsInput().takeIf { it != ConnectionTimeoutsInput() },
         )
-        put("headers", ConnectionsLogic.parseHeaders(headers).getOrNull())
-        if (kind == ConnKind.OpenAI) {
-            put("auth_type", JsonPrimitive(authType))
-            put("azure", if (azure) JsonPrimitive(true) else null)
-            put("api_version", apiVersion.trim().takeIf { azure && it.isNotEmpty() }?.let(::JsonPrimitive))
-            if (!azure && cfg["provider"].str == "azure") cfg.remove("provider")
-        }
-        val key = if (kind == ConnKind.OpenAI && authType != "bearer") "" else key.trim()
-        return Connection(ConnectionsLogic.normalizeUrl(url), key, JsonObject(cfg))
+
+    /** `POST /connections/check` with these values (the stored key of [original] when it is still masked). */
+    fun toCheck(original: Connection?): ConnectionCheckRequest =
+        ConnectionCheckRequest(
+            connectionId = original?.id,
+            kind = kind,
+            baseUrl = ConnectionsLogic.normalizeUrl(url),
+            auth = ConnectionAuth(ConnectionAuthType(authType)),
+            apiKey = keyValue,
+            prefix = prefix.trim().ifEmpty { null },
+            locality = locality,
+            modelAllowlist = ConnectionsLogic.splitList(allowlist),
+            headers = ConnectionsLogic.parseHeaders(headers).getOrNull().orEmpty(),
+            azure = azureValue(),
+        )
+
+    /** The editable fields as the server stores them, for [ConnectionsLogic] merge patches. */
+    fun editable(): JsonObject {
+        val t = timeoutsInput()
+        return editableJson(
+            name = name.trim(),
+            baseUrl = ConnectionsLogic.normalizeUrl(url),
+            authType = authType,
+            apiKey = keyValue,
+            prefix = prefix.trim().ifEmpty { null },
+            locality = locality,
+            allowlist = ConnectionsLogic.splitList(allowlist),
+            tags = ConnectionsLogic.splitList(tags),
+            headers = ConnectionsLogic.parseHeaders(headers).getOrNull().orEmpty(),
+            enabled = enabled,
+            azure = azureValue(),
+            timeouts = listOf(t.connectTimeoutMs, t.firstTokenTimeoutMs, t.idleTimeoutMs),
+        )
+    }
+
+    /**
+     * The `PATCH /connections/{id}` merge patch from [original] to this draft (empty = nothing changed). The server
+     * replaces `headers` whole, so changed headers are sent whole. A new address goes with the key field as it is,
+     * the mask included, so the server can refuse to send the stored key there (`secret_required`, rule 5).
+     */
+    fun patch(original: Connection): JsonObject {
+        val p = patchReplacingWhole(editableOf(original), editable(), setOf("headers"))
+        val key = keyValue
+        return if ("baseUrl" in p && key != null && "apiKey" !in p) JsonObject(p + ("apiKey" to JsonPrimitive(key))) else p
     }
 
     companion object {
-        fun empty(kind: ConnKind) = ConnectionDraft(connectionType = if (kind == ConnKind.Ollama) "local" else "external")
+        fun empty(kind: ConnectionKind = ConnectionKind.Openai) =
+            ConnectionDraft(
+                kind = kind,
+                locality = if (kind == ConnectionKind.Ollama) "local" else "external",
+                authType = if (kind == ConnectionKind.Ollama) "none" else "api_key",
+            )
 
-        fun of(
-            kind: ConnKind,
-            c: Connection,
-        ) = ConnectionDraft(
-            url = c.url,
-            key = c.key,
-            authType = c.authType,
-            prefixId = c.prefixId ?: "",
-            connectionType = c.connectionType(kind),
-            modelIds = c.modelIds.joinToString(", "),
-            tags = c.tags.joinToString(", "),
-            headers = c.headers?.toString() ?: "",
-            enabled = c.enabled,
-            azure = c.azure,
-            apiVersion = c.config["api_version"].str ?: "",
-        )
+        fun of(c: Connection) =
+            ConnectionDraft(
+                kind = c.kind,
+                name = c.name,
+                url = c.baseUrl,
+                authType = c.auth.type.value,
+                key = c.apiKey ?: "",
+                locality = c.locality,
+                prefix = c.prefix ?: "",
+                allowlist = c.modelAllowlist.joinToString(", "),
+                tags = c.tags.joinToString(", "),
+                headers = ConnectionsLogic.headersText(c.headers),
+                enabled = c.enabled,
+                azure = c.azure != null,
+                apiVersion = c.azure?.apiVersion ?: "",
+                connectTimeout = ConnectionsLogic.secondsText(c.timeouts.connectTimeoutMs),
+                firstTokenTimeout = ConnectionsLogic.secondsText(c.timeouts.firstTokenTimeoutMs),
+                idleTimeout = ConnectionsLogic.secondsText(c.timeouts.idleTimeoutMs),
+            )
+
+        fun editableOf(c: Connection): JsonObject =
+            editableJson(
+                name = c.name,
+                baseUrl = c.baseUrl,
+                authType = c.auth.type.value,
+                apiKey = c.apiKey,
+                prefix = c.prefix,
+                locality = c.locality,
+                allowlist = c.modelAllowlist,
+                tags = c.tags,
+                headers = c.headers,
+                enabled = c.enabled,
+                azure = c.azure,
+                timeouts = listOf(c.timeouts.connectTimeoutMs, c.timeouts.firstTokenTimeoutMs, c.timeouts.idleTimeoutMs),
+            )
+
+        private fun editableJson(
+            name: String,
+            baseUrl: String,
+            authType: String,
+            apiKey: String?,
+            prefix: String?,
+            locality: String,
+            allowlist: List<String>,
+            tags: List<String>,
+            headers: Map<String, String>,
+            enabled: Boolean,
+            azure: ConnectionAzure?,
+            timeouts: List<Int?>,
+        ): JsonObject {
+            fun str(v: String?): JsonElement = v?.let(::JsonPrimitive) ?: JsonNull
+
+            fun num(v: Int?): JsonElement = v?.let(::JsonPrimitive) ?: JsonNull
+            return JsonObject(
+                linkedMapOf(
+                    "name" to str(name),
+                    "baseUrl" to str(baseUrl),
+                    "auth" to JsonObject(mapOf("type" to JsonPrimitive(authType))),
+                    "apiKey" to str(apiKey),
+                    "prefix" to str(prefix),
+                    "locality" to str(locality),
+                    "modelAllowlist" to JsonArray(allowlist.map(::JsonPrimitive)),
+                    "tags" to JsonArray(tags.map(::JsonPrimitive)),
+                    "headers" to JsonObject(headers.mapValues { JsonPrimitive(it.value) }),
+                    "enabled" to JsonPrimitive(enabled),
+                    "azure" to (azure?.let { JsonObject(mapOf("apiVersion" to JsonPrimitive(it.apiVersion))) } ?: JsonNull),
+                    "timeouts" to
+                        JsonObject(
+                            linkedMapOf(
+                                "connectTimeoutMs" to num(timeouts[0]),
+                                "firstTokenTimeoutMs" to num(timeouts[1]),
+                                "idleTimeoutMs" to num(timeouts[2]),
+                            ),
+                        ),
+                ),
+            )
+        }
     }
 }

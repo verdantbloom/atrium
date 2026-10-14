@@ -467,7 +467,7 @@ val FilesPanel =
                                     className = cx("knowledge-row", "knowledge-row--dir")
                                     asDynamic()["data-testid"] = "knowledge-dir"
                                     button {
-                                        type = ButtonType.button
+                                        type = "button".unsafeCast<ButtonType>()
                                         className = cx("knowledge-row-main")
                                         onClick = { openDir(d.id) }
                                         Icon { name = IconName.Folder }
@@ -509,7 +509,7 @@ val FilesPanel =
                                     className = cx("knowledge-row")
                                     asDynamic()["data-testid"] = "knowledge-file"
                                     button {
-                                        type = ButtonType.button
+                                        type = "button".unsafeCast<ButtonType>()
                                         className = cx("knowledge-row-main")
                                         title = t("knowledge.view-text", "View text")
                                         onClick = { setViewing(f) }
