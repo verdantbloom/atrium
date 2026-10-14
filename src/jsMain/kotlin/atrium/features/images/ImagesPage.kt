@@ -2,13 +2,16 @@ package atrium.features.images
 
 import atrium.app.RouteProps
 import atrium.app.Shortcuts
-import atrium.core.api.ApiError
-import atrium.core.auth.Session
-import atrium.core.config.Config
-import atrium.core.format.Format
 import atrium.core.js.browser
 import atrium.core.nav.Link
-import atrium.core.seams.MessageImage
+import atrium.core.server.ApiProblem
+import atrium.core.server.Image
+import atrium.core.server.ImageJob
+import atrium.core.server.ImageMode
+import atrium.core.server.ImagesConfig
+import atrium.core.server.JobStatus
+import atrium.core.server.Server
+import atrium.core.session.Auth
 import atrium.core.state.AppScope
 import atrium.core.state.useStore
 import atrium.core.ui.Button
@@ -18,6 +21,8 @@ import atrium.core.ui.ConfirmDialog
 import atrium.core.ui.EmptyState
 import atrium.core.ui.IconButton
 import atrium.core.ui.IconName
+import atrium.core.ui.LoadFailed
+import atrium.core.ui.Modal
 import atrium.core.ui.Notice
 import atrium.core.ui.NoticeKind
 import atrium.core.ui.SelectField
@@ -26,18 +31,18 @@ import atrium.core.ui.Skeleton
 import atrium.core.ui.Spinner
 import atrium.core.ui.TabItem
 import atrium.core.ui.Tabs
+import atrium.core.ui.Tag
+import atrium.core.ui.TagTone
 import atrium.core.ui.TextArea
 import atrium.core.ui.TextField
 import atrium.core.ui.ToastKind
 import atrium.core.ui.cx
 import atrium.core.ui.role
 import atrium.core.ui.toast
-import kotlinx.coroutines.await
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import react.FC
 import react.Props
+import react.dom.html.ReactHTML.button
 import react.dom.html.ReactHTML.div
 import react.dom.html.ReactHTML.form
 import react.dom.html.ReactHTML.h1
@@ -52,35 +57,26 @@ import react.dom.html.ReactHTML.ul
 import react.useEffect
 import react.useRef
 import react.useState
+import web.html.ButtonType
 import web.html.HTMLInputElement
 import web.html.InputType
-import kotlin.js.Promise
 
-/** Largest picture the edit form reads from disk (it is sent inline as a data URL). */
-private const val MAX_EDIT_BYTES = 20L * 1024 * 1024
-
-private val sizeOptions =
-    ImagesLogic.SIZES.map { SelectOption(it, if (it.isEmpty()) "Server default" else it.replace("x", " × ")) }
-
-private val countOptions = ImagesLogic.COUNTS.map { SelectOption(it.toString(), if (it == 1) "1 image" else "$it images") }
-
-/** `/images`: create pictures from a description, change a picture, and browse the ones you made. */
+/** `/images`: create pictures from a description, change a picture, follow the jobs, and browse the ones you made. */
 val ImagesPage =
     FC<RouteProps>("ImagesPage") {
-        val user = useStore(Session).user
-        val config = useStore(Config)
-        val availability = ImagesLogic.availability(config, user)
-        val isAdmin = user?.isAdmin == true
-        val (adminConfig, setAdminConfig) = useState<JsonObject?>(null)
+        val me = useStore(Auth).me
+        val cfg = useStore(ImagesConfigStore)
+        val isAdmin = Auth.isAdmin
+        val gates =
+            listOf(ImagesLogic.FEATURE_GENERATE, ImagesLogic.FEATURE_EDIT, ImagesLogic.PERM_GENERATE, ImagesLogic.PERM_EDIT)
+                .joinToString { k -> "${me?.features?.get(k)}${me?.permissions?.get(k)}" }
 
-        useEffect(isAdmin) {
-            if (!isAdmin) return@useEffect
-            try {
-                setAdminConfig(ImagesApi.adminConfig())
-            } catch (_: ApiError) {
-                // The summary line is a nicety; the page works without it.
-            }
-        }
+        // The configuration follows the session: an admin switching images on or off reaches /me (instance.changed).
+        useEffect(gates) { ImagesConfigStore.reload() }
+
+        val config = cfg.config
+        val generate = config?.let { ImagesLogic.availability(it.generation.enabled, it.generation.available) }
+        val edit = config?.let { ImagesLogic.availability(it.edit.enabled, it.edit.available) }
 
         div {
             className = cx("ui-page", "images-page")
@@ -98,13 +94,14 @@ val ImagesPage =
                         +"Describe a picture and get it drawn, or change one you already have."
                     }
                 }
-                if (adminConfig != null && availability != Availability.Off) {
+                val summary = config?.let { ImagesLogic.engineSummary(it.generation.engine, it.generation.model, it.generation.defaultSize) }
+                if (isAdmin && !summary.isNullOrEmpty() && (generate != Availability.Off || edit != Availability.Off)) {
                     div {
                         className = cx("images-engine")
                         asDynamic()["data-testid"] = "images-engine"
                         span {
                             className = cx("images-engine-text")
-                            +ImagesLogic.engineSummary(adminConfig)
+                            +summary
                         }
                         Link {
                             to = "/admin/settings"
@@ -114,8 +111,19 @@ val ImagesPage =
                     }
                 }
             }
-            when (availability) {
-                Availability.Off -> {
+            when {
+                config == null && cfg.error != null -> {
+                    LoadFailed {
+                        message = "Couldn't load the image settings: ${cfg.error.text}"
+                        onRetry = { ImagesConfigStore.reload() }
+                    }
+                }
+
+                config == null -> {
+                    Skeleton { lines = 4 }
+                }
+
+                generate == Availability.Off && edit == Availability.Off -> {
                     div {
                         asDynamic()["data-testid"] = "images-off"
                         EmptyState {
@@ -138,131 +146,130 @@ val ImagesPage =
                     }
                 }
 
-                Availability.NotAllowed -> {
-                    EmptyState {
-                        icon = IconName.Lock
-                        title = "You can't create images"
-                        body = "Your account doesn't have permission to create images. Ask an admin if you need it."
+                generate != Availability.On && edit != Availability.On -> {
+                    div {
+                        asDynamic()["data-testid"] = "images-not-allowed"
+                        EmptyState {
+                            icon = IconName.Lock
+                            title = "You can't create images"
+                            body = "Your account doesn't have permission to create or edit images. Ask an admin if you need it."
+                        }
                     }
                 }
 
-                Availability.On -> {
+                else -> {
                     Workbench {
-                        editOff = adminConfig?.let { !ImagesLogic.editEnabled(it) } == true
+                        this.config = config
+                        this.generate = generate ?: Availability.Off
+                        this.edit = edit ?: Availability.Off
                     }
-                    YourImages {}
+                    LatestImages {
+                        canEdit = edit == Availability.On
+                    }
+                    YourImages {
+                        canEdit = edit == Availability.On
+                    }
                 }
             }
         }
     }
 
-external interface WorkbenchProps : Props {
-    /** An admin can see that editing is switched off on the server. */
-    var editOff: Boolean
+private external interface WorkbenchProps : Props {
+    var config: ImagesConfig
+    var generate: Availability
+    var edit: Availability
 }
 
-/** The create/edit tabs, their forms and the latest results. */
+/** The create / edit tabs and their forms. */
 private val Workbench =
     FC<WorkbenchProps>("ImagesWorkbench") { props ->
-        val draft = useStore(ImagesStore)
+        val draft = useStore(ImagesDraftStore)
         val (busy, setBusy) = useState(false)
-        val (pending, setPending) = useState(0)
-        val (error, setError) = useState<String?>(null)
-        val (viewing, setViewing) = useState<Int?>(null)
+        val (errors, setErrors) = useState<Map<String, String>>(emptyMap())
+        val (problem, setProblem) = useState<String?>(null)
+        val (picking, setPicking) = useState(false)
         val fileRef = useRef<HTMLInputElement>(null)
+        val config = props.config
+        val isEdit = draft.tab == ImageMode.Edit
+        val available = if (isEdit) props.edit else props.generate
+        val f = if (isEdit) draft.edit else draft.create
+        val source = draft.source
+
+        fun change(transform: (ImageForm) -> ImageForm) {
+            if (isEdit) ImagesDraftStore.editForm(transform) else ImagesDraftStore.createForm(transform)
+        }
 
         fun submit() {
-            if (busy) return
-            val edit = draft.mode == ImagesMode.Edit
-            val prompt = (if (edit) draft.editPrompt else draft.prompt).trim()
-            val source = draft.source
-            when {
-                edit && source == null -> {
-                    setError("Choose the image to change first.")
-                    return
+            if (busy || available != Availability.On) return
+            val autoAllowed = if (isEdit) config.edit.autoSize else config.generation.autoSize
+            val form =
+                if (isEdit) {
+                    f.copy(
+                        sourceImageIds = listOfNotNull(source?.imageId),
+                        sourceFileIds = listOfNotNull(source?.fileId),
+                    )
+                } else {
+                    f
                 }
-
-                prompt.isEmpty() -> {
-                    setError(if (edit) "Say what should change." else "Describe the image first.")
-                    return
-                }
-
-                !ImagesLogic.validSize(draft.size) -> {
-                    setError("Pick a size like 512x512.")
-                    return
-                }
+            val errs = ImagesLogic.validate(form, autoAllowed, config.maxN).toMutableMap()
+            if (isEdit && source?.uploading == true) errs["source"] = "Wait until the picture has uploaded."
+            setErrors(errs)
+            if (errs.isNotEmpty()) {
+                setProblem(errs["source"] ?: "Check the highlighted fields.")
+                return
             }
-            setError(null)
+            setProblem(null)
             setBusy(true)
-            setPending(if (edit) 1 else draft.count)
             AppScope.launch {
                 try {
-                    val images =
-                        if (edit) {
-                            val image = source!!
-                            val ref = image.fileId ?: ImagesLogic.fileIdOf(image.url) ?: image.url
-                            ImagesApi.edit(EditImageForm(JsonPrimitive(ref), prompt, size = draft.size.ifEmpty { null }))
-                        } else {
-                            ImagesApi.generate(
-                                CreateImageForm(
-                                    prompt,
-                                    n = draft.count.takeIf { it > 1 },
-                                    size = draft.size.ifEmpty { null },
-                                    negativePrompt = draft.leaveOut.trim().ifEmpty { null },
-                                ),
-                            )
-                        }
-                    val results = images.map { MessageImage(it.url, it.name, it.id) }
-                    ImagesStore.update { it.copy(latest = results, latestPrompt = prompt) }
-                    ImagesSignal.bump()
-                    if (results.isEmpty()) setError("The image service sent nothing back. Try again or change the description.")
-                } catch (e: ApiError) {
-                    setError(ImagesLogic.errorText(e, edit))
+                    ImageJobs.start(ImagesLogic.request(form))
+                    toast(if (isEdit) "Changing the image…" else if (form.n > 1) "Creating ${form.n} images…" else "Creating the image…", ToastKind.Info)
+                } catch (e: ApiProblem) {
+                    val fieldErrs = e.errors.associate { it.field to it.message }.filterKeys { it in setOf("prompt", "size", "n", "negativePrompt") }
+                    setErrors(fieldErrs)
+                    setProblem(ImagesLogic.errorText(e, isEdit))
                 } finally {
                     setBusy(false)
                 }
             }
         }
 
-        fun pickFile(file: dynamic) {
-            if (file == null) return
-            val type = (file.type as? String).orEmpty()
-            if (!type.startsWith("image/") || type == "image/svg+xml") {
-                setError("That isn't a picture. Choose a PNG, JPEG, WebP or GIF file.")
-                return
-            }
-            if ((file.size as Number).toLong() > MAX_EDIT_BYTES) {
-                setError("That picture is too big (${Format.bytes((file.size as Number).toLong())}). The limit is 20 MB.")
-                return
-            }
-            AppScope.launch {
-                try {
-                    val url = readDataUrl(file)
-                    setError(null)
-                    ImagesStore.update { it.copy(source = MessageImage(url, file.name as? String)) }
-                } catch (_: Throwable) {
-                    setError("Couldn't read that file.")
-                }
-            }
-        }
-
-        val mode = draft.mode
+        val tabId = if (isEdit) "edit" else "create"
         Tabs {
             items = listOf(TabItem("create", "Create"), TabItem("edit", "Edit"))
-            selected = if (mode == ImagesMode.Edit) "edit" else "create"
+            selected = tabId
             onSelect = { id ->
-                setError(null)
-                ImagesStore.update { it.copy(mode = if (id == "edit") ImagesMode.Edit else ImagesMode.Create) }
+                setErrors(emptyMap())
+                setProblem(null)
+                ImagesDraftStore.update { it.copy(tab = if (id == "edit") ImageMode.Edit else ImageMode.Generate) }
             }
             ariaLabel = "Create or edit"
             idPrefix = "images"
             extraClass = "images-tabs"
         }
         div {
-            id = atrium.core.ui.id("images-panel-${if (mode == ImagesMode.Edit) "edit" else "create"}")
+            id = atrium.core.ui.id("images-panel-$tabId")
             role = role("tabpanel")
-            asDynamic()["aria-labelledby"] = "images-tab-${if (mode == ImagesMode.Edit) "edit" else "create"}"
+            asDynamic()["aria-labelledby"] = "images-tab-$tabId"
             className = cx("images-panel")
+            if (available != Availability.On) {
+                div {
+                    className = cx("ui-card", "images-form")
+                    asDynamic()["data-testid"] = "images-unavailable"
+                    Notice {
+                        kind = NoticeKind.Info
+                        +(
+                            when {
+                                isEdit && available == Availability.Off -> "You can't edit images: editing is switched off on this server."
+                                isEdit -> "You can't edit images. Ask an admin if you need it."
+                                available == Availability.Off -> "Creating new images is switched off on this server."
+                                else -> "You can't create new images. Ask an admin if you need it."
+                            }
+                        )
+                    }
+                }
+                return@div
+            }
             form {
                 className = cx("ui-card", "images-form")
                 noValidate = true
@@ -277,71 +284,34 @@ private val Workbench =
                         submit()
                     }
                 }
-                if (mode == ImagesMode.Create) {
-                    TextArea {
-                        label = "Describe the image"
-                        value = draft.prompt
-                        onChange = { v -> ImagesStore.update { it.copy(prompt = v) } }
-                        placeholder = "A lighthouse on a cliff at dusk, painted in oils"
-                        rows = 3
-                        inputId = "images-prompt"
-                    }
+                if (isEdit) {
                     div {
-                        className = cx("images-form-row")
-                        SelectField {
-                            label = "Size"
-                            value = draft.size
-                            options = sizeOptions
-                            onChange = { v -> ImagesStore.update { it.copy(size = v) } }
-                        }
-                        SelectField {
-                            label = "How many"
-                            value = draft.count.toString()
-                            options = countOptions
-                            onChange = { v -> ImagesStore.update { it.copy(count = v.toIntOrNull() ?: 1) } }
-                        }
-                        div {
-                            className = cx("images-form-wide")
-                            TextField {
-                                label = "Leave out"
-                                value = draft.leaveOut
-                                onChange = { v -> ImagesStore.update { it.copy(leaveOut = v) } }
-                                placeholder = "text, blur"
-                                hint = "Optional. Not every image service uses it."
-                                inputId = "images-leave-out"
-                            }
-                        }
-                    }
-                } else {
-                    if (props.editOff) {
-                        Notice {
-                            kind = NoticeKind.Warn
-                            +"Editing is switched off on this server. Turn it on in the admin image settings to use it."
-                        }
-                    }
-                    div {
-                        className = cx("images-source")
+                        className = cx("images-source", "images-source--error".takeIf { errors["source"] != null })
                         asDynamic()["data-testid"] = "images-source"
-                        val source = draft.source
                         if (source != null) {
-                            img {
-                                className = cx("images-source-img")
-                                src = source.url
-                                alt = "The image to change"
+                            source.previewUrl?.let { url ->
+                                img {
+                                    className = cx("images-source-img")
+                                    src = url
+                                    alt = "The image to change"
+                                }
                             }
                             div {
                                 className = cx("images-source-text")
                                 span {
                                     className = cx("images-source-name")
-                                    +(source.name ?: "Chosen image")
+                                    +source.name
                                 }
-                                Button {
-                                    variant = ButtonVariant.Ghost
-                                    size = ButtonSize.Sm
-                                    icon = IconName.Refresh
-                                    testId = "images-source-change"
-                                    onClick = { fileRef.current?.click() }
-                                    +"Choose another"
+                                span {
+                                    className = cx("images-hint")
+                                    role = role("status")
+                                    +(
+                                        when {
+                                            source.uploading -> "Uploading… ${((source.progress ?: 0.0) * 100).toInt()} %"
+                                            source.imageId != null -> "One of your images"
+                                            else -> "Uploaded picture"
+                                        }
+                                    )
                                 }
                             }
                             IconButton {
@@ -349,7 +319,7 @@ private val Workbench =
                                 label = "Remove the chosen image"
                                 size = ButtonSize.Sm
                                 testId = "images-source-clear"
-                                onClick = { ImagesStore.update { it.copy(source = null) } }
+                                onClick = { ImagesDraftStore.clearSource() }
                             }
                         } else {
                             div {
@@ -359,51 +329,110 @@ private val Workbench =
                                     icon = IconName.Upload
                                     testId = "images-source-pick"
                                     onClick = { fileRef.current?.click() }
-                                    +"Choose an image"
+                                    +"Upload a picture"
                                 }
-                                span {
-                                    className = cx("images-hint")
-                                    +"Or use Edit on one of your images below."
+                                Button {
+                                    variant = ButtonVariant.Secondary
+                                    icon = IconName.Image
+                                    testId = "images-source-gallery"
+                                    onClick = { setPicking(true) }
+                                    +"Choose from your images"
                                 }
                             }
                         }
                         input {
                             ref = fileRef
                             type = "file".unsafeCast<InputType>()
-                            accept = "image/png,image/jpeg,image/webp,image/gif"
+                            accept = ImagesLogic.SOURCE_TYPES.joinToString(",")
                             asDynamic().hidden = true
                             tabIndex = -1
                             ariaHidden = true
                             asDynamic()["data-testid"] = "images-file-input"
                             onChange = { e ->
                                 val el = e.target.asDynamic()
-                                pickFile(el.files?.item(0))
+                                val file = el.files?.item(0)
                                 el.value = ""
+                                if (file != null) {
+                                    val why = ImagesLogic.sourceFileError(file.type as String, (file.size as Number).toDouble(), config.maxSourceBytes.toLong())
+                                    if (why != null) {
+                                        setErrors(mapOf("source" to why))
+                                        setProblem(why)
+                                    } else {
+                                        setErrors(errors - "source")
+                                        setProblem(null)
+                                        ImagesDraftStore.uploadSource(file.unsafeCast<web.blob.Blob>())
+                                    }
+                                }
                             }
                         }
                     }
-                    TextArea {
-                        label = "What should change?"
-                        value = draft.editPrompt
-                        onChange = { v -> ImagesStore.update { it.copy(editPrompt = v) } }
-                        placeholder = "Make the sky stormy and add a small boat"
-                        rows = 3
-                        inputId = "images-edit-prompt"
+                }
+                TextArea {
+                    label = if (isEdit) "What should change?" else "Describe the image"
+                    value = f.prompt
+                    onChange = { v -> change { it.copy(prompt = v) } }
+                    placeholder = if (isEdit) "Make the sky stormy and add a small boat" else "A lighthouse on a cliff at dusk, painted in oils"
+                    rows = 3
+                    error = errors["prompt"]
+                    inputId = if (isEdit) "images-edit-prompt" else "images-prompt"
+                }
+                val sizes =
+                    ImagesLogic.sizeChoices(
+                        if (isEdit) config.edit.defaultSize else config.generation.defaultSize,
+                        if (isEdit) config.edit.autoSize else config.generation.autoSize,
+                        isEdit,
+                    )
+                div {
+                    className = cx("images-form-row")
+                    SelectField {
+                        label = "Size"
+                        value = f.size
+                        options = sizes.map { SelectOption(it.value, it.label) }
+                        onChange = { v -> change { it.copy(size = v) } }
+                        error = errors["size"].takeIf { f.size != ImagesLogic.CUSTOM }
+                        inputId = if (isEdit) "images-edit-size" else "images-size"
                     }
-                    div {
-                        className = cx("images-form-row")
-                        SelectField {
-                            label = "Size"
-                            value = draft.size
-                            options = sizeOptions
-                            onChange = { v -> ImagesStore.update { it.copy(size = v) } }
+                    SelectField {
+                        label = "How many"
+                        value = f.n.toString()
+                        options = (1..config.maxN).map { SelectOption(it.toString(), if (it == 1) "1 image" else "$it images") }
+                        onChange = { v -> change { it.copy(n = v.toIntOrNull() ?: 1) } }
+                        error = errors["n"]
+                        inputId = if (isEdit) "images-edit-count" else "images-count"
+                    }
+                    if (f.size == ImagesLogic.CUSTOM) {
+                        TextField {
+                            label = "Custom size"
+                            value = f.customSize
+                            onChange = { v -> change { it.copy(customSize = v) } }
+                            placeholder = "1280x720"
+                            hint = "Width x height in pixels, 64 to 4096 each."
+                            error = errors["size"]
+                            inputId = if (isEdit) "images-edit-custom-size" else "images-custom-size"
+                        }
+                    }
+                    if (!isEdit) {
+                        div {
+                            className = cx("images-form-wide")
+                            TextField {
+                                label = "Leave out"
+                                value = f.negativePrompt
+                                onChange = { v -> change { it.copy(negativePrompt = v) } }
+                                placeholder = "text, blur"
+                                hint = "Optional. Only some image services use it."
+                                error = errors["negativePrompt"]
+                                inputId = "images-negative"
+                            }
                         }
                     }
                 }
-                error?.let { msg ->
-                    Notice {
-                        kind = NoticeKind.Error
-                        +msg
+                problem?.let { msg ->
+                    div {
+                        asDynamic()["data-testid"] = "images-form-error"
+                        Notice {
+                            kind = NoticeKind.Error
+                            +msg
+                        }
                     }
                 }
                 div {
@@ -416,123 +445,284 @@ private val Workbench =
                         variant = ButtonVariant.Primary
                         submit = true
                         loading = busy
-                        icon = if (mode == ImagesMode.Edit) IconName.Pencil else IconName.Spark
+                        icon = if (isEdit) IconName.Pencil else IconName.Spark
                         testId = "images-submit"
-                        +(if (mode == ImagesMode.Edit) "Apply changes" else "Create")
+                        +(if (isEdit) "Apply changes" else "Create")
                     }
                 }
             }
         }
-        span {
-            className = cx("sr-only")
-            role = role("status")
-            if (busy) +(if (pending > 1) "Creating $pending images…" else "Creating the image…")
+        GalleryPicker {
+            open = picking
+            onClose = { setPicking(false) }
+            onPick = { image ->
+                setPicking(false)
+                setErrors(errors - "source")
+                setProblem(null)
+                ImagesDraftStore.startEdit(image)
+            }
         }
-        if (busy || draft.latest.isNotEmpty()) {
-            section {
-                className = cx("images-section")
-                ariaLabel = "Latest"
-                asDynamic()["data-testid"] = "images-latest"
-                h2 {
-                    className = cx("ui-section-label", "images-section-label")
-                    +"Latest"
-                    if (busy) Spinner { small = true }
+    }
+
+private external interface GalleryPickerProps : Props {
+    var open: Boolean
+    var onClose: () -> Unit
+    var onPick: (Image) -> Unit
+}
+
+/** "Choose from your images": the gallery as buttons. */
+private val GalleryPicker =
+    FC<GalleryPickerProps>("ImagesGalleryPicker") { props ->
+        val gallery = useStore(ImagesGallery)
+        Modal {
+            open = props.open
+            title = "Choose one of your images"
+            wide = true
+            testId = "images-picker"
+            onClose = props.onClose
+            when {
+                !gallery.loaded -> {
+                    Skeleton { lines = 3 }
                 }
-                if (busy) {
-                    ul {
-                        className = cx("images-gallery")
-                        ariaLabel = "Working"
-                        for (i in 0 until pending.coerceAtLeast(1)) {
-                            li {
-                                key = react.Key("pending-$i")
-                                className = cx("images-gallery-item")
-                                div {
-                                    className = cx("images-tile", "images-tile--pending")
-                                    Skeleton { height = 200 }
-                                }
-                            }
-                        }
+
+                gallery.items.isEmpty() -> {
+                    EmptyState {
+                        icon = IconName.Image
+                        title = "No images yet"
+                        body = "Create one first, or upload a picture."
                     }
-                } else {
-                    val prompt = draft.latestPrompt
+                }
+
+                else -> {
                     ul {
-                        className = cx("images-gallery")
-                        ariaLabel = "Latest images"
-                        for ((i, image) in draft.latest.withIndex()) {
+                        className = cx("images-picker")
+                        ariaLabel = "Your images"
+                        for (image in gallery.items) {
                             li {
-                                key = react.Key(image.url)
-                                className = cx("images-gallery-item")
-                                ImageTile {
-                                    this.image = image
-                                    index = i
-                                    this.prompt = prompt
-                                    onOpen = { setViewing(i) }
-                                    onEdit = {
-                                        ImagesStore.startEdit(image.copy(name = prompt))
-                                        browser.scrollTo(0, 0)
+                                key = react.Key(image.id)
+                                button {
+                                    type = "button".unsafeCast<ButtonType>()
+                                    className = cx("images-picker-item")
+                                    ariaLabel = "Change: ${image.prompt}"
+                                    asDynamic()["data-testid"] = "images-picker-item"
+                                    onClick = { props.onPick(image) }
+                                    img {
+                                        src = image.contentUrl
+                                        alt = image.prompt
+                                        asDynamic().loading = "lazy"
                                     }
                                 }
                             }
                         }
                     }
-                    ImageViewer {
-                        images = draft.latest
-                        index = viewing
-                        onIndex = { setViewing(it) }
-                        onClose = { setViewing(null) }
-                        prompts = draft.latest.map { prompt }
+                    if (gallery.hasMore) {
+                        Button {
+                            variant = ButtonVariant.Secondary
+                            size = ButtonSize.Sm
+                            loading = gallery.loading
+                            onClick = { ImagesGallery.loadMore() }
+                            +"Show more"
+                        }
                     }
                 }
             }
         }
     }
 
-/** Every generated image of the user (files named by the server), newest first, with paging, edit and delete. */
-private val YourImages =
-    FC<Props>("ImagesYours") {
-        val signal = useStore(ImagesSignal)
-        val (files, setFiles) = useState<List<StoredFile>?>(null)
-        val (page, setPage) = useState(1)
-        val (more, setMore) = useState(false)
-        val (error, setError) = useState<String?>(null)
-        val (loadingMore, setLoadingMore) = useState(false)
+private external interface SectionProps : Props {
+    /** Editing is available (tiles get an Edit button). */
+    var canEdit: Boolean
+}
+
+private fun statusLabel(job: ImageJob): Pair<String, TagTone?> =
+    when (job.status) {
+        JobStatus.Queued -> "Waiting" to TagTone.Muted
+        JobStatus.Running -> (if (job.mode == ImageMode.Edit) "Changing…" else "Creating…") to null
+        JobStatus.Succeeded -> "Done" to TagTone.Ok
+        JobStatus.Failed -> "Failed" to TagTone.Danger
+        JobStatus.Cancelled -> "Cancelled" to TagTone.Muted
+        else -> job.status.value to TagTone.Muted
+    }
+
+private fun startEdit(image: Image) {
+    ImagesDraftStore.startEdit(image)
+    browser.scrollTo(0, 0)
+}
+
+/** "Latest images": the jobs started here, newest first, live. */
+private val LatestImages =
+    FC<SectionProps>("ImagesLatest") { props ->
+        val jobs = useStore(ImageJobs)
         val (viewing, setViewing) = useState<Int?>(null)
-        val (deleting, setDeleting) = useState<StoredFile?>(null)
-        val (busy, setBusy) = useState(false)
-        val (reload, setReload) = useState(0)
-
-        useEffect(signal, reload) {
-            try {
-                val first = ImagesApi.files(1)
-                setFiles(first.items)
-                setPage(1)
-                setMore(first.items.size >= ImagesApi.FILES_PAGE_SIZE)
-                setError(null)
-            } catch (e: ApiError) {
-                setError(e.detail)
+        val (cancelling, setCancelling) = useState<String?>(null)
+        if (jobs.isEmpty()) return@FC
+        val shown = jobs.filter { it.status == JobStatus.Succeeded }.flatMap { j -> j.images.map { ShownImage.of(it) } }
+        val working = ImagesLogic.unfinished(jobs).sumOf { it.request.n }
+        section {
+            className = cx("images-section")
+            ariaLabel = "Latest images"
+            asDynamic()["data-testid"] = "images-latest"
+            h2 {
+                className = cx("ui-section-label", "images-section-label")
+                +"Latest images"
+                if (working > 0) Spinner { small = true }
             }
-        }
+            span {
+                className = cx("sr-only")
+                role = role("status")
+                if (working > 0) +(if (working > 1) "Working on $working images…" else "Working on the image…")
+            }
+            ul {
+                className = cx("images-jobs")
+                for (job in jobs) {
+                    val (label, tone) = statusLabel(job)
+                    val finished = ImagesLogic.isFinished(job.status)
+                    li {
+                        key = react.Key(job.id)
+                        className = cx("images-job")
+                        asDynamic()["data-testid"] = "images-job"
+                        asDynamic()["data-status"] = job.status.value
+                        div {
+                            className = cx("images-job-head")
+                            Tag {
+                                this.tone = tone
+                                +label
+                            }
+                            if (job.mode == ImageMode.Edit) {
+                                Tag {
+                                    this.tone = TagTone.Muted
+                                    icon = IconName.Pencil
+                                    +"Edit"
+                                }
+                            }
+                            span {
+                                className = cx("images-job-prompt")
+                                title = job.request.prompt
+                                +job.request.prompt
+                            }
+                            if (!finished) {
+                                Button {
+                                    variant = ButtonVariant.Ghost
+                                    size = ButtonSize.Sm
+                                    icon = IconName.Stop
+                                    loading = cancelling == job.id
+                                    testId = "images-job-cancel"
+                                    ariaLabel = "Cancel: ${job.request.prompt}"
+                                    onClick = {
+                                        setCancelling(job.id)
+                                        AppScope.launch {
+                                            try {
+                                                ImageJobs.cancel(job.id)
+                                            } finally {
+                                                setCancelling(null)
+                                            }
+                                        }
+                                    }
+                                    +"Cancel"
+                                }
+                            }
+                        }
+                        when (job.status) {
+                            JobStatus.Succeeded -> {
+                                if (job.images.isEmpty()) {
+                                    p {
+                                        className = cx("images-hint")
+                                        +"These images were deleted."
+                                    }
+                                } else {
+                                    ul {
+                                        className = cx("images-gallery")
+                                        ariaLabel = "Images of this job"
+                                        for (image in job.images) {
+                                            val at = shown.indexOfFirst { it.image?.id == image.id }
+                                            li {
+                                                key = react.Key(image.id)
+                                                className = cx("images-gallery-item")
+                                                ImageTile {
+                                                    item = shown[at]
+                                                    hidePrompt = true
+                                                    index = at
+                                                    onOpen = { setViewing(at) }
+                                                    onEdit = if (props.canEdit) ({ startEdit(image) }) else null
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
 
-        fun loadMore() {
-            setLoadingMore(true)
-            AppScope.launch {
-                try {
-                    val next = ImagesApi.files(page + 1)
-                    setFiles((files.orEmpty() + next.items).distinctBy { it.id })
-                    setPage(page + 1)
-                    setMore(next.items.size >= ImagesApi.FILES_PAGE_SIZE)
-                } catch (e: ApiError) {
-                    toast(e.detail, ToastKind.Error)
-                } finally {
-                    setLoadingMore(false)
+                            JobStatus.Failed -> {
+                                div {
+                                    asDynamic()["data-testid"] = "images-job-error"
+                                    Notice {
+                                        kind = NoticeKind.Error
+                                        +ImagesLogic.jobErrorText(job.error)
+                                    }
+                                }
+                            }
+
+                            JobStatus.Cancelled -> {
+                                p {
+                                    className = cx("images-hint")
+                                    +"Cancelled. Nothing was kept."
+                                }
+                            }
+
+                            else -> {
+                                ul {
+                                    className = cx("images-gallery")
+                                    ariaLabel = if (job.status == JobStatus.Queued) "Waiting to start" else "Working"
+                                    for (i in 0 until job.request.n.coerceAtLeast(1)) {
+                                        li {
+                                            key = react.Key("pending-$i")
+                                            className = cx("images-gallery-item")
+                                            div {
+                                                className = cx("images-tile", "images-tile--pending")
+                                                Skeleton { height = 160 }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
+        ImageViewer {
+            items = shown
+            index = viewing
+            onIndex = { setViewing(it) }
+            onClose = { setViewing(null) }
+            onEdit =
+                if (props.canEdit) {
+                    { item ->
+                        setViewing(null)
+                        item.image?.let { startEdit(it) }
+                    }
+                } else {
+                    null
+                }
+        }
+    }
 
-        val images = files.orEmpty().filter { ImagesLogic.isGenerated(it) }.sortedByDescending { it.createdAt }
-        val asImages = images.map { MessageImage("/api/v1/files/${it.id}/content", it.meta.name, it.id) }
-        val prompts = images.map { ImagesLogic.promptOf(it.meta.data) }
+/** Drop a deleted image from the gallery and the jobs shown. */
+private fun forget(imageId: String) {
+    ImagesGallery.edit { list -> list.filterNot { it.id == imageId } }
+    ImageJobs.dropImage(imageId)
+}
 
+/** "Your images": every image of mine, newest first, a page at a time, with edit and delete. */
+private val YourImages =
+    FC<SectionProps>("ImagesYours") { props ->
+        val gallery = useStore(ImagesGallery)
+        val (viewing, setViewing) = useState<Int?>(null)
+        val (deleting, setDeleting) = useState<Image?>(null)
+        val (busy, setBusy) = useState(false)
+
+        useEffect(Unit) { ImagesGallery.reload() }
+
+        val shown = gallery.items.map { ShownImage.of(it) }
         section {
             className = cx("images-section")
             ariaLabel = "Your images"
@@ -540,34 +730,27 @@ private val YourImages =
             h2 {
                 className = cx("ui-section-label", "images-section-label")
                 +"Your images"
-                if (files != null && images.isNotEmpty()) {
+                if (gallery.items.isNotEmpty()) {
                     span {
                         className = cx("count")
-                        +images.size.toString()
-                        if (more) +"+"
+                        +gallery.items.size.toString()
+                        if (gallery.hasMore) +"+"
                     }
                 }
             }
             when {
-                error != null -> {
-                    Notice {
-                        kind = NoticeKind.Error
-                        +"Couldn't load your images: $error"
-                    }
-                    Button {
-                        variant = ButtonVariant.Secondary
-                        size = ButtonSize.Sm
-                        icon = IconName.Refresh
-                        onClick = { setReload(reload + 1) }
-                        +"Try again"
+                gallery.error != null && gallery.items.isEmpty() -> {
+                    LoadFailed {
+                        message = "Couldn't load your images: ${gallery.error.text}"
+                        onRetry = { ImagesGallery.reload() }
                     }
                 }
 
-                files == null -> {
+                !gallery.loaded -> {
                     Skeleton { lines = 3 }
                 }
 
-                images.isEmpty() && !more -> {
+                gallery.items.isEmpty() -> {
                     EmptyState {
                         icon = IconName.Image
                         title = "No images yet"
@@ -579,31 +762,27 @@ private val YourImages =
                     ul {
                         className = cx("images-gallery")
                         ariaLabel = "Your images"
-                        for ((i, file) in images.withIndex()) {
+                        for ((i, image) in gallery.items.withIndex()) {
                             li {
-                                key = react.Key(file.id)
+                                key = react.Key(image.id)
                                 className = cx("images-gallery-item")
                                 ImageTile {
-                                    image = asImages[i]
+                                    item = shown[i]
                                     index = i
-                                    prompt = prompts[i]
                                     onOpen = { setViewing(i) }
-                                    onEdit = {
-                                        ImagesStore.startEdit(asImages[i].copy(name = prompts[i] ?: Format.dateTime(file.createdAt)))
-                                        browser.scrollTo(0, 0)
-                                    }
-                                    onDelete = { setDeleting(file) }
+                                    onEdit = if (props.canEdit) ({ startEdit(image) }) else null
+                                    onDelete = { setDeleting(image) }
                                 }
                             }
                         }
                     }
-                    if (more) {
+                    if (gallery.hasMore) {
                         Button {
                             variant = ButtonVariant.Secondary
                             size = ButtonSize.Sm
-                            loading = loadingMore
+                            loading = gallery.loading
                             testId = "images-more"
-                            onClick = { loadMore() }
+                            onClick = { ImagesGallery.loadMore() }
                             +"Show more"
                         }
                     }
@@ -611,32 +790,39 @@ private val YourImages =
             }
         }
         ImageViewer {
-            this.images = asImages
+            items = shown
             index = viewing
             onIndex = { setViewing(it) }
             onClose = { setViewing(null) }
-            this.prompts = prompts
+            onEdit =
+                if (props.canEdit) {
+                    { item ->
+                        setViewing(null)
+                        item.image?.let { startEdit(it) }
+                    }
+                } else {
+                    null
+                }
         }
         ConfirmDialog {
             open = deleting != null
             title = "Delete this image?"
-            message = "It's deleted for good, and chats that showed it can no longer display it."
+            message = "It's deleted for good, and chats that showed it will show a placeholder instead."
             confirmLabel = "Delete"
             danger = true
             this.busy = busy
             onCancel = { setDeleting(null) }
             onConfirm = {
                 val target = deleting
-                if (target != null) {
+                if (target != null && !busy) {
                     setBusy(true)
                     AppScope.launch {
                         try {
-                            ImagesApi.delete(target.id)
-                            setFiles(files.orEmpty().filterNot { it.id == target.id })
-                            ImagesStore.update { d -> d.copy(latest = d.latest.filterNot { it.fileId == target.id }) }
+                            Server.images.deleteImage(target.id)
+                            forget(target.id)
                             toast("Image deleted", ToastKind.Ok)
-                        } catch (e: ApiError) {
-                            toast(e.detail, ToastKind.Error)
+                        } catch (e: ApiProblem) {
+                            if (e.isNotFound) forget(target.id) else toast("Couldn't delete the image: ${e.text}", ToastKind.Error)
                         } finally {
                             setBusy(false)
                             setDeleting(null)
@@ -646,12 +832,3 @@ private val YourImages =
             }
         }
     }
-
-/** Read a browser `File` as a `data:` URL. */
-private suspend fun readDataUrl(file: dynamic): String =
-    Promise<String> { resolve, reject ->
-        val reader = js("new FileReader()")
-        reader.onload = { resolve(reader.result.unsafeCast<String>()) }
-        reader.onerror = { reject(Exception("read failed")) }
-        reader.readAsDataURL(file)
-    }.await()
