@@ -1,0 +1,4 @@
+Release checklist
+1. Freeze
+2. Tag
+3. Ship
