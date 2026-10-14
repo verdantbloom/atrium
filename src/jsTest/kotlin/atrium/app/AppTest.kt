@@ -128,6 +128,7 @@ class RegistryTest {
             "notes",
             "workspace-models",
             "prompts-tools",
+            "skills",
             "memories-voice",
             "images",
             "admin-users-groups",
