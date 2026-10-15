@@ -54,6 +54,7 @@ data class AuthState(
  */
 object Auth : Store<AuthState>(AuthState()) {
     private const val SIGNED_OUT_KEY = "atrium.signedOut"
+    private const val SIGNED_OUT_ELSEWHERE = "You signed out in another tab or window."
     private var verifying: Job? = null
 
     val me: Me? get() = value.me
@@ -78,6 +79,11 @@ object Auth : Store<AuthState>(AuthState()) {
             if (mine != null && mine in data.sessionIds) expire(noticeFor(data.reason))
         }
         Realtime.on(RealtimeEvents.UserChanged) { data, _ -> if (data.userId == value.me?.id) AppScope.launch { refreshMe() } }
+        // Signing out in another tab of this browser ends the session here too (it writes SIGNED_OUT_KEY).
+        val onStorage: (dynamic) -> Unit = { e ->
+            if (e.key == SIGNED_OUT_KEY && e.newValue != null) expire(SIGNED_OUT_ELSEWHERE)
+        }
+        browser.window.addEventListener("storage", onStorage)
         // A feature switched on or off changes `/me` too (its `features` drive the sidebar and the route guards).
         Realtime.on(RealtimeEvents.InstanceChanged) { _, _ ->
             AppScope.launch {
@@ -270,6 +276,9 @@ object Auth : Store<AuthState>(AuthState()) {
 
     private fun noticeFor(reason: String): String =
         when (reason) {
+            "sign_out" -> SIGNED_OUT_ELSEWHERE
+            "revoked" -> "This session was ended from your account's sessions. Sign in again to continue."
+            "provider_logout" -> "You signed out at your sign-in provider. Sign in again to continue."
             "password_changed" -> "Your password was changed. Sign in again to continue."
             "deactivated" -> "This account has been deactivated."
             "deleted" -> "This account has been deleted."
