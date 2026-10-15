@@ -26,6 +26,6 @@ if [ -z "$meta_csp" ] || [ "$meta_csp; frame-ancestors 'none'" != "$header_csp" 
 	echo "  header: $header_csp" >&2
 	exit 1
 fi
-# Nothing of the retired backend API (paths, fields, socket.io and its events) may come back.
+# Nothing of the retired backend API (its paths, fields, realtime transport and event names) may come back.
 "$ATRIUM/scripts/check-retired.sh"
 echo "check.sh: ok" >&2
