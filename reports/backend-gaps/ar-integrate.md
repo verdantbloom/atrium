@@ -101,6 +101,18 @@ scripts).
 - **Fix:** publish `session.revoked` before re-checking the sockets (or let `revalidate` skip sockets whose session
   was just revoked and leave them to the event).
 
+### ar-integrate-4: an image job's "queued" event can follow its "running" event
+
+- **Endpoint:** `POST /image-jobs` → realtime `image_job.changed` on `user:<id>`.
+- **Expected:** `spec/features/images.md` rule 5 (`queued` → `running` → finished, every change sends
+  `image_job.changed`) with `spec/realtime.md` §7 (in order per topic): the owner sees `queued` before `running`.
+- **Actual:** `ImageService` publishes `queued` in an after-commit callback (`ImageService.kt:218`); the job queue can
+  pick the committed job up and publish `running` before that callback runs. Seen once in `e2e/images/1-page.mjs`
+  (frames `running`, `queued` for the same job). Atrium now never moves a job back to an earlier state, so nothing
+  shows; other clients would show a running job as waiting.
+- **Fix:** publish `queued` before the job can be picked up (enqueue the platform job after the event), or let the
+  worker's `running` wait for it.
+
 ### Note (no gap): why the sandbox is a `srcdoc` iframe, not a served page
 
 The security report suggests a sandboxed iframe "or a separate origin". A page served by atrium-server cannot be
