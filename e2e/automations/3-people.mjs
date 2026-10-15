@@ -47,7 +47,11 @@ try {
     await pick('automation-tools', 'Weather');
     await pick('automation-knowledge', 'Handbook');
     await s.navigating(() => page.click('[data-testid="automation-save"]'));
-    await waitPath(s, /^\/automations\/[0-9a-f-]{36}$/);
+    await waitPath(s, /^\/automations\/[0-9a-f-]{36}$/).catch(async (e) => {
+      // Say why the editor stayed: its form and field errors, if any.
+      const said = await page.$$eval('[role="alert"], .ui-field-error', (els) => els.map((x) => x.textContent.trim()).filter(Boolean)).catch(() => []);
+      throw new Error(`${e.message}; the editor says: ${JSON.stringify(said)}`);
+    });
     await waitFor(async () => /1 tool server, 1 knowledge base/.test(await page.$eval('.automations-facts', (e) => e.textContent).catch(() => '')), { what: 'uses' });
     const [a] = await automations(seed, cy);
     if (a.toolIds[0] !== weather.id || a.knowledgeIds.length !== 1) throw new Error(JSON.stringify(a));
