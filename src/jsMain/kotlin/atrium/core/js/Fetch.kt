@@ -2,7 +2,7 @@ package atrium.core.js
 
 import kotlin.js.Promise
 
-// The browser's fetch API, declared minimally (the core API client is the only caller; see atrium.core.api.Api).
+// The browser's fetch API, declared minimally (the core API client is the only caller; see atrium.core.server.Http).
 
 external fun fetch(
     input: String,
@@ -27,7 +27,7 @@ external interface FetchHeaders {
     fun get(name: String): String?
 }
 
-/** `new AbortController()`; pass `controller.signal` to [atrium.core.api.Api] calls to cancel them. */
+/** `new AbortController()`; pass `controller.signal` to a request to cancel it. */
 external class AbortController {
     val signal: dynamic
 

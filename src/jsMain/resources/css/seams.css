@@ -1,4 +1,4 @@
-/* Default seam implementations (atrium.core.seams) and the default chat view (atrium.app.chat). Prefix "seam-".
+/* Default seam implementations (atrium.core.conversation, atrium.app) and the default model picker (atrium.app.chat). Prefix "seam-".
    Feature tasks that replace a seam style their own version in features/<name>.css. */
 
 /* default composer (layout of the mockup's composer) */
