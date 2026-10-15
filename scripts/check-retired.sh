@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Nothing of the retired backend API may come back: its paths, its snake_case JSON fields, its socket.io transport and
 # its socket event names. Atrium speaks only Atrium API v1 (atrium-server spec/: openapi.yaml, realtime.md,
-# streaming.md). Checked over the app's code and styles, the unit tests, the e2e tests and the scripts; the vendored
-# copy of the new spec (scripts/api/openapi.yaml) and the generated client are the new API by definition, and
-# ServerClientTest.kt is the unit test that asserts the generated client has none of the retired paths.
+# streaming.md). Checked over the app's code and styles, the unit tests, the e2e tests, the scripts, the design
+# mock-up, the docs and the notices; the vendored copy of the new spec (scripts/api/openapi.yaml) and the generated
+# client are the new API by definition, and ServerClientTest.kt is the unit test that asserts the generated client has none of the retired paths.
 #
 #   scripts/check-retired.sh          prints every hit and exits 1, or prints "ok"
 #   scripts/check-retired.sh --list   prints the patterns
@@ -38,7 +38,8 @@ if [ "${1:-}" = --list ]; then
 	exit 0
 fi
 
-where=(src scripts e2e webpack.config.d karma.config.d build.gradle.kts)
+where=(src scripts e2e webpack.config.d karma.config.d build.gradle.kts design docs licences README.md RUNNING.md CONVENTIONS.md
+	NOTICES.md CLEAN-ROOM.md)
 grep_args=(-rnI --exclude-dir=node_modules --exclude-dir=generated --exclude=openapi.yaml --exclude=check-retired.sh
 	--exclude=package-lock.json --exclude=ServerClientTest.kt)
 fail=0

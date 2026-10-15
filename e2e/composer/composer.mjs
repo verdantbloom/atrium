@@ -2,11 +2,12 @@
 // Enter/Shift+Enter (and "send with Enter" off), the model picker (search, recent, compare, default models in
 // /me/settings), `/` prompts with variables, attachments (button with upload progress and the server reading the file,
 // paste, drop, a failed upload tried again, the server's file limits), `#` knowledge bases, earlier files and web pages,
-// "Run code" and tools, what a send carries (SendMessageRequest), stop while a reply is written, "Search the web" once
+// a web page sent and read by the server's page loader, "Run code" and tools, what a send carries (SendMessageRequest), stop while a reply is written, "Search the web" once
 // the server offers it, and a user without the rights.
 //
 //   scripts/backend.sh 22420 start && node e2e/composer/composer.mjs http://127.0.0.1:22420
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { DESKTOP, axe, finish, launch, noSidewaysScroll, pathOf, seeder, signIn, signOut, sleep, waitFor, waitPath } from '../lib.mjs';
@@ -87,6 +88,27 @@ page.on('request', (r) => {
   } catch {}
 });
 
+// The server's page loader for the web page step: a Firecrawl-style service on 127.0.0.1 (an admin-set target may be
+// local; the page's own address is a public IP literal that the server checks but never contacts, so nothing leaves
+// the machine).
+const scrapes = [];
+const loader = http.createServer((req, res) => {
+  let body = '';
+  req.on('data', (c) => (body += c));
+  req.on('end', () => {
+    if (req.method !== 'POST' || req.url !== '/v1/scrape') {
+      res.writeHead(404).end();
+      return;
+    }
+    const { url } = JSON.parse(body || '{}');
+    scrapes.push({ url, auth: req.headers.authorization });
+    const out = JSON.stringify({ success: true, data: { markdown: '# Kiwi harvest report\n\nThe kiwi harvest was early this year.', metadata: { title: 'Kiwi harvest report', sourceURL: url } } });
+    res.writeHead(200, { 'content-type': 'application/json' }).end(out);
+  });
+});
+await new Promise((r) => loader.listen(0, '127.0.0.1', r));
+const PAGE_URL = 'https://93.184.215.14/kiwi-report';
+
 let office;
 try {
   const seed = await seeder(base);
@@ -98,9 +120,15 @@ try {
   await seed.call('POST', '/api/v1/prompts', { command: 'brief', name: 'Briefing', content: 'Brief me on {{CURRENT_DATE}}', access: everyone });
   const kb = await seed.call('POST', '/api/v1/knowledge-bases', { name: 'Handbook', description: 'Team handbook', access: everyone });
   // Robin may not attach, compare or run code, and has no model yet.
-  await seed.call('PATCH', '/api/v1/permissions/defaults', { permissions: { 'chat.file_upload': false, 'chat.multiple_models': false, 'features.code_interpreter': false } });
+  await seed.call('PATCH', '/api/v1/permissions/defaults', {
+    permissions: { 'chat.file_upload': false, 'chat.web_pages': false, 'chat.multiple_models': false, 'features.code_interpreter': false },
+  });
   const robin = await seed.user({ name: 'Robin Plain' });
-  const admins = await seed.group({ name: 'Composer power users', permissions: { 'chat.file_upload': true, 'chat.multiple_models': true, 'features.code_interpreter': true } });
+  const admins = await seed.group({
+    name: 'Composer power users',
+    permissions: { 'chat.file_upload': true, 'chat.web_pages': true, 'chat.multiple_models': true, 'features.code_interpreter': true },
+  });
+  await seed.settings('web-loader', { engine: 'firecrawl', firecrawl: { apiUrl: `http://127.0.0.1:${loader.address().port}`, apiKey: 'fc-local-key' } });
   const ann = await seed.user({ name: 'Ann Writer' });
   await seed.addToGroup(admins.id, ann.id);
   // Base models are shared with Ann's group only (Robin gets one later).
@@ -454,6 +482,54 @@ try {
     await clearInput();
   });
 
+  // A web page attached with # goes out with the message; the server reads it when the reply starts (web-search.md
+  // Rule 7). An address the server may not read (loopback: user-supplied URLs reach public addresses only, Rule 9) is
+  // refused without a connection, and the reply says so.
+  const attachPage = async (url, question) => {
+    await clearInput();
+    await page.keyboard.type(`#${url}`);
+    await waitFor(async () => (await rows()).includes('Attach this web page'), { what: 'the web page row' });
+    await page.keyboard.press('Enter');
+    await waitFor(async () => (await page.$$eval('[data-testid="composer-file-status"]', (els) => els.map((e) => e.textContent))).includes('Web page, read when sent'), { what: 'the page attached' });
+    if ((await value()) !== '') throw new Error(`value ${JSON.stringify(await value())}`);
+    await page.keyboard.type(question);
+    sends.length = 0;
+    scrapes.length = 0;
+    await page.keyboard.press('Enter');
+    await waitFor(() => sends.length === 1, { what: 'the send request' });
+    const pages = (sends[0].attachments || []).filter((a) => a.type === 'web_page');
+    if (pages.length !== 1 || pages[0].url !== url) throw new Error(`attachments ${JSON.stringify(sends[0].attachments)}`);
+    await streamingDone();
+    await waitFor(async () => (await count('[data-testid="composer-file"]')) === 0, { what: 'a cleared draft' });
+  };
+  await s.step('a web page attached with # is sent with the message; one the server may not read is reported', async () => {
+    const LOCAL = 'http://127.0.0.1/kiwi-report';
+    await attachPage(LOCAL, 'What does the local page say?');
+    await waitFor(() => page.$$eval('[data-testid="message-assistant"]', (els) => /Could not read|could not be read/.test(els.at(-1).innerText)), { what: 'the unreadable page reported' });
+    // The stored reply keeps the failed step (written when the run ends).
+    const chat = pathOf(s).split('/')[2];
+    await waitFor(async () => {
+      const thread = await seed.call('GET', `/api/v1/chats/${chat}/thread`, undefined, ann);
+      return thread.items.flatMap((m) => m.statusSteps || []).some((x) => x.kind === 'page_fetch' && x.error && x.text.includes(LOCAL));
+    }, { what: 'the failed page step stored' });
+  });
+
+  // BACKEND-GAP ar-audit-fix-1: a web page attached to a message is fetched with a direct GET in the run
+  // (runs/engine/ContextBuilder.webPage) instead of the configured page loader (web-search.md Rule 7: "web_page
+  // attachments in runs use the same fetch", Rule 8: `webLoader.engine`), so the local loader below is never asked and
+  // the server would connect to the public address itself. Re-enable when fixed.
+  const BACKEND_GAP_AR_AUDIT_FIX_1 = true;
+  if (!BACKEND_GAP_AR_AUDIT_FIX_1) {
+    await s.step('a web page attached and sent is read with the server\'s page loader', async () => {
+      await attachPage(PAGE_URL, 'What does the page say?');
+      await waitFor(() => scrapes.some((x) => x.url === PAGE_URL), { what: 'the server loading the page', timeout: 30000 });
+      if (scrapes[0].auth !== 'Bearer fc-local-key') throw new Error(`loader auth ${scrapes[0].auth}`);
+      await waitFor(() => page.$$eval('[data-testid="message-assistant"]', (els) => els.at(-1).innerText.includes('Kiwi harvest report')), { what: 'the page read' });
+    });
+  } else {
+    console.error(`[${s.tag}] skipped: "a web page attached and sent is read with the server's page loader" (BACKEND-GAP ar-audit-fix-1)`);
+  }
+
   await s.step('web search: offered once the server enables it', async () => {
     await seed.settings('web-search', { enabled: true, engine: 'duckduckgo' });
     await s.goto('/', { waitFor: INPUT });
@@ -496,6 +572,11 @@ try {
       if (await page.$(sel)) throw new Error(`${sel} shown without the permission`);
     }
     if (!/No model/.test(await page.$eval('[data-testid="model-picker"]', (b) => b.innerText))) throw new Error('a model is shown');
+    // Without chat.web_pages a web address is not offered as an attachment.
+    await typeIn('#https://93.184.215.14/kiwi-report');
+    await sleep(500);
+    if ((await rows()).includes('Attach this web page')) throw new Error('web page offered without chat.web_pages');
+    await clearInput();
     await page.click('[data-testid="model-picker"]');
     await page.waitForSelector('.composer-models-empty', { visible: true });
     const empty = await page.$eval('.composer-models-empty', (e) => e.innerText);
@@ -534,9 +615,11 @@ try {
 
   fs.rmSync(tmp, { recursive: true, force: true });
   await office.close();
+  loader.close();
   await finish(s);
 } catch (err) {
   fs.rmSync(tmp, { recursive: true, force: true });
   await office?.close();
+  loader.close();
   await finish(s, err);
 }

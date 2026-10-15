@@ -234,7 +234,8 @@ try {
     await shots(s, SHOTS, 'day-share', {
       prepare: async () => {
         if (!(await page.$('[data-testid="share-dialog"]'))) await press(page, '[data-testid="share-open"]');
-        await page.waitForSelector('[data-testid="share-link"]', { visible: true });
+        // After the phone shot's reload the dialog no longer knows the address (the server shows it once).
+        await page.waitForSelector('[data-testid="share-link"], [data-testid="share-address-hidden"]', { visible: true });
       },
     });
     await axe(s, 'share dialog');

@@ -35,14 +35,15 @@ data class LicensedComponent(
 
 /**
  * The build's third-party list (`/licences/third-party.json`, written with the full texts in `third-party.txt` by
- * `scripts/dist.mjs` on every build): the npm packages in the bundle, the Kotlin libraries, and what is loaded at run
- * time from this server (Pyodide).
+ * `scripts/dist.mjs` on every build): the npm packages in the bundle, the Kotlin libraries, what is loaded at run
+ * time from this server (Pyodide), and work adapted in Atrium's own code (Feather's icon geometry).
  */
 @Serializable
 data class ThirdParty(
     val npm: List<LicensedComponent>,
     val kotlin: List<LicensedComponent>,
     val runtime: List<LicensedComponent>,
+    val adapted: List<LicensedComponent> = emptyList(),
 ) {
     companion object {
         private val json = Json { ignoreUnknownKeys = true }
@@ -163,6 +164,16 @@ val LicencesPage =
                     ComponentList {
                         items = data.runtime
                         testId = "licences-runtime"
+                    }
+                    if (data.adapted.isNotEmpty()) {
+                        h2 {
+                            className = cx("ui-section-label")
+                            +"Adapted in Atrium's code"
+                        }
+                        ComponentList {
+                            items = data.adapted
+                            testId = "licences-adapted"
+                        }
                     }
                 }
             }

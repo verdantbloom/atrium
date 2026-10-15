@@ -1,21 +1,38 @@
 #!/usr/bin/env bash
-# Atrium must not name the origin project of the old server anywhere in its UI, code, scripts or docs (clean room).
-# design/ (the owner's mockup), build output and the vendored API spec copy are not part of the app. Also: the page's
-# CSP and the header form agree, and none of the retired backend API is used (scripts/check-retired.sh).
+# Atrium's clean-room check (CLEAN-ROOM.md), run by `./gradlew check` (so by every build), e2e.sh and release.sh:
+# - no name or term of the project the old backend was derived from, anywhere in the repo: its product name in any
+#   spelling (`webui`, its abbreviation, its `WEBUI_*` settings), its terminal add-on, and its plugin nouns (valves;
+#   "Functions" and "Pipes" as names; filters, pipes and actions as kinds of plugin). Scanned: the app, tests, e2e, scripts,
+#   the design mock-up, docs, notices and the vendored API spec; not build output, dependencies, lockfiles or
+#   reports/ (the development history, which records the audits that name these terms; it is not shipped);
+# - the page's CSP and the header form agree;
+# - none of the retired backend API is used (scripts/check-retired.sh).
 #
-#   atrium/scripts/check.sh
+#   scripts/check.sh
 set -euo pipefail
 ATRIUM="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-pattern='open[ _-]?web[ _-]?ui'
-hits="$(grep -rniE "$pattern" "$ATRIUM" \
-	--exclude-dir=build --exclude-dir=node_modules --exclude-dir=.gradle --exclude-dir=.kotlin --exclude-dir=design \
-	--exclude-dir=kotlin-js-store --exclude-dir=.tools \
-	--exclude=check.sh || true)"
-if [ -n "$hits" ]; then
-	echo "check.sh: the origin project's name appears:" >&2
+cd "$ATRIUM"
+excludes=(--exclude-dir=build --exclude-dir=node_modules --exclude-dir=.gradle --exclude-dir=.kotlin --exclude-dir=.git
+	--exclude-dir=kotlin-js-store --exclude-dir=.tools --exclude-dir=reports --exclude=check.sh)
+fail=0
+scan() {
+	local what="$1"
+	shift
+	local hits
+	hits="$(grep -rnI "${excludes[@]}" "$@" . || true)"
+	[ -n "$hits" ] || return 0
+	echo "check.sh: $what:" >&2
 	echo "$hits" >&2
-	exit 1
-fi
+	fail=1
+}
+# Case-insensitive: the product name (also inside identifiers such as WEBUI_SECRET_KEY or open-webui), its
+# abbreviation, the terminal add-on and the plugin settings.
+scan "the origin project's name or terms" -iE 'open[ _-]?web[ _-]?ui|webui|owui|open[ _-]?terminal|\bvalves?\b'
+# The plugin nouns as names (capitalised: "Functions" in a nav, "Pipes"; so also any list of them), and filters,
+# pipes or actions as kinds of plugin ("filter functions", "action plugins"). A filter control's own label is fine.
+scan "the origin project's plugin nouns" -E '\b(Functions|Pipes?)\b'
+scan "the origin project's plugin nouns" -iE '\b(filter|pipe|action)s? (functions?|plugins?)\b'
+[ "$fail" = 0 ] || exit 1
 # The page's <meta> CSP and the header form in security-headers.env must be the same policy (the header adds
 # frame-ancestors, which a <meta> policy can't carry).
 meta_csp="$(sed -n 's/.*http-equiv="Content-Security-Policy" content="\([^"]*\)".*/\1/p' "$ATRIUM/src/jsMain/resources/index.html")"

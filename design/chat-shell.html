@@ -295,7 +295,7 @@ main{position:relative;display:flex;flex-direction:column;min-width:0;min-height
         <li><a><svg class="i"><use href="#i-book"/></svg><span class="txt">Knowledge</span><span class="meta">5</span></a></li>
         <li><a><svg class="i"><use href="#i-prompt"/></svg><span class="txt">Prompts</span><span class="meta">23</span></a></li>
         <li><a><svg class="i"><use href="#i-plug"/></svg><span class="txt">Tools</span><span class="meta">8</span></a></li>
-        <li><a><svg class="i"><use href="#i-funnel"/></svg><span class="txt">Functions</span><span class="meta">4</span></a></li>
+        <li><a><svg class="i"><use href="#i-funnel"/></svg><span class="txt">Skills</span><span class="meta">4</span></a></li>
         <li><a><svg class="i"><use href="#i-server"/></svg><span class="txt">MCP servers</span><span class="meta">2</span></a></li>
       </ul>
       <div class="label">Admin</div>
@@ -390,7 +390,7 @@ main{position:relative;display:flex;flex-direction:column;min-width:0;min-height
 
 <footer class="status">
   <span class="ok">Backend ready</span>
-  <span id="statusProj">openwebui-rust</span>
+  <span id="statusProj">trail-guide</span>
   <span class="spacer"></span>
   <span>mockup · not connected</span>
 </footer>
@@ -402,7 +402,7 @@ const app = $('#app');
 /* ---------- data ---------- */
 const projects = [
   { id:'home',  name:'Home',            icon:'home',   open:true },
-  { id:'rust',  name:'openwebui-rust',  icon:'folder', open:true },
+  { id:'trail', name:'trail-guide',     icon:'folder', open:true },
   { id:'lab',   name:'homelab',         icon:'folder', open:true },
   { id:'write', name:'writing',         icon:'folder', open:false },
 ];
@@ -411,10 +411,10 @@ const chats = [
   { id:'c1', p:'home',  t:'Explain RAG chunk overlap',          m:'qwen3:32b',   age:'2h',  b:'Today', fresh:true },
   { id:'c2', p:'home',  t:'Best local model for 24 GB VRAM',    m:'llama3.3',    age:'3d',  b:'Earlier this week' },
   { id:'c3', p:'home',  t:'Summarise this PDF on lease terms',  m:'gemma3:12b',  age:'8d',  b:'Last week' },
-  { id:'c4', p:'rust',  t:'Port open-webui to Rust or Kotlin',  m:'deepseek-v3', age:'now', b:'Today', fresh:true },
-  { id:'c5', p:'rust',  t:'axum SSE proxy with backpressure',   m:'qwen3:32b',   age:'5h',  b:'Today', fresh:true },
-  { id:'c6', p:'rust',  t:'socketioxide vs raw websockets',     m:'qwen3:32b',   age:'4d',  b:'Earlier this week' },
-  { id:'c7', p:'rust',  t:'Map Alembic schema to sqlx',         m:'deepseek-v3', age:'9d',  b:'Last week' },
+  { id:'c4', p:'trail', t:'Plan a static site for trail notes', m:'deepseek-v3', age:'now', b:'Today', fresh:true },
+  { id:'c5', p:'trail', t:'Resize trail photos at build time',  m:'qwen3:32b',   age:'5h',  b:'Today', fresh:true },
+  { id:'c6', p:'trail', t:'Offline maps: raster or vector tiles', m:'qwen3:32b',  age:'4d',  b:'Earlier this week' },
+  { id:'c7', p:'trail', t:'Elevation profile from a GPX file',  m:'deepseek-v3', age:'9d',  b:'Last week' },
   { id:'c8', p:'lab',   t:'Proxmox GPU passthrough checklist',  m:'Homelab Ops', age:'1d',  b:'Earlier this week' },
   { id:'c9', p:'lab',   t:'Caddy config for wildcard certs',    m:'qwen3:32b',   age:'6d',  b:'Last week' },
   { id:'c10',p:'lab',   t:'ZFS scrub schedule',                 m:'gemma3:12b',  age:'3w',  b:'Older' },
@@ -517,11 +517,11 @@ function userMsg(text){ return `<div class="msg-user">${esc(text)}</div>`; }
 function aiMsg(html, model){ return `<div class="msg-ai">${html}<div class="msg-meta"><span>${esc(model)}</span><span>mock</span></div></div>`; }
 
 const canned = {
-  c4: `<p>Keep the SvelteKit frontend as static assets and port only the backend's hot path:</p>
-       <ul><li>Gateway + auth with the same <code>WEBUI_SECRET_KEY</code> JWTs</li>
-       <li>Chat CRUD on the existing schema</li>
-       <li>Streaming proxy for <code>/api/chat/completions</code> and socket.io events</li></ul>
-       <p>Plugins, OCR and audio stay in a Python sidecar.</p>`,
+  c4: `<p>Start small: one page per trail, generated from a folder of Markdown files:</p>
+       <ul><li>Front matter for distance, climb and <code>difficulty</code></li>
+       <li>An index page grouped by region, newest walks first</li>
+       <li>Photos resized at build time and served next to each page</li></ul>
+       <p>Maps and elevation profiles can come later as a separate step.</p>`,
 };
 function openChat(id){
   const c = chats.find(x => x.id===id);

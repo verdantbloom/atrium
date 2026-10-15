@@ -74,7 +74,7 @@ const STEPS = [
   {
     id: 'w',
     kind: 'web_search',
-    text: 'Searched {{count}} sites',
+    text: 'Looked through {{count}} pages',
     done: true,
     error: false,
     hidden: false,

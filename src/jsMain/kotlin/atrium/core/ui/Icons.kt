@@ -6,8 +6,11 @@ import react.dom.svg.ReactSVG.path
 import react.dom.svg.ReactSVG.svg
 
 /**
- * Atrium's own line icons (24×24 grid, 1.6 stroke, round caps), drawn for this project; [Mark] is the logo (32×32).
- * Add an icon by appending an entry with its path data. Render with `Icon { name = IconName.Plus }`.
+ * Atrium's line icons (24×24 grid, 1.6 stroke, round caps). Many follow the geometry of Feather's icons (MIT,
+ * © Cole Bemis; e.g. [Search], [Note], [Book], [Terminal], [Prompt] = `message-square`, [Image], [Users], [Link],
+ * [Clip], [Globe]), redrawn as shorter path data; the licence is in `licences/feather-MIT.txt` and on the licences
+ * page (NOTICES.md). [Mark] (the logo, 32×32) and the others are our own. Add an icon by appending an entry with its
+ * path data. Render with `Icon { name = IconName.Plus }`.
  */
 enum class IconName(
     vararg val paths: String,

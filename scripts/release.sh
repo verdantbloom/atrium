@@ -132,6 +132,7 @@ mkdir -p "$work/$name/site" "$work/$name/licences" "$work/maps/$name/site" "$out
 (cd "$dist" && find . -type f -name '*.map' -print0 | cpio -0pdm --quiet "$work/maps/$name/site")
 
 cp "$dist/licences/third-party.txt" "$work/$name/licences/THIRD-PARTY-NOTICES.txt"
+cp "$HERE/../NOTICES.md" "$work/$name/licences/NOTICES.md"
 cp "$HERE/security-headers.env" "$work/$name/security-headers.env"
 
 cat >"$work/$name/INSTALL.txt" <<EOF
@@ -144,8 +145,8 @@ same origin as the API, the realtime socket and the run streams.
   security-headers.env   ATRIUM_CSP, Atrium's Content-Security-Policy, in shell syntax: load it into the server's
                          environment (set -a; . ./security-headers.env; set +a) or send the same header from your
                          reverse proxy
-  licences/              THIRD-PARTY-NOTICES.txt: every bundled library and the JetBrains Mono font (also served
-                         at /licences/third-party.txt)
+  licences/              THIRD-PARTY-NOTICES.txt: every bundled library, the JetBrains Mono font and the Feather
+                         icon geometry (also served at /licences/third-party.txt); NOTICES.md: the summary
   BUILD-INFO.txt         version, commit, sizes
 
 Install next to an atrium-server install:
