@@ -178,8 +178,9 @@ try {
   };
   const body = '[data-testid="message-assistant"] [data-testid="message-render"]';
   // Scroll the thread (not the whole page) so `sel` is at the top.
-  const scrollTo = (sel) =>
-    page.$eval(sel, (el) => {
+  // Screenshots reload the page (phone/desktop switch): wait for the element before scrolling to it.
+  const scrollTo = async (sel) =>
+    (await page.waitForSelector(sel, { visible: true, timeout: 20000 })).evaluate((el) => {
       for (let p = el.parentElement; p; p = p.parentElement) {
         if (/(auto|scroll)/.test(getComputedStyle(p).overflowY) && p.scrollHeight > p.clientHeight) {
           p.scrollTop += el.getBoundingClientRect().top - p.getBoundingClientRect().top - 12;
