@@ -348,8 +348,8 @@ try {
     }
     const text = await page.$eval(`${body} > .message-render-md strong`, (e) => e.textContent);
     if (text !== '21 °C') throw new Error(`answer ${text}`);
-    // Generated files: the image inline (it opens in a new tab), the document as a download chip.
-    await waitFor(() => page.$eval(`${body} [data-testid="mr-images"] img`, (i) => i.complete && i.naturalWidth === 120), { what: 'the generated image' });
+    // Generated files: the image inline (in the images feature's viewer), the document as a download chip.
+    await waitFor(() => page.$eval(`${body} [data-testid="reply-images"] img`, (i) => i.complete && i.naturalWidth === 120), { what: 'the generated image' });
     const chip = await page.$eval(`${body} [data-testid="mr-file"]`, (a) => [a.textContent, a.getAttribute('download'), /^\/api\/v1\/files\/[^/]+\/content$/.test(a.getAttribute('href'))].join('|'));
     if (!/^results\.csv/.test(chip) || !chip.endsWith('|results.csv|true')) throw new Error(`file chip ${chip}`);
     const frame = await page.$eval(`${body} iframe.message-render-embed`, (f) => [f.getAttribute('sandbox'), f.title, f.getAttribute('srcdoc')].join('|'));

@@ -118,7 +118,7 @@ try {
       const want = { 'cache-control': /no-store/, 'referrer-policy': /no-referrer/, 'x-robots-tag': /noindex, nofollow/ };
       for (const [k, re] of Object.entries(want)) if (!re.test(r.headers.get(k) || '')) throw new Error(`${url}: ${k}: ${r.headers.get(k)}`);
     }
-    if (!/<script[^>]+atrium\.js/.test(await (await fetch(`${s.BASE}/s/${publicLink.token}`)).text())) throw new Error('/s/<token> is not Atrium');
+    if (!/<script[^>]+\/atrium-[0-9a-f]{8}\.js/.test(await (await fetch(`${s.BASE}/s/${publicLink.token}`)).text())) throw new Error('/s/<token> is not Atrium');
   });
 
   await s.step('SHARE-6: an unknown link and an expired one', async () => {
