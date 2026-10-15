@@ -22,9 +22,12 @@ share one origin and one cookie session.
 ./gradlew ktlintFormat              # fix formatting
 ```
 
-`build/dist/js/productionExecutable/` is the deployable frontend: `index.html`, `atrium.js`, lazily loaded
-`chunks/`, `assets/` (fonts), `css/`, `features/` (per-feature CSS), `licences/`. All URLs are absolute (`/...`), so
-deep links such as `/c/<id>` load correctly; the server answers unknown non-API paths with `index.html`.
+`build/dist/js/productionExecutable/` is the deployable frontend: `index.html`, `atrium-<hash>.js`, lazily loaded
+`chunks/`, `assets/` (fonts), `css/atrium-<hash>.css` (every stylesheet in one), `features/` (the Python sandbox's
+scripts), `licences/` (third-party notices, text and JSON). `jsBrowserDistribution` ends with `scripts/dist.mjs`,
+which gives the entry script and the stylesheet content-hashed names (the server caches those for a year and
+revalidates `index.html`), writes the notices and `build/reports/bundle-sizes.txt`. All URLs are absolute (`/...`),
+so deep links such as `/c/<id>` load correctly; the server answers unknown non-API paths with `index.html`.
 
 ## The API client
 
@@ -127,14 +130,15 @@ upgrade for `/api/v1/realtime`, no buffering for event streams, `%2F` passed thr
 
 ```sh
 scripts/check.sh                 # the UI must not name the origin project of the old server outside the licences
-                                 # data; the <meta> CSP and scripts/security-headers.env must agree
+                                 # data; the <meta> CSP and scripts/security-headers.env must agree; nothing of the
+                                 # retired API (scripts/check-retired.sh --list shows what is looked for)
 node scripts/gen-api.mjs --check # the generated client matches scripts/api/openapi.yaml
-node scripts/licences.mjs        # regenerate src/jsMain/resources/licences/third-party.txt after dependency changes
+node scripts/licences.mjs [dist] # regenerate the third-party notices of a build (every build does it)
 ```
 
 ## Troubleshooting
 
-- **Blank page / 404 for `/atrium.js`**: no build at `build/dist/js/productionExecutable` or `ATRIUM_FRONTEND_DIR`
+- **Blank page / 404 for `/atrium-<hash>.js`**: no build at `build/dist/js/productionExecutable` or `ATRIUM_FRONTEND_DIR`
   points elsewhere (`backend.sh` prints the paths it uses).
 - **"Can't reach the server"** at startup: the backend is not running on the page's origin.
 - **Status bar says "Offline"**: the realtime socket can't connect (a proxy without WebSocket upgrade, or an `Origin`

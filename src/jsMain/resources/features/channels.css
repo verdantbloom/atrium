@@ -90,7 +90,7 @@
 .channels-msg--pinned { box-shadow: inset 2px 0 0 var(--accent-line); }
 .channels-msg--head { margin-bottom: var(--sp-1); }
 .channels-msg-gutter { flex: none; width: 28px; display: flex; justify-content: center; padding-top: 2px; }
-.channels-msg-time-side { visibility: hidden; color: var(--faint); font-size: 10px; line-height: 22px; white-space: nowrap; }
+.channels-msg-time-side { visibility: hidden; color: var(--muted); font-size: 10px; line-height: 22px; white-space: nowrap; }
 .channels-msg:hover .channels-msg-time-side, .channels-msg:focus-within .channels-msg-time-side { visibility: visible; }
 .channels-model-avatar { background: var(--accent-soft); color: var(--accent); }
 .channels-msg-main { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 0; }
@@ -99,7 +99,7 @@
 .channels-msg-author { font-weight: 600; color: var(--ink); max-width: 100%; }
 .channels-msg-head .ui-tag { align-self: center; }
 .channels-msg-time { color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; }
-.channels-msg-edited { color: var(--faint); font-size: var(--fs-xs); }
+.channels-msg-edited { color: var(--muted); font-size: var(--fs-xs); }
 .channels-msg-deleted { color: var(--muted); font-style: italic; font-size: var(--fs-md); }
 .channels-msg-body { min-width: 0; overflow-wrap: anywhere; font-size: var(--fs-base); }
 .channels-msg-body .message-render > :first-child { margin-top: 0; }

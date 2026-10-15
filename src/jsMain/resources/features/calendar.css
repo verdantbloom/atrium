@@ -65,7 +65,7 @@
 .calendar-month-row .calendar-day:nth-child(7n) { border-right: 0; }
 .calendar-month-row:last-child .calendar-day { border-bottom: 0; }
 .calendar-day--outside { background: var(--card); }
-.calendar-day--outside .calendar-day-num { color: var(--faint); }
+.calendar-day--outside .calendar-day-num { color: var(--muted); }
 .calendar-day-num {
   align-self: flex-start; min-width: 26px; height: 24px; padding: 0 6px; border: 0; border-radius: var(--radius-pill);
   background: transparent; color: var(--ink-2); font: inherit; font-size: var(--fs-sm); cursor: pointer;
@@ -94,7 +94,7 @@
 .calendar-grid-scroll { flex: 1; min-height: 0; overflow-y: auto; }
 .calendar-grid-body { position: relative; height: calc(24 * var(--cal-hour)); }
 .calendar-hours { position: relative; }
-.calendar-hour { position: absolute; right: 6px; transform: translateY(-50%); color: var(--faint); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+.calendar-hour { position: absolute; right: 6px; transform: translateY(-50%); color: var(--muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
 .calendar-col {
   position: relative; min-width: 0; border-left: 1px solid var(--line); cursor: copy;
   background-image: linear-gradient(to bottom, var(--line) 1px, transparent 1px);

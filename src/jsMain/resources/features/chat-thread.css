@@ -133,7 +133,7 @@
 /* the reply's state next to the model name */
 .chat-thread-live--cancelled, .chat-thread-live--failed { color: var(--warn); }
 .chat-thread-msg[data-status="interrupted"] .chat-thread-live { color: var(--warn); }
-.chat-thread-edited { color: var(--faint); font-style: italic; }
+.chat-thread-edited { color: var(--muted); font-style: italic; }
 .chat-thread-file--gone { opacity: .55; text-decoration: line-through; }
 .chat-thread-edit--answer { margin-bottom: var(--sp-2); }
 

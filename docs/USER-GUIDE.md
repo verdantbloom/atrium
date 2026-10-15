@@ -14,9 +14,12 @@ A short tour of what you can do. Labels in quotes are the ones on screen. **Mod*
 ## The screen
 
 - **Sidebar** (left; a drawer on phones, toggle with **Mod+Shift+S**). The **Chats** tab has "New chat", "Notes",
-  "Images", the chat search, **Pinned**, **Projects**, your chats by day, and "Archived". The **Workspace** tab has
-  Models, Knowledge, Prompts, Tools and Skills. Your account menu (bottom) opens Settings, Admin (admins),
-  Keyboard shortcuts, Licences and Sign out.
+  "Calendar", "Automations", "Images", the chat search, **Pinned**, **Projects**, your chats by day, and "Archived".
+  The **Workspace** tab has Models, Knowledge, Prompts, Tools and Skills; the **Channels** tab (when your admin turned
+  channels on) lists your channels with unread and mention counts. Your account menu (bottom) opens Settings, Admin
+  (admins), Keyboard shortcuts, Licences and Sign out.
+- **Bell** (top right): your notifications with an unread count: shares, mentions, replies that finished while you
+  were away, reminders, automation runs. A row opens what it is about; "Mark all read"; `/notifications` has filters.
 - **Status bar** (bottom): "Connected", "Connecting…" or "Offline", and the Atrium and server versions.
 - **Search** (**Mod+K**): recent chats when empty, then chats, commands and pages as you type.
 - **Command palette** (**Mod+/**): every action and page ("Go to …", "Settings: …"), arrow keys and Enter.
@@ -46,6 +49,19 @@ A short tour of what you can do. Labels in quotes are the ones on screen. **Mod*
 - **Images from other websites** in an answer aren't loaded until you press **"Show image from <host>"**, so a reply
   can't send your conversation to a server just by naming an image.
 - **Long chats** load the latest messages first; "Show earlier messages" loads more.
+- **Rate answers** with 👍 / 👎 (reasons, tags and a comment are optional). With an arena model the answer's model is
+  revealed once you rate it.
+- **Tools that change things** (creating a note, an event) wait for your go-ahead: "Allow" (optionally for the rest of
+  the reply) or "Deny".
+
+## Running code
+
+Python code blocks in answers have a **Run** button: the code runs in your browser (Pyodide) and its output, errors
+and plots appear under the block; variables are kept for the next block of the same chat. With **"Run code"** on, a
+model may write and run code itself: Atrium then asks first, showing the code: **"Run"**, **"Always for this chat"** or
+**"Don't run"** (the model is told you declined). The code always runs in a sandbox, a hidden frame of its own that
+can't use your account, read your data or reach Atrium as you. Settings › General › "Ask before running the model's
+code" turns the question off, and lists the chats where you chose "Always" so you can be asked again.
 
 ## Organising chats
 
@@ -56,6 +72,22 @@ A short tour of what you can do. Labels in quotes are the ones on screen. **Mod*
 - **Share** ("Share chat" in the top bar): "Create link", then choose who can open it ("Only people you add",
   "Everyone signed in" or "Anyone with the link"). "Update link" refreshes the snapshot at the same address. Readers
   see a read-only copy and can "Continue this chat" in their own account. Settings › Shared links lists all your links.
+
+## Channels
+
+`/channels` lists the channels you can see; "New channel" creates one (its name becomes `#lower-case`). In a channel:
+post Markdown and files, reply in a thread, react, pin, edit or delete your messages, and search. Mention people with
+**@** (they get a notification) or a model (**@model-name**): the model answers in the message's thread, and anyone
+in the channel sees it arrive. Owners add members and choose who can write ("Members"), rename, archive or delete.
+
+## Calendar and automations
+
+- **Calendar** (`/calendar`): month, week, day and agenda views. "New event" sets the time, time zone, repetition,
+  location, description and up to five reminders (they arrive under the bell). Share a calendar with people or groups,
+  import and export iCalendar files, or subscribe to it from another app with its private link.
+- **Automations** (`/automations`): a prompt that runs on a schedule (daily, weekdays, a custom rule, or once) with a
+  model, into a new chat each time or always the same one. "Run now" tries it; the run history links to each chat.
+  "Notify me when a run succeeds" adds a notification; failures always notify, and repeated failures pause it.
 
 ## Notes
 
@@ -94,12 +126,14 @@ Open from the account menu (a dialog; a full page on phones):
 | Tab | What's there |
 |---|---|
 | Account | Profile picture, name, password, your API key (create, show, copy, replace, delete) |
-| General | Default model, "Send with Enter", notification sound, language |
+| General | Default model, "Send with Enter", "Ask before running the model's code", notification sound |
 | System prompt | A system prompt for all your chats |
 | Personalisation | "Use memories in chats"; add, edit, search and delete memories |
-| Voice | Voice, speed, "Play a sample", "Send after dictation" |
+| Voice | Voice, speed, "Play a sample", "Send after dictation", reading history |
+| Notifications | Which kinds of notifications you get under the bell |
 | Chats | Export (a JSON file) and import chats, archive all, delete all |
 | Shared links | Every link you shared: copy, delete, delete all |
+| My usage | Your requests and tokens over time (when your admin allows it) |
 | About | Versions and licences |
 
 ## Keyboard
