@@ -27,6 +27,21 @@ class ShareTest {
         "createdAt":"2026-10-13T14:05:09.120Z","updatedAt":"2026-10-13T14:05:09.120Z","somethingNew":true}"""
 
     @Test
+    fun theAddressIsKeptOnlyForTheSameLink() {
+        val created = ServerJson.decodeFromString(ShareLink.serializer(), linkJson)
+        // Reads, updates and refreshes carry no token or address (sharing.md Rule 2).
+        val read = created.copy(token = null, url = null)
+        assertEquals(created.url, ShareLogic.urlAfter(created, null, null))
+        assertEquals(created.url, ShareLogic.urlAfter(read, "l1", created.url))
+        assertNull(ShareLogic.urlAfter(read, null, null))
+        assertNull(ShareLogic.urlAfter(read.copy(id = "l2"), "l1", created.url))
+        assertNull(ShareLogic.urlAfter(null, "l1", created.url))
+        // A new address replaces the old one.
+        val renewed = created.copy(token = null, url = "http://127.0.0.1:22430/s/ZyXwVuTsRqPoNmLkJiHgFe")
+        assertEquals(renewed.url, ShareLogic.urlAfter(renewed, "l1", created.url))
+    }
+
+    @Test
     fun decodesALinkAndItsGrants() {
         val link = ServerJson.decodeFromString(ShareLink.serializer(), linkJson)
         assertEquals(Audience.Public, Audience.of(link.audience))

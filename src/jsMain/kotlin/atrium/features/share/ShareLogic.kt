@@ -6,6 +6,7 @@ import atrium.core.server.DirectoryEntry
 import atrium.core.server.FileAttachment
 import atrium.core.server.KnowledgeAttachment
 import atrium.core.server.NoteAttachment
+import atrium.core.server.ShareLink
 import atrium.core.server.ShareLinkAudience
 import atrium.core.server.ShareLinkGrant
 import atrium.core.server.ShareLinkGrantInput
@@ -189,6 +190,17 @@ object ShareLogic {
         expiry: Expiry,
         nowMs: Double = Date.now(),
     ): String? = expiry.days?.let { Date(nowMs + it * 86_400_000.0).toISOString() }
+
+    /**
+     * The address to show after the dialog's link became [next]. The server sends the address only in the answers that
+     * make one (create, new address; sharing.md Rule 2), so an answer without it keeps the address already known for
+     * the same link ([knownLinkId], [knownUrl]); another link or none has no known address.
+     */
+    fun urlAfter(
+        next: ShareLink?,
+        knownLinkId: String?,
+        knownUrl: String?,
+    ): String? = next?.url ?: knownUrl?.takeIf { next != null && next.id == knownLinkId }
 
     /** The title to show for a chat or link. */
     fun titleOf(title: String?): String = title?.trim()?.ifEmpty { null } ?: "Untitled chat"

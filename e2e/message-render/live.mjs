@@ -95,6 +95,7 @@ try {
     if (code.trim() !== 'mock') throw new Error(`the card shows ${JSON.stringify(code)}`);
     if (answers.some((a) => a.codeResult)) throw new Error('the code ran before the user said so');
     await axe(s, 'code confirmation');
+    fs.mkdirSync(SHOTS, { recursive: true });
     await page.screenshot({ path: path.join(SHOTS, 'code-confirmation-1440.png') });
     await decide('code-run');
     await page.waitForSelector('[data-testid="mr-run"]', { visible: true, timeout: 20000 });

@@ -1,7 +1,8 @@
 // E2E: the share dialog and Settings → Shared links on Atrium API v1 (the admin shares): create a link (SHARE-1), copy
 // it, add people and groups, switch the audience (grants kept), set and clear an expiry, update the snapshot
-// (SHARE-2), the command palette, an empty chat (SHARE-17), the links list (search, sort; SHARE-10), delete one from
-// the dialog and from the list (SHARE-11), delete all (SHARE-12, nobody else's).
+// (SHARE-2), the command palette, a new address for a link whose address is no longer shown (SHARE-24), an empty chat
+// (SHARE-17), the links list (search, sort; SHARE-10), delete one from the dialog and from the list (SHARE-11), delete
+// all (SHARE-12, nobody else's). The server shows a link's token only in the answers that make one (sharing.md Rule 2).
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { launch, signIn, shots, axe, noSidewaysScroll, finish, seeder, waitFor, retype, waitStill, sleep } from '../lib.mjs';
@@ -49,9 +50,12 @@ try {
     s.expectHttp(404, new RegExp(`^/api/v1/chats/${chat.id}/share$`), 'GET');
     await openDialog(chat.id);
     await page.waitForSelector('[data-testid="share-create"]', { visible: true });
+    const created = page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === `/api/v1/chats/${chat.id}/share`);
     await page.click('[data-testid="share-create"]');
     await page.waitForSelector('[data-testid="share-link"]', { visible: true });
-    link = await linkOf(chat.id);
+    link = await (await created).json();
+    const read = await linkOf(chat.id);
+    if (read.id !== link.id || read.token !== null || read.url !== null) throw new Error(`a read carries the token: ${JSON.stringify(read)}`);
     const shown = await page.$eval('[data-testid="share-link"]', (e) => e.value);
     if (shown !== link.url || !/\/s\/[A-Za-z0-9_-]{22}$/.test(shown)) throw new Error(`link: ${shown}`);
     if ((await audience()) !== 'share-audience-people') throw new Error(`audience: ${await audience()}`);
@@ -118,7 +122,10 @@ try {
     await page.click('[data-testid="share-update"]');
     await waitFor(() => page.$eval('[data-testid="share-snapshot"]', (e) => /4 messages/.test(e.innerText)), { what: '4 messages' });
     const l = await linkOf(chat.id);
-    if (l.token !== link.token || l.messageCount !== 4) throw new Error(`after refresh: ${l.token} ${l.messageCount}`);
+    if (l.id !== link.id || l.messageCount !== 4) throw new Error(`after refresh: ${l.id} ${l.messageCount}`);
+    // The dialog keeps the address it was given (unless the phone screenshot reloaded the page: then it has none).
+    const shownNow = await page.$eval('[data-testid="share-link"]', (e) => e.value).catch(() => null);
+    if (shownNow !== null && shownNow !== link.url) throw new Error(`address after the update: ${shownNow}`);
     if (Date.parse(l.snapshotAt) <= Date.parse(link.snapshotAt)) throw new Error('snapshotAt did not move');
     const shared = await seed.call('GET', `/api/v1/shared/${link.token}`);
     if (shared.messages.length !== 4) throw new Error(`shared reads ${shared.messages.length} messages`);
@@ -135,7 +142,42 @@ try {
     await page.waitForSelector('[data-testid="command-palette"]', { visible: true });
     await page.keyboard.type('Share this chat');
     await page.keyboard.press('Enter');
+    // Opened again, the dialog no longer knows the address (only its hash is stored).
+    await page.waitForSelector(`${DIALOG} [data-testid="share-address-hidden"]`, { visible: true });
+    if (await page.$(`${DIALOG} [data-testid="share-copy"]`)) throw new Error('Copy link without an address');
+  });
+
+  await s.step('SHARE-24: a new address; the old one stops working, who can open it stays', async () => {
+    await sleep(400);
+    await axe(s, 'share dialog, address not shown');
+    await shots(s, SHOTS, 'share-dialog-new-address', {
+      prepare: async () => {
+        await openDialog(chat.id);
+        await page.waitForSelector(`${DIALOG} [data-testid="share-address-hidden"]`, { visible: true });
+        await waitStill(s, DIALOG);
+      },
+    });
+    await openDialog(chat.id);
+    const before = await linkOf(chat.id);
+    const renewed = page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === `/api/v1/share-links/${link.id}/token`);
+    await page.click('[data-testid="share-new-address"]');
+    const next = await (await renewed).json();
     await page.waitForSelector(`${DIALOG} [data-testid="share-link"]`, { visible: true });
+    const shown = await page.$eval('[data-testid="share-link"]', (e) => e.value);
+    if (shown !== next.url || next.token === link.token || !/\/s\/[A-Za-z0-9_-]{22}$/.test(shown)) throw new Error(`new address: ${shown}`);
+    await waitFor(() => page.evaluate(() => document.activeElement?.dataset?.testid === 'share-copy'), { what: 'focus on Copy link' });
+    await seed.call('GET', `/api/v1/shared/${link.token}`).then(
+      () => {
+        throw new Error('the old address still works');
+      },
+      (e) => {
+        if (e.status !== 404) throw e;
+      },
+    );
+    const after = await linkOf(chat.id);
+    if (after.audience !== before.audience || JSON.stringify(after.grants) !== JSON.stringify(before.grants)) throw new Error('access changed');
+    if ((await seed.call('GET', `/api/v1/shared/${next.token}`)).messages.length !== 4) throw new Error('new address');
+    link = next;
     await page.keyboard.press('Escape');
     await page.waitForSelector(DIALOG, { hidden: true });
   });
@@ -149,22 +191,20 @@ try {
     await page.keyboard.press('Escape');
   });
 
-  let qLink;
   let zLink;
   await s.step('SHARE-10: Settings → Shared links lists the links, newest first on request', async () => {
-    await seed.call('POST', `/api/v1/chats/${zeta.id}/share`, {});
-    qLink = await linkOf(chat.id);
-    zLink = await linkOf(zeta.id);
+    zLink = await seed.call('POST', `/api/v1/chats/${zeta.id}/share`, {});
+    // A row's title opens its chat: listed links carry no address.
+    const chats = () => page.$$eval('[data-testid="shared-row"] .share-row-title', (els) => els.map((e) => e.getAttribute('href').slice(3)));
     await s.goto('/settings/shared', { waitFor: '[data-testid="shared-row"]' });
-    const tokens = () => page.$$eval('[data-testid="shared-row"] .share-row-title', (els) => els.map((e) => e.getAttribute('href').slice(3)));
-    await waitFor(async () => (await tokens()).length === 2, { what: 'two links (not Olive’s)' });
+    await waitFor(async () => (await chats()).length === 2, { what: 'two links (not Olive’s)' });
     await shots(s, SHOTS, 'shared-links');
     await sleep(400);
     await axe(s, 'shared links');
     await noSidewaysScroll(s, 'shared links');
     await page.select('[data-testid="shared-links"] select', 'Created');
-    await waitFor(async () => (await tokens()).join('|') === `${zLink.token}|${qLink.token}`, { what: 'newest first' });
-    // Each row: audience, copy, open the chat.
+    await waitFor(async () => (await chats()).join('|') === `${zeta.id}|${chat.id}`, { what: 'newest first' });
+    // Each row: audience, message count, and its chat's share settings.
     const text = await page.$eval('[data-testid="shared-row"]', (e) => e.innerText);
     if (!/Only people you add/.test(text) || !/messages/.test(text)) throw new Error(`row: ${text}`);
   });
@@ -184,9 +224,18 @@ try {
     await waitFor(async () => (await rows()).join('|') === 'Q3 budget|Zeta notes', { what: 'title order' });
   });
 
+  await s.step('a row opens its chat with the share dialog', async () => {
+    await page.click(`[data-testid="shared-row"]:has(a[href="/c/${chat.id}"]) [data-testid="shared-open-chat"]`);
+    await page.waitForSelector(`${DIALOG} [data-testid="share-address-hidden"]`, { visible: true });
+    if (!new URL(page.url()).pathname.endsWith(chat.id)) throw new Error(`at ${page.url()}`);
+    await page.keyboard.press('Escape');
+    await page.waitForSelector(DIALOG, { hidden: true });
+    await s.goto('/settings/shared', { waitFor: '[data-testid="shared-row"]' });
+  });
+
   await s.step('SHARE-11: delete a link from the list; its address stops working', async () => {
     const zl = zLink;
-    await page.click(`[data-testid="shared-row"]:has(a[href="/s/${zl.token}"]) [data-testid="shared-delete"]`);
+    await page.click(`[data-testid="shared-row"]:has(a[href="/c/${zeta.id}"]) [data-testid="shared-delete"]`);
     await page.click('[data-testid="confirm-dialog-confirm"]');
     await waitFor(async () => (await page.$$('[data-testid="shared-row"]')).length === 1, { what: 'one row left' });
     await waitFor(async () => seed.call('GET', `/api/v1/shared/${zl.token}`).then(() => false, (e) => e.status === 404), { what: 'token 404' });

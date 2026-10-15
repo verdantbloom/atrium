@@ -238,3 +238,15 @@ val atriumDist =
         outputs.upToDateWhen { false }
     }
 tasks.named("jsBrowserDistribution") { finalizedBy(atriumDist) }
+
+// The clean-room check (CLEAN-ROOM.md): no name or term of the origin project, the CSP forms agree, none of the
+// retired backend API (scripts/check.sh, which also runs scripts/check-retired.sh). Part of `check`, so of `build`.
+val cleanRoomCheck =
+    tasks.register<Exec>("cleanRoomCheck") {
+        group = "verification"
+        description = "Runs scripts/check.sh (clean-room names and terms, CSP, retired API)."
+        commandLine("bash", "scripts/check.sh")
+        workingDir = rootDir
+        outputs.upToDateWhen { false }
+    }
+tasks.named("check") { dependsOn(cleanRoomCheck) }

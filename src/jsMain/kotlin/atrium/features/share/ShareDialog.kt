@@ -100,10 +100,14 @@ external interface ShareDialogProps : Props {
     var onClose: () -> Unit
 }
 
-/** What the dialog knows: the chat's title and its link (null: not shared). */
+/**
+ * What the dialog knows: the chat's title, its link (null: not shared) and the link's address. The server shows the
+ * address only when the link is made or gets a new one (it keeps just a hash), so it is known only from those answers.
+ */
 private data class DialogState(
     val title: String?,
     val link: ShareLink?,
+    val url: String? = null,
 )
 
 /**
@@ -172,7 +176,8 @@ val ShareDialog =
         }
 
         fun linkChanged(next: ShareLink?) {
-            setState(state?.copy(link = next))
+            val url = ShareLogic.urlAfter(next, state?.link?.id, state?.url)
+            setState(state?.copy(link = next, url = url))
             ShareSignal.bump()
         }
 
@@ -188,6 +193,14 @@ val ShareDialog =
             run("update") {
                 linkChanged(Server.sharing.refreshShareLink(l.id))
                 Toasts.show("Link updated with the latest messages", ToastKind.Ok)
+            }
+
+        fun newAddress(l: ShareLink) =
+            run("address") {
+                val next = Server.sharing.replaceShareLinkToken(l.id)
+                focusCopy.current = true
+                linkChanged(next)
+                Toasts.show("The link has a new address; the old one no longer works", ToastKind.Ok)
             }
 
         fun delete(l: ShareLink) =
@@ -277,13 +290,16 @@ val ShareDialog =
                                 onClick = { refresh(link) }
                                 +"Update link"
                             }
-                            Button {
-                                variant = ButtonVariant.Primary
-                                icon = IconName.Copy
-                                extraClass = "share-copy-btn"
-                                testId = "share-copy"
-                                onClick = { AppScope.launch { copyText(link.url) } }
-                                +"Copy link"
+                            val url = state.url
+                            if (url != null) {
+                                Button {
+                                    variant = ButtonVariant.Primary
+                                    icon = IconName.Copy
+                                    extraClass = "share-copy-btn"
+                                    testId = "share-copy"
+                                    onClick = { AppScope.launch { copyText(url) } }
+                                    +"Copy link"
+                                }
                             }
                         }
                     }
@@ -332,7 +348,13 @@ val ShareDialog =
                                 }
                             }
                         } else {
-                            LinkBox { this.link = link }
+                            LinkBox {
+                                this.link = link
+                                url = state.url
+                                renewing = busy == "address"
+                                disabled = !canShare || (busy != null && busy != "address")
+                                onNewAddress = { newAddress(link) }
+                            }
                             if (link.effectiveAudience != link.audience) {
                                 div {
                                     asDynamic()["data-testid"] = "share-narrowed"
@@ -379,34 +401,63 @@ val ShareDialog =
 
 private external interface LinkBoxProps : Props {
     var link: ShareLink
+    var url: String?
+    var renewing: Boolean
+    var disabled: Boolean
+    var onNewAddress: () -> Unit
 }
 
 private val LinkBox =
     FC<LinkBoxProps>("ShareLinkBox") { props ->
         val fieldId = "share-link-" + useId()
         val l = props.link
+        val url = props.url
         div {
             className = cx("share-link")
-            label {
-                htmlFor = id(fieldId)
-                className = cx("ui-field-label")
-                +"Link"
-            }
-            div {
-                className = cx("share-link-row")
-                input {
-                    id = id(fieldId)
-                    className = cx("ui-input", "share-link-input")
-                    type = "text".unsafeCast<InputType>()
-                    readOnly = true
-                    value = l.url
-                    asDynamic()["data-testid"] = "share-link"
-                    onFocus = { e -> e.target.select() }
+            if (url != null) {
+                label {
+                    htmlFor = id(fieldId)
+                    className = cx("ui-field-label")
+                    +"Link"
                 }
-                IconButton {
-                    icon = IconName.External
-                    label = "Open link in a new tab"
-                    onClick = { browser.open(l.url, "_blank", "noopener") }
+                div {
+                    className = cx("share-link-row")
+                    input {
+                        id = id(fieldId)
+                        className = cx("ui-input", "share-link-input")
+                        type = "text".unsafeCast<InputType>()
+                        readOnly = true
+                        value = url
+                        asDynamic()["data-testid"] = "share-link"
+                        onFocus = { e -> e.target.select() }
+                    }
+                    IconButton {
+                        icon = IconName.External
+                        label = "Open link in a new tab"
+                        onClick = { browser.open(url, "_blank", "noopener") }
+                    }
+                }
+            } else {
+                div {
+                    className = cx("share-link-hidden")
+                    asDynamic()["data-testid"] = "share-address-hidden"
+                    p {
+                        className = cx("share-lede")
+                        +(
+                            "The address is shown only when the link is made. To share it again, give the link a " +
+                                "new address: the old one stops working, who can open it stays the same."
+                        )
+                    }
+                    Button {
+                        variant = ButtonVariant.Secondary
+                        size = ButtonSize.Sm
+                        icon = IconName.Link
+                        loading = props.renewing
+                        disabled = props.disabled
+                        testId = "share-new-address"
+                        onClick = { props.onNewAddress() }
+                        +"New address"
+                    }
                 }
             }
             p {

@@ -196,8 +196,9 @@ val SharedLinksTab =
                                 asDynamic()["data-testid"] = "shared-row"
                                 div {
                                     className = cx("share-row-main")
+                                    // Listed links carry no address (the server keeps only its hash): the title opens the chat.
                                     Link {
-                                        to = "/s/${item.token}"
+                                        to = "/c/${item.chatId}"
                                         className = cx("share-row-title", "truncate")
                                         title = ShareLogic.titleOf(item.title)
                                         +ShareLogic.titleOf(item.title)
@@ -234,16 +235,13 @@ val SharedLinksTab =
                                 div {
                                     className = cx("share-row-actions")
                                     IconButton {
-                                        icon = IconName.Copy
-                                        label = "Copy link to ${ShareLogic.titleOf(item.title)}"
-                                        testId = "shared-copy"
-                                        onClick = { AppScope.launch { copyText(item.url) } }
-                                    }
-                                    IconButton {
-                                        icon = IconName.Prompt
-                                        label = "Open the chat ${ShareLogic.titleOf(item.title)}"
+                                        icon = IconName.Share
+                                        label = "Share settings of ${ShareLogic.titleOf(item.title)}"
                                         testId = "shared-open-chat"
-                                        onClick = { Nav.go("/c/${item.chatId}") }
+                                        onClick = {
+                                            Nav.go("/c/${item.chatId}")
+                                            ShareDialogState.open(item.chatId)
+                                        }
                                     }
                                     IconButton {
                                         icon = IconName.Trash

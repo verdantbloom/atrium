@@ -12852,7 +12852,7 @@ paths:
         `params` needs `chat.controls` and `chat.params`; `systemPrompt` needs
         `chat.controls` and `chat.system_prompt`; `server:` entries in `toolIds` need `chat.tools`;
         file attachments need `chat.file_upload`, `web_page` attachments
-        `chat.web_upload`; every attachment must be readable by the caller (`422`, field
+        `chat.web_pages`; every attachment must be readable by the caller (`422`, field
         code `not_found`); each feature needs its flag and permission (streaming.md §5).
         Sending under a parent that already has a user-message child (editing as a new
         version) needs `chat.edit`.
@@ -14477,8 +14477,8 @@ paths:
       summary: Create the chat's share link, or return the existing one
       description: |
         One link per chat. Without a link, takes a snapshot of the active branch
-        (features/sharing.md Rule 3) and answers `201`. With a link, returns it unchanged
-        (`200`) and ignores the body; change it with `updateShareLink`, re-snapshot it with
+        (features/sharing.md Rule 3) and answers `201`; only this answer carries the token and
+        URL (Rule 2). With a link, returns it unchanged (`200`, `token` and `url` null) and ignores the body; change it with `updateShareLink`, re-snapshot it with
         `refreshShareLink`. The audience defaults to `people` (only the owner and grantees,
         plus admins when `ATRIUM_ADMIN_CHAT_ACCESS=true`). Audience and grant permissions: Rule 6; a grant the caller may not give
         fails the request with `422` (`not_allowed` on `grants[i]` or `audience`).
@@ -14598,8 +14598,9 @@ paths:
       operationId: getShareLink
       summary: Get one of the caller's share links
       description: |
-        Owners only; anyone else, admins included, gets `404`. This response carries the
-        token, so admins moderate through `listAllShareLinks` (no tokens) and delete by id.
+        Owners only; anyone else, admins included, gets `404`. `token` and `url` are null: the
+        token is stored hashed and shown only when the link is created or gets a new address
+        (`replaceShareLinkToken`).
       tags:
         - sharing
       x-module: sharing
@@ -14719,6 +14720,37 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
       x-source: sharing
+  /api/v1/share-links/{shareLinkId}/token:
+    parameters:
+      - $ref: "#/components/parameters/ShareLinkIdPath"
+    post:
+      operationId: replaceShareLinkToken
+      summary: Give the link a new address
+      description: |
+        "New link address": replaces the token (features/sharing.md Rule 2). The old address
+        stops working at once and is never reused. The answer is the only one that carries
+        the new token and URL; audience, grants, expiry and snapshot are kept.
+      tags:
+        - sharing
+      x-module: sharing
+      x-permission:
+        - auth
+        - rule:owner of the link
+        - perm:chat.share
+      responses:
+        "200":
+          description: The link with its new token and URL.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShareLink"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+      x-source: sharing
   /api/v1/admin/share-links:
     get:
       operationId: listAllShareLinks
@@ -14728,7 +14760,7 @@ paths:
         by id with `deleteShareLink`. Items never contain the token or the URL: only id,
         title, owner, audience and creation time. Filtering by a token the admin already
         has reveals nothing new. Newest first (`share_links_created_idx`); with `ownerId`,
-        `share_links_owner_created_idx`; with `token`, `share_links_token_uq`; `q` matches
+        `share_links_owner_created_idx`; with `token`, `share_links_token_hash_uq`; `q` matches
         titles (`share_links_title_trgm_idx`).
       tags:
         - sharing
@@ -14779,7 +14811,7 @@ paths:
         (`401` when not signed in, `403 sharing.not_admitted` when signed in but not
         admitted). A read admitted only because the caller is an admin writes the audit
         entry `share_link.admin_read`. Unknown or deleted tokens
-        answer `404`, expired links `410`. Index `share_links_token_uq`. Responses carry
+        answer `404`, expired links `410`. Index `share_links_token_hash_uq`. Responses carry
         `Cache-Control: no-store`, `Referrer-Policy: no-referrer` and
         `X-Robots-Tag: noindex, nofollow`.
       tags:
@@ -17594,7 +17626,7 @@ paths:
       x-module: web-search
       x-permission:
         - auth
-        - perm:chat.web_upload
+        - perm:chat.web_pages
       x-rate-limit: search
       requestBody:
         required: true
@@ -21588,6 +21620,7 @@ components:
               description: Hard limit from sign-in; must be ≥ `sessionTtlSeconds`.
             showAdminContact:
               type: boolean
+              default: false
               description: The waiting screen names an admin to ask.
             adminContactEmail:
               type:
@@ -24663,6 +24696,7 @@ components:
         - none
         - token
         - password
+        - user_token
     CodeJupyter:
       type: object
       required:
@@ -24776,6 +24810,7 @@ components:
               required:
                 - idleMinutes
                 - maxKernels
+                - maxKernelsPerUser
                 - sharedServerAcknowledged
               properties:
                 idleMinutes:
@@ -24788,6 +24823,11 @@ components:
                   minimum: 1
                   maximum: 500
                   default: 20
+                maxKernelsPerUser:
+                  type: integer
+                  minimum: 1
+                  maximum: 500
+                  default: 3
                 sharedServerAcknowledged:
                   type: boolean
                   default: false
@@ -24879,6 +24919,10 @@ components:
               minimum: 1
               maximum: 1440
             maxKernels:
+              type: integer
+              minimum: 1
+              maximum: 500
+            maxKernelsPerUser:
               type: integer
               minimum: 1
               maximum: 500
@@ -34123,11 +34167,18 @@ components:
         id:
           $ref: "#/components/schemas/Id"
         token:
-          $ref: "#/components/schemas/ShareToken"
+          oneOf:
+            - $ref: "#/components/schemas/ShareToken"
+            - type: "null"
+          description: |
+            Only in the answers of `createChatShareLink` (`201`) and `replaceShareLinkToken`;
+            null elsewhere. The server stores only its hash (Rule 2).
         url:
-          type: string
+          type:
+            - string
+            - "null"
           format: uri
-          description: The page address, `<ATRIUM_PUBLIC_URL>/s/<token>`.
+          description: The page address, `<ATRIUM_PUBLIC_URL>/s/<token>`; null when `token` is.
           examples:
             - https://atrium.example.com/s/q3T0vR8xWkLmN2pYbC7dAe
         chatId:

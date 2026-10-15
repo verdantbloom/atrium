@@ -37,8 +37,8 @@ object Attachments {
     /** Whether the user may attach files (`chat.file_upload`). */
     fun allowed(): Boolean = Auth.can("chat.file_upload")
 
-    /** Whether the user may attach web pages by address (`chat.web_upload`). */
-    fun pagesAllowed(): Boolean = Auth.can("chat.web_upload")
+    /** Whether the user may attach web pages by address (`chat.web_pages`). */
+    fun pagesAllowed(): Boolean = Auth.can("chat.web_pages")
 
     /** Attach browser `File`s (from the file input, a drop or a paste). */
     fun attach(

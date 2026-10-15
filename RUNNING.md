@@ -44,7 +44,14 @@ It writes `src/jsMain/kotlin/atrium/core/server/generated/` (models and one func
 `ATRIUM_SERVER_REPO` (default `/mnt/nebula/excal/dev0/atrium-server`). It needs `e2e/node_modules` (`yaml`).
 
 `scripts/capture-streams.mjs <base>` records real run streams, realtime frames and JSON answers from a running backend
-into the unit-test fixtures (`RecordedStreams.kt`, `RecordedFrames.kt`, `RecordedResponses.kt`).
+into the unit-test fixtures (`RecordedStreams.kt`, `RecordedFrames.kt`, `RecordedResponses.kt`). Use a fresh backend
+(it adds a banner).
+
+`scripts/screenshots.mjs <base>` takes the README screenshots (`docs/screenshots/*.webp`) and the design shots
+(`design/shot-*.png`) from the real app on a fresh backend, with seeded data and fixed replies of its own model.
+
+`./gradlew cleanRoomCheck` (part of `check`, so of `build`) runs `scripts/check.sh`: the clean-room names and terms
+(`CLEAN-ROOM.md`), the CSP forms, and the retired API (`scripts/check-retired.sh`).
 
 ## Run against the backend
 

@@ -64,7 +64,7 @@ const STEPS = [
   {
     id: 'w',
     kind: 'web_search',
-    text: `Searched {{count}} sites ${IMG('step-text')}`,
+    text: `Looked through {{count}} pages ${IMG('step-text')}`,
     done: true,
     error: false,
     hidden: false,

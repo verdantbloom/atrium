@@ -12,6 +12,7 @@
 .share-lede { margin: 0; line-height: var(--lh); }
 .share-link { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .share-link-row { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
+.share-link-hidden { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-2); min-width: 0; }
 .share-link-input { flex: 1; min-width: 0; font-size: var(--fs-sm); color: var(--ink); }
 
 .share-audience { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; border: 0; min-width: 0; }
