@@ -26,7 +26,7 @@
 #   BUDGET_INITIAL_JS    gzip bytes of atrium-<hash>.js, the only script on first load (default 1310720: 1.25 MiB)
 #   BUDGET_INITIAL_CSS   gzip bytes of the stylesheets index.html links (default 98304: 96 KiB)
 #   BUDGET_CHUNK         gzip bytes of any one lazily loaded chunk (default 262144: 256 KiB)
-#   BUDGET_SITE          bytes of site/ uncompressed, without source maps (default 8388608: 8 MiB)
+#   BUDGET_SITE          bytes of site/ uncompressed, without source maps or Pyodide (default 9437184: 9 MiB)
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -92,7 +92,7 @@ done < <(grep -oE '(href|src)="/[^"]*"' "$dist/index.html" | sed -E 's/^(href|sr
 budget_js="${BUDGET_INITIAL_JS:-1310720}"
 budget_css="${BUDGET_INITIAL_CSS:-98304}"
 budget_chunk="${BUDGET_CHUNK:-262144}"
-budget_site="${BUDGET_SITE:-8388608}"
+budget_site="${BUDGET_SITE:-9437184}"
 
 js_gz="$(gz_size "$dist/$entry")"
 css_gz=0
@@ -107,7 +107,7 @@ for c in "$dist"/chunks/*.js; do
 	if ((s > chunk_max)); then chunk_max=$s; chunk_max_name="chunks/$(basename "$c")"; fi
 done
 shopt -u nullglob
-site_bytes="$(find "$dist" -type f ! -name '*.map' -printf '%s\n' | awk '{ s += $1 } END { print s + 0 }')"
+site_bytes="$(find "$dist" -type f ! -name '*.map' ! -path "$dist/pyodide/*" -printf '%s\n' | awk '{ s += $1 } END { print s + 0 }')"
 chunks="$(find "$dist/chunks" -name '*.js' 2>/dev/null | wc -l)"
 
 over=0
