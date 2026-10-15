@@ -78,7 +78,13 @@ object Auth : Store<AuthState>(AuthState()) {
             if (mine != null && mine in data.sessionIds) expire(noticeFor(data.reason))
         }
         Realtime.on(RealtimeEvents.UserChanged) { data, _ -> if (data.userId == value.me?.id) AppScope.launch { refreshMe() } }
-        Realtime.on(RealtimeEvents.InstanceChanged) { _, _ -> AppScope.launch { refreshInstance() } }
+        // A feature switched on or off changes `/me` too (its `features` drive the sidebar and the route guards).
+        Realtime.on(RealtimeEvents.InstanceChanged) { _, _ ->
+            AppScope.launch {
+                refreshInstance()
+                refreshMe()
+            }
+        }
     }
 
     /**
