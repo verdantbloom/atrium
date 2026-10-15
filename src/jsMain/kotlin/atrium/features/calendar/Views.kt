@@ -368,6 +368,10 @@ val TimeGridView =
                 ref = scroller
                 className = cx("calendar-grid-scroll")
                 asDynamic()["data-testid"] = "calendar-grid-scroll"
+                // It scrolls through the hours: reachable with the keyboard (Tab, then the arrow keys).
+                tabIndex = 0
+                role = role("region")
+                ariaLabel = t("calendar.hours-label", "Hours of the day")
                 div {
                     className = cx("calendar-grid-body")
                     div {
