@@ -188,7 +188,10 @@ for f in index.html "$entry" licences/third-party.txt licences/third-party.json 
 [[ -z "$(find "$site" -name '*.map')" ]] || die "tarball contains source maps"
 origin="$(sed -n "s/^pattern='\(.*\)'$/\1/p" "$HERE/check.sh")"
 [[ -n "$origin" ]] || die "no name pattern in scripts/check.sh"
-names="$(grep -rliE "$origin" "$site" || true)"
+names="$(grep -rliE "$origin" "$site" | while read -r f; do
+	# Long base64 runs are embedded data (decode tables, fonts): a case-insensitive name can occur in them by chance.
+	perl -0777 -pe 's{[A-Za-z0-9+/=]{200,}}{}g' "$f" | grep -qiE "$origin" && echo "$f"
+done || true)"
 [[ -z "$names" ]] || die "the origin project's name appears in: $names"
 log "$out/$name.tar.gz ($(kib "$(stat -c %s "$out/$name.tar.gz")"), $(find "$site" -type f | wc -l) files)"
 
