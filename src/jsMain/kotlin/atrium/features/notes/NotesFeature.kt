@@ -5,11 +5,11 @@ import atrium.app.Feature
 import atrium.app.RouteDef
 import atrium.app.SidebarEntry
 import atrium.app.SidebarSection
+import atrium.core.conversation.ComposerSlot
 import atrium.core.conversation.DraftExtension
 import atrium.core.js.browser
 import atrium.core.nav.Nav
 import atrium.core.realtime.Realtime
-import atrium.core.seams.ComposerSlot
 import atrium.core.server.ApiProblem
 import atrium.core.server.Me
 import atrium.core.server.NoteCreate
@@ -31,8 +31,6 @@ import kotlinx.coroutines.launch
  */
 object NotesFeature : Feature {
     override val id = "notes"
-    override val usesServerApi = true
-
     override val routes =
         listOf(
             RouteDef("/notes", "Notes", NotesListPage),

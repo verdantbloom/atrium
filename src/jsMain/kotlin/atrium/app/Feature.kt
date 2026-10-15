@@ -1,6 +1,5 @@
 package atrium.app
 
-import atrium.core.api.SessionUser
 import atrium.core.conversation.ComposerView
 import atrium.core.conversation.ConversationStore
 import atrium.core.conversation.DraftExtension
@@ -8,13 +7,6 @@ import atrium.core.conversation.MessageView
 import atrium.core.conversation.ReplyAction
 import atrium.core.conversation.ReplyImagesView
 import atrium.core.nav.Location
-import atrium.core.seams.ChatStore
-import atrium.core.seams.ComposerComponent
-import atrium.core.seams.ComposerExtension
-import atrium.core.seams.MessageAction
-import atrium.core.seams.MessageImagesRenderer
-import atrium.core.seams.MessageRenderer
-import atrium.core.seams.SidebarSlots
 import atrium.core.server.Me
 import atrium.core.ui.IconName
 import react.FC
@@ -28,16 +20,6 @@ import react.Props
 interface Feature {
     /** Manifest id (`chat-thread`, `notes`, ...): also the CSS file (`features/<id>.css`) and e2e folder name. */
     val id: String
-
-    /**
-     * True once the feature runs on Atrium API v1 (`atrium.core.server`, `core.session`, `core.realtime`,
-     * `core.runs`, `core.conversation`) and no longer calls the old client (`atrium.core.api`, `core.auth`,
-     * `core.config`, `core.socket`, `core.streaming`, `core.seams` models). Until then the shell does not mount it:
-     * none of its routes, entries, tabs, commands, shortcuts, seams or hooks are used, because its requests would fail
-     * against atrium-server. The shell's defaults (sign-in page, chat page, chats list) stand in. The integration task
-     * removes this flag when every feature has moved.
-     */
-    val usesServerApi: Boolean get() = false
 
     /** Pages, matched by [RouteDef.path]. */
     val routes: List<RouteDef> get() = emptyList()
@@ -57,12 +39,6 @@ interface Feature {
     /** Actions in the command palette (Ctrl+/). */
     val commands: List<Command> get() = emptyList()
 
-    /** LEGACY (old composer model): use [draftExtensions]. */
-    val composerExtensions: List<ComposerExtension> get() = emptyList()
-
-    /** LEGACY (old message model): use [replyActions]. */
-    val messageActions: List<MessageAction> get() = emptyList()
-
     /** Buttons in the top bar (right side), shown on matching locations. */
     val topBarItems: List<TopBarItem> get() = emptyList()
 
@@ -71,20 +47,8 @@ interface Feature {
 
     // Seam implementations: a feature that implements a seam returns it here (null keeps the default).
 
-    /** LEGACY (old message model): use [messageView]. */
-    val messageRenderer: MessageRenderer? get() = null
-
-    /** LEGACY (old message model): use [replyImages]. */
-    val messageImages: MessageImagesRenderer? get() = null
-
-    /** LEGACY (old composer model): use [composerView]. */
-    val composer: ComposerComponent? get() = null
-
     /** `composer` provides the chat page's model picker (the top bar; see [Seams.modelPicker]). */
     val modelPicker: FC<RouteProps>? get() = null
-
-    /** LEGACY (old chat model): use [conversationStore]. */
-    val chatStore: (() -> ChatStore)? get() = null
 
     /** `sidebar` provides the sidebar content. */
     val sidebarSlots: SidebarSlots? get() = null
@@ -92,16 +56,7 @@ interface Feature {
     /** `auth-screens` provides the screen of a signed-in account that awaits approval (`pending`). */
     val pendingScreen: FC<Props>? get() = null
 
-    /** LEGACY, not rendered: the shell draws the announcement banners itself (`GET /banners`). */
-    val shellBanner: FC<Props>? get() = null
-
-    /** LEGACY hook (old user record): use [onSignedIn]. Still called for features with [usesServerApi]. */
-    fun onSessionStart(user: SessionUser) {}
-
-    /** LEGACY hook: use [onSignedOut]. */
-    fun onSessionEnd() {}
-
-    // Atrium API v1 seams and hooks (core.conversation). A feature that implements a seam returns it here.
+    // Conversation seams (core.conversation). A feature that implements a seam returns it here.
 
     /** `chat-thread` provides the conversation store (created once, on first use). */
     val conversationStore: (() -> ConversationStore)? get() = null
@@ -223,8 +178,6 @@ data class SidebarEntry(
     val shortcut: String? = null,
     /** Active when the location starts with [href] (else exact match only). */
     val matchPrefix: Boolean = true,
-    /** LEGACY (old user record); use [feature], [permission] and [show]. */
-    val visible: (SessionUser) -> Boolean = { true },
     /** Shown only while this instance feature is on. */
     val feature: String? = null,
     /** Shown only with this permission key. */
@@ -269,8 +222,6 @@ data class SettingsTab(
     val icon: IconName,
     val component: FC<Props>,
     val order: Int = 100,
-    /** LEGACY (old user record); use [feature], [permission] and [show]. */
-    val visible: (SessionUser) -> Boolean = { true },
     val feature: String? = null,
     val permission: String? = null,
     val show: (Me) -> Boolean = { true },
@@ -297,8 +248,6 @@ data class Command(
     /** Extra words that match the search. */
     val keywords: List<String> = emptyList(),
     val shortcut: String? = null,
-    /** LEGACY (old user record); use [feature], [permission] and [show]. */
-    val visible: (SessionUser) -> Boolean = { true },
     val feature: String? = null,
     val permission: String? = null,
     val show: (Me) -> Boolean = { true },

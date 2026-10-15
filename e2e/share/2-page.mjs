@@ -118,7 +118,7 @@ try {
       const want = { 'cache-control': /no-store/, 'referrer-policy': /no-referrer/, 'x-robots-tag': /noindex, nofollow/ };
       for (const [k, re] of Object.entries(want)) if (!re.test(r.headers.get(k) || '')) throw new Error(`${url}: ${k}: ${r.headers.get(k)}`);
     }
-    if (!/<script[^>]+atrium\.js/.test(await (await fetch(`${s.BASE}/s/${publicLink.token}`)).text())) throw new Error('/s/<token> is not Atrium');
+    if (!/<script[^>]+\/atrium-[0-9a-f]{8}\.js/.test(await (await fetch(`${s.BASE}/s/${publicLink.token}`)).text())) throw new Error('/s/<token> is not Atrium');
   });
 
   await s.step('SHARE-6: an unknown link and an expired one', async () => {
@@ -175,26 +175,20 @@ try {
     await signOut(s);
   });
 
-  // BACKEND-GAP ar-sidebar-share-2: atrium-server answers `POST /shared/{token}/continue` with 501 not_implemented
-  // ("Copying a shared chat needs the chats module."). Re-enable when fixed.
-  const BACKEND_GAP_AR_SIDEBAR_SHARE_2 = true;
-  if (!BACKEND_GAP_AR_SIDEBAR_SHARE_2) {
-    await s.step('SHARE-14: continue this chat: a copy in the reader’s chats opens', async () => {
-      await signIn(s, bob);
-      await openShared(peopleLink.token);
-      await page.waitForSelector('[data-testid="share-continue"]:not([disabled])', { visible: true });
-      await s.navigating(() => page.click('[data-testid="share-continue"]'));
-      await waitFor(() => /^\/c\//.test(new URL(page.url()).pathname), { what: 'the copy opened' });
-      const id = new URL(page.url()).pathname.slice(3);
-      const copy = await seed.call('GET', `/api/v1/chats/${id}`, undefined, bob);
-      if (copy.title !== 'Copy of For Bob and Frank') throw new Error(`copy title: ${copy.title}`);
-      await page.waitForSelector(`[data-testid="sidebar-panel"] a[data-chat-id="${id}"]`, { visible: true });
-      await s.goto('/', { waitFor: '[data-testid="user-menu"]' });
-      await signOut(s);
-    });
-  } else {
-    console.error(`[${s.tag}] skipped: "SHARE-14: continue this chat" (BACKEND-GAP ar-sidebar-share-2)`);
-  }
+  // Formerly backend gap ar-sidebar-share-2, fixed by atrium-server (reports/as-fix-gaps-2.md).
+  await s.step('SHARE-14: continue this chat: a copy in the reader’s chats opens', async () => {
+    await signIn(s, bob);
+    await openShared(peopleLink.token);
+    await page.waitForSelector('[data-testid="share-continue"]:not([disabled])', { visible: true });
+    await s.navigating(() => page.click('[data-testid="share-continue"]'));
+    await waitFor(() => /^\/c\//.test(new URL(page.url()).pathname), { what: 'the copy opened' });
+    const id = new URL(page.url()).pathname.slice(3);
+    const copy = await seed.call('GET', `/api/v1/chats/${id}`, undefined, bob);
+    if (copy.title !== 'Copy of For Bob and Frank') throw new Error(`copy title: ${copy.title}`);
+    await page.waitForSelector(`[data-testid="sidebar-panel"] a[data-chat-id="${id}"]`, { visible: true });
+    await s.goto('/', { waitFor: '[data-testid="user-menu"]' });
+    await signOut(s);
+  });
 
   await s.step('SHARE-8/7: the owner loses the public permission: the link narrows, Public is not offered', async () => {
     await seed.call('PUT', '/api/v1/permissions/defaults', { permissions: { 'sharing.chats_public': false } });

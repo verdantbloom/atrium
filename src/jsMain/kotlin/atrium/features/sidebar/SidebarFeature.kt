@@ -5,8 +5,8 @@ import atrium.app.Feature
 import atrium.app.RouteDef
 import atrium.app.ShellState
 import atrium.app.Shortcut
+import atrium.app.SidebarSlots
 import atrium.app.TopBarItem
-import atrium.core.seams.SidebarSlots
 import atrium.core.server.Me
 import atrium.core.state.Store
 import atrium.core.ui.IconName
@@ -19,8 +19,6 @@ import atrium.core.ui.IconName
  */
 object SidebarFeature : Feature {
     override val id = "sidebar"
-
-    override val usesServerApi = true
 
     override val sidebarSlots: SidebarSlots = SidebarPanels
 

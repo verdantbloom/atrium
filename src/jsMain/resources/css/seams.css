@@ -1,4 +1,4 @@
-/* Default seam implementations (atrium.core.seams) and the default chat view (atrium.app.chat). Prefix "seam-".
+/* Default seam implementations (atrium.core.conversation, atrium.app) and the default model picker (atrium.app.chat). Prefix "seam-".
    Feature tasks that replace a seam style their own version in features/<name>.css. */
 
 /* default composer (layout of the mockup's composer) */
@@ -35,12 +35,5 @@
 .seam-model-btn small { font-size: 11px; color: var(--muted); font-weight: 400; }
 .seam-model-btn .ui-icon { color: var(--muted); }
 
-/* default conversation view (atrium.app.pages.DefaultChatPage) */
-.seam-msg-user {
-  margin: 0 0 18px auto; max-width: min(78%, 620px); width: fit-content; padding: 10px 14px; border-radius: var(--radius);
-  background: var(--bubble); border: 1px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere;
-}
+/* default conversation view (atrium.core.conversation: DefaultMessageView, DefaultComposerView; the dev kit) */
 .seam-msg-ai { margin-bottom: 22px; }
-.seam-msg-meta { color: var(--muted); font-size: var(--fs-sm); margin-bottom: 6px; }
-.seam-msg-actions { display: flex; align-items: center; gap: 2px; margin-top: 6px; color: var(--muted); }
-.seam-input { display: flex; flex-direction: column; gap: 8px; margin-bottom: 18px; }

@@ -222,13 +222,14 @@ class RunStream internal constructor(
 
     private fun autoAnswerBrowserCode() {
         val runner = Runs.browserCodeRunner ?: return
-        val requests =
-            value.view
-                ?.pendingInputs
-                .orEmpty()
-                .filter { it.kind == "browser_code" && it.id !in answeredCode }
+        val open = value.view?.pendingInputs.orEmpty()
+        // A question the run no longer waits for (expired, the run ended or was stopped) is dropped.
+        for (id in answeredCode) if (open.none { it.id == id } && id in CodeConsent.value) CodeConsent.cancel(id)
+        val requests = open.filter { it.kind == "browser_code" && it.id !in answeredCode }
         for (r in requests) {
             answeredCode += r.id
+            // Two streams can follow one run (a send and a page that attached it): only one answers each request.
+            if (!Runs.claimBrowserCode(r.id)) continue
             AppScope.launch {
                 val result =
                     try {
@@ -273,6 +274,16 @@ object Runs {
      * with the result; when null they stay in [RunView.pendingInputs] and expire.
      */
     var browserCodeRunner: (suspend (RunInputRequest) -> RunInputAnswerCodeResult)? = null
+
+    /** `browser_code` requests already being answered in this tab (the most recent ones; ids are unique). */
+    private val claimedCode = LinkedHashSet<String>()
+
+    /** True the first time [requestId] is claimed: that stream runs the code and answers; the others leave it. */
+    internal fun claimBrowserCode(requestId: String): Boolean {
+        if (!claimedCode.add(requestId)) return false
+        if (claimedCode.size > 500) claimedCode.remove(claimedCode.first())
+        return true
+    }
 
     /** Send a user message and stream the replies in the same response (`Accept: text/event-stream`). */
     fun send(

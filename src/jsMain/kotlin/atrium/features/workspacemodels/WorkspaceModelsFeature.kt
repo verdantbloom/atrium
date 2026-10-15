@@ -16,8 +16,6 @@ import atrium.core.ui.IconName
  */
 object WorkspaceModelsFeature : Feature {
     override val id = "workspace-models"
-    override val usesServerApi = true
-
     private const val PERMISSION = "workspace.models"
 
     override val routes =

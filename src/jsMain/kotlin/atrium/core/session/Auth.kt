@@ -54,6 +54,7 @@ data class AuthState(
  */
 object Auth : Store<AuthState>(AuthState()) {
     private const val SIGNED_OUT_KEY = "atrium.signedOut"
+    private const val SIGNED_OUT_ELSEWHERE = "You were signed out in another tab or on another device. Sign in again to continue."
     private var verifying: Job? = null
 
     val me: Me? get() = value.me
@@ -78,7 +79,18 @@ object Auth : Store<AuthState>(AuthState()) {
             if (mine != null && mine in data.sessionIds) expire(noticeFor(data.reason))
         }
         Realtime.on(RealtimeEvents.UserChanged) { data, _ -> if (data.userId == value.me?.id) AppScope.launch { refreshMe() } }
-        Realtime.on(RealtimeEvents.InstanceChanged) { _, _ -> AppScope.launch { refreshInstance() } }
+        // Signing out in another tab of this browser ends the session here too (it writes SIGNED_OUT_KEY).
+        val onStorage: (dynamic) -> Unit = { e ->
+            if (e.key == SIGNED_OUT_KEY && e.newValue != null) expire(SIGNED_OUT_ELSEWHERE)
+        }
+        browser.window.addEventListener("storage", onStorage)
+        // A feature switched on or off changes `/me` too (its `features` drive the sidebar and the route guards).
+        Realtime.on(RealtimeEvents.InstanceChanged) { _, _ ->
+            AppScope.launch {
+                refreshInstance()
+                refreshMe()
+            }
+        }
     }
 
     /**
@@ -156,8 +168,13 @@ object Auth : Store<AuthState>(AuthState()) {
                 null
             }
         localStorage.setItem(SIGNED_OUT_KEY, "1")
+        // Single sign-on: sign out at the provider too; it sends the browser back to /auth (a new page load).
+        val provider = idp?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+        if (provider != null) {
+            browser.location.assign(provider)
+            return
+        }
         set(value.copy(status = AuthStatus.SignedOut, me = null, notice = null))
-        idp?.takeIf { it.startsWith("https://") || it.startsWith("http://") }?.let { browser.location.assign(it) }
     }
 
     /** End the session locally (it ended on the server) with a message for the sign-in page. */
@@ -259,6 +276,9 @@ object Auth : Store<AuthState>(AuthState()) {
 
     private fun noticeFor(reason: String): String =
         when (reason) {
+            "sign_out" -> SIGNED_OUT_ELSEWHERE
+            "revoked" -> "This session was ended from your account's sessions. Sign in again to continue."
+            "provider_logout" -> "You signed out at your sign-in provider. Sign in again to continue."
             "password_changed" -> "Your password was changed. Sign in again to continue."
             "deactivated" -> "This account has been deactivated."
             "deleted" -> "This account has been deleted."

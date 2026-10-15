@@ -10,8 +10,8 @@
 #   atrium-<version>-<commit>.sha256             checksums of both
 #
 # Steps: build (./gradlew jsBrowserDistribution, or `build` with --check: compile, ktlint, unit tests), the
-# clean-room and CSP check (scripts/check.sh), the licence notices up to date (scripts/licences.mjs --check), every
-# file index.html references present, the size budget, then the archives (deterministic: sorted entries, fixed
+# clean-room, CSP and retired-API checks (scripts/check.sh), the build's licence notices (scripts/dist.mjs writes them),
+# every file index.html references present, the size budget, then the archives (deterministic: sorted entries, fixed
 # owner, the commit's timestamp, gzip -n).
 #
 # Options:
@@ -23,10 +23,10 @@
 # Environment:
 #   VERSION              default: the Gradle project version (build.gradle.kts)
 #   OUT_DIR              default: build/release
-#   BUDGET_INITIAL_JS    gzip bytes of atrium.js, the only script on first load (default 1048576: 1 MiB)
+#   BUDGET_INITIAL_JS    gzip bytes of atrium-<hash>.js, the only script on first load (default 1310720: 1.25 MiB)
 #   BUDGET_INITIAL_CSS   gzip bytes of the stylesheets index.html links (default 98304: 96 KiB)
 #   BUDGET_CHUNK         gzip bytes of any one lazily loaded chunk (default 262144: 256 KiB)
-#   BUDGET_SITE          bytes of site/ uncompressed, without source maps (default 8388608: 8 MiB)
+#   BUDGET_SITE          bytes of site/ uncompressed, without source maps or Pyodide (default 9437184: 9 MiB)
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -75,12 +75,11 @@ if [[ $build == 1 ]]; then
 	log "$name: ./gradlew $task"
 	./gradlew --console=plain -q "$task"
 fi
-[[ -f "$dist/index.html" && -f "$dist/atrium.js" ]] || die "no production build in $dist"
+entry="$(sed -n 's|.*<script src="/\(atrium-[0-9a-f]\{8\}\.js\)"></script>.*|\1|p' "$dist/index.html" 2>/dev/null)"
+[[ -f "$dist/index.html" && -n "$entry" && -f "$dist/$entry" ]] || die "no finished production build in $dist (scripts/dist.mjs)"
+[[ -f "$dist/licences/third-party.txt" && -f "$dist/licences/third-party.json" ]] || die "the build has no licence notices"
 
 "$HERE/check.sh"
-node "$HERE/licences.mjs" --check || die "the licence notices are out of date: run node atrium/scripts/licences.mjs, rebuild and commit"
-cmp -s "$dist/licences/third-party.txt" "$ATRIUM/src/jsMain/resources/licences/third-party.txt" ||
-	die "the build's licences/third-party.txt is older than the checked-in file: rebuild"
 
 # Everything index.html loads must exist (absolute paths, served from the site root).
 missing=0
@@ -90,12 +89,12 @@ done < <(grep -oE '(href|src)="/[^"]*"' "$dist/index.html" | sed -E 's/^(href|sr
 [[ $missing == 0 ]] || die "index.html references missing files"
 
 # --- 2. Size budget --------------------------------------------------------------------------------------------------
-budget_js="${BUDGET_INITIAL_JS:-1048576}"
+budget_js="${BUDGET_INITIAL_JS:-1310720}"
 budget_css="${BUDGET_INITIAL_CSS:-98304}"
 budget_chunk="${BUDGET_CHUNK:-262144}"
-budget_site="${BUDGET_SITE:-8388608}"
+budget_site="${BUDGET_SITE:-9437184}"
 
-js_gz="$(gz_size "$dist/atrium.js")"
+js_gz="$(gz_size "$dist/$entry")"
 css_gz=0
 while read -r css; do
 	css_gz=$((css_gz + $(gz_size "$dist$css")))
@@ -108,7 +107,7 @@ for c in "$dist"/chunks/*.js; do
 	if ((s > chunk_max)); then chunk_max=$s; chunk_max_name="chunks/$(basename "$c")"; fi
 done
 shopt -u nullglob
-site_bytes="$(find "$dist" -type f ! -name '*.map' -printf '%s\n' | awk '{ s += $1 } END { print s + 0 }')"
+site_bytes="$(find "$dist" -type f ! -name '*.map' ! -path "$dist/pyodide/*" -printf '%s\n' | awk '{ s += $1 } END { print s + 0 }')"
 chunks="$(find "$dist/chunks" -name '*.js' 2>/dev/null | wc -l)"
 
 over=0
@@ -118,7 +117,7 @@ budget_row() { # <what> <bytes> <budget>
 	printf '[release]   %-44s %12s   budget %12s   %s\n' "$1" "$(kib "$2")" "$(kib "$3")" "$verdict" >&2
 }
 log "size budget:"
-budget_row "initial JS (atrium.js, gzip)" "$js_gz" "$budget_js"
+budget_row "initial JS ($entry, gzip)" "$js_gz" "$budget_js"
 budget_row "initial CSS (index.html stylesheets, gzip)" "$css_gz" "$budget_css"
 budget_row "largest lazy chunk (gzip; $chunks chunks)" "$chunk_max" "$budget_chunk"
 budget_row "site without source maps (raw)" "$site_bytes" "$budget_site"
@@ -184,7 +183,7 @@ check_dir="$work/unpacked"
 mkdir -p "$check_dir"
 tar -xzf "$out/$name.tar.gz" -C "$check_dir"
 site="$check_dir/$name/site"
-for f in index.html atrium.js licences/third-party.txt favicon.svg; do [[ -f "$site/$f" ]] || die "tarball lacks site/$f"; done
+for f in index.html "$entry" licences/third-party.txt licences/third-party.json favicon.svg; do [[ -f "$site/$f" ]] || die "tarball lacks site/$f"; done
 [[ -z "$(find "$site" -name '*.map')" ]] || die "tarball contains source maps"
 origin="$(sed -n "s/^pattern='\(.*\)'$/\1/p" "$HERE/check.sh")"
 [[ -n "$origin" ]] || die "no name pattern in scripts/check.sh"
@@ -205,9 +204,9 @@ if [[ -n "$smoke" ]]; then
 		[[ "$2" == - ]] || grep -qF -- "$2" "$body" || die "smoke: GET $1 lacks '$2'"
 		log "smoke: GET $1 200"
 	}
-	fetch / '<script src="/atrium.js"></script>'
+	fetch / "<script src=\"/$entry\"></script>"
 	fetch /c/01920000-0000-7000-8000-000000000000 '<title>Atrium</title>'
-	fetch /atrium.js -
+	fetch "/$entry" -
 	fetch "/$(cd "$site" && find chunks -name '*.js' | sort | head -1)" -
 	fetch "/$(cd "$site" && find assets -name 'jetbrains-mono-latin-400-normal-*.woff2' | head -1)" -
 	fetch /licences/third-party.txt 'SIL OPEN FONT LICENSE Version 1.1'

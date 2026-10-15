@@ -16,8 +16,6 @@ import atrium.core.ui.IconName
  */
 object NotificationsFeature : Feature {
     override val id = "notifications"
-    override val usesServerApi = true
-
     override val routes = listOf(RouteDef("/notifications", "Notifications", NotificationsPage))
 
     override val topBarItems = listOf(TopBarItem("notifications.bell", NotificationsBell, order = 80))

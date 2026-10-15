@@ -6,6 +6,8 @@ import atrium.core.format.Format
 import atrium.core.i18n.t
 import atrium.core.js.Clipboard
 import atrium.core.js.browser
+import atrium.core.runs.CodeConsent
+import atrium.core.runs.CodeDecision
 import atrium.core.runs.RunWarning
 import atrium.core.server.Message
 import atrium.core.server.MessageRole
@@ -206,9 +208,16 @@ private val AssistantMessage =
             }
             Warnings { warnings = props.warnings }
             for (input in props.inputs) {
-                Confirmation {
-                    key = react.Key(input.id)
-                    request = input
+                if (input.kind == "browser_code") {
+                    CodeConfirmation {
+                        key = react.Key(input.id)
+                        request = input
+                    }
+                } else {
+                    Confirmation {
+                        key = react.Key(input.id)
+                        request = input
+                    }
                 }
             }
             div {
@@ -357,9 +366,16 @@ private val CompareRow =
             }
             Warnings { warnings = props.warnings }
             for (input in props.inputs) {
-                Confirmation {
-                    key = react.Key(input.id)
-                    request = input
+                if (input.kind == "browser_code") {
+                    CodeConfirmation {
+                        key = react.Key(input.id)
+                        request = input
+                    }
+                } else {
+                    Confirmation {
+                        key = react.Key(input.id)
+                        request = input
+                    }
                 }
             }
             if (props.last && !props.busy && shown.followUps.isNotEmpty()) {
@@ -510,6 +526,75 @@ private val Confirmation =
                         ThreadStore.instance.answer(r, approve = true, alwaysAllow = always)
                     }
                     +t("chat-thread.confirm-allow", "Allow")
+                }
+            }
+        }
+    }
+
+/**
+ * The model wants to run code in the browser (a `browser_code` request, asked by [CodeConsent]): Run, Always for this
+ * chat, or Don't run. The code is shown as it will run; it runs in a sandbox without the user's session.
+ */
+private val CodeConfirmation =
+    FC<ConfirmationProps>("ChatThreadCodeConfirmation") { props ->
+        val r = props.request
+        val question = useStore(CodeConsent)[r.id]
+        val (sent, setSent) = useState(false)
+        if (question == null) return@FC
+        val decide = { d: CodeDecision ->
+            setSent(true)
+            CodeConsent.decide(r.id, d)
+        }
+        div {
+            className = cx("chat-thread-confirm", "chat-thread-confirm--code")
+            role = role("group")
+            ariaLabel = t("chat-thread.code-label", "Run code in your browser?")
+            asDynamic()["data-testid"] = "code-confirmation"
+            div {
+                className = cx("chat-thread-confirm-head")
+                Icon { name = IconName.Terminal }
+                span {
+                    className = cx("chat-thread-confirm-prompt")
+                    +t(
+                        "chat-thread.code-prompt",
+                        "The model wants to run this {language} code in your browser. It runs in a sandbox, without access to your account.",
+                        "language" to question.language.replaceFirstChar { it.uppercase() },
+                    )
+                }
+            }
+            div {
+                className = cx("chat-thread-confirm-args", "chat-thread-confirm-code")
+                tabIndex = 0
+                ariaLabel = t("chat-thread.code-code", "The code")
+                asDynamic()["data-testid"] = "code-confirmation-code"
+                +question.code
+            }
+            div {
+                className = cx("chat-thread-confirm-bar")
+                span { className = cx("spacer") }
+                Button {
+                    size = ButtonSize.Sm
+                    variant = ButtonVariant.Ghost
+                    disabled = sent
+                    testId = "code-dont-run"
+                    onClick = { decide(CodeDecision.DontRun) }
+                    +t("chat-thread.code-dont", "Don't run")
+                }
+                Button {
+                    size = ButtonSize.Sm
+                    variant = ButtonVariant.Secondary
+                    disabled = sent
+                    testId = "code-always"
+                    onClick = { decide(CodeDecision.AlwaysForChat) }
+                    +t("chat-thread.code-always", "Always for this chat")
+                }
+                Button {
+                    size = ButtonSize.Sm
+                    variant = ButtonVariant.Primary
+                    disabled = sent
+                    testId = "code-run"
+                    onClick = { decide(CodeDecision.Run) }
+                    +t("chat-thread.code-run", "Run")
                 }
             }
         }

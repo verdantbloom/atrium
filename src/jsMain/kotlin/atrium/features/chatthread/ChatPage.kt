@@ -3,12 +3,13 @@ package atrium.features.chatthread
 import atrium.app.Backdrop
 import atrium.app.RouteProps
 import atrium.app.Seams
+import atrium.core.conversation.ComposerPlacement
 import atrium.core.conversation.ConversationState
 import atrium.core.conversation.DraftController
 import atrium.core.i18n.t
 import atrium.core.js.browser
 import atrium.core.nav.Nav
-import atrium.core.seams.ComposerPlacement
+import atrium.core.runs.CodeConsent
 import atrium.core.server.ApiProblem
 import atrium.core.server.ChatFeatures
 import atrium.core.server.MessageRole
@@ -349,6 +350,9 @@ private val Thread =
         val scroller = useRef<HTMLDivElement>(null)
         val pinned = useRef(true)
         val touching = useRef(false)
+
+        // "Jump to latest" scrolls down smoothly: the positions on the way don't unpin the view.
+        val jumping = useRef(false)
         val (atBottom, setAtBottom) = useState(true)
         val restore = useRef<Restore>(null)
 
@@ -380,6 +384,7 @@ private val Thread =
         }
 
         fun unpin() {
+            jumping.current = false
             pinned.current = false
             if (atBottom) setAtBottom(false)
         }
@@ -420,7 +425,8 @@ private val Thread =
             )
         val streamingIds = state.writingIds
         val drafts = state.argumentDrafts
-        val inputs = state.pendingInputs.filter { it.kind == "tool_confirmation" }
+        val codeQuestions = useStore(CodeConsent)
+        val inputs = state.pendingInputs.filter { it.kind == "tool_confirmation" || (it.kind == "browser_code" && it.id in codeQuestions) }
         val warnings =
             state.runs.values
                 .flatMap { r ->
@@ -447,7 +453,10 @@ private val Thread =
                     val e = el()
                     if (e != null) {
                         val gap = (e.scrollHeight - e.scrollTop - e.clientHeight).unsafeCast<Double>()
-                        val bottom = gap < 80
+                        // Following stays on near the bottom, but comes back only at the very bottom: the first
+                        // scroll events of a smooth scroll up are still close to it and must not pin the view again.
+                        if (jumping.current == true && gap < 80) jumping.current = false
+                        val bottom = jumping.current == true || if (pinned.current == true) gap < 80 else gap < 4
                         pinned.current = bottom
                         if (bottom != atBottom) setAtBottom(bottom)
                         if (state.earlierCount > 0 && e.scrollTop.unsafeCast<Double>() < 80) showEarlier()
@@ -546,6 +555,7 @@ private val Thread =
                             testId = "thread-jump"
                             onClick = {
                                 pinned.current = true
+                                jumping.current = true
                                 setAtBottom(true)
                                 toBottom(true)
                             }

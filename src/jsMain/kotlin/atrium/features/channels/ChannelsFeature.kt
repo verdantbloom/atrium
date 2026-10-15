@@ -22,8 +22,6 @@ import atrium.core.ui.IconName
  */
 object ChannelsFeature : Feature {
     override val id = "channels"
-    override val usesServerApi = true
-
     override val routes =
         listOf(
             RouteDef("/channels", "Channels", ChannelsIndexPage, feature = "channels", permission = "features.channels"),

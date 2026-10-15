@@ -198,6 +198,15 @@ class ImageJobsLogicTest {
     }
 
     @Test
+    fun aJobNeverMovesBackToQueued() {
+        // The server can publish a job's "queued" after its "running" (seen with one job at a time).
+        val (running, _) = ImagesLogic.addWithEarly(emptyList(), job("j9", JobStatus.Queued), listOf(event("j9", "running"), event("j9", "queued")))
+        assertEquals(JobStatus.Running, running.single().status)
+        assertEquals(running to false, ImagesLogic.apply(running, event("j9", "queued")))
+        assertEquals(running, ImagesLogic.replace(running, job("j9", JobStatus.Queued)))
+    }
+
+    @Test
     fun replaceNeverGoesBackToUnfinished() {
         val finished = job("j1", JobStatus.Succeeded, listOf(image("i1")))
         val stale = job("j1", JobStatus.Running)

@@ -197,6 +197,14 @@ object ImagesLogic {
 
     fun isFinished(status: JobStatus): Boolean = status in FINISHED
 
+    /** How far along the lifecycle `queued` → `running` → finished a status is: it only moves forward. */
+    private fun stage(status: JobStatus): Int =
+        when {
+            isFinished(status) -> 2
+            status == JobStatus.Running -> 1
+            else -> 0
+        }
+
     /** A job just created (or fetched) goes first; a job already there is replaced (see [replace]). */
     fun add(
         jobs: List<ImageJob>,
@@ -204,8 +212,8 @@ object ImagesLogic {
     ): List<ImageJob> = if (jobs.any { it.id == job.id }) replace(jobs, job) else listOf(job) + jobs
 
     /**
-     * The fetched [job] replaces the one with its id. A finished job is never put back to an unfinished state by an
-     * older answer (a fetch that started before the last event).
+     * The fetched [job] replaces the one with its id. A job is never put back to an earlier state by an older answer
+     * (a fetch, or the create answer, that started before the last event).
      */
     fun replace(
         jobs: List<ImageJob>,
@@ -214,7 +222,7 @@ object ImagesLogic {
         jobs.map { old ->
             when {
                 old.id != job.id -> old
-                isFinished(old.status) && !isFinished(job.status) -> old
+                stage(job.status) < stage(old.status) -> old
                 isFinished(old.status) && old.images.isNotEmpty() && job.images.isEmpty() && job.status == old.status -> old
                 else -> job
             }
@@ -223,7 +231,8 @@ object ImagesLogic {
     /**
      * Apply an `image_job.changed` event to the tracked [jobs]. Returns the new list and whether the job should be
      * fetched (it finished: its images or error are only in `GET /image-jobs/{id}`). Events of untracked jobs (chat
-     * jobs, other tabs) change nothing here. A finished job ignores later "running"/"queued" events.
+     * jobs, other tabs) change nothing here. Events can arrive out of order (the server may publish a job's "queued"
+     * after its "running"): an event that would move the job back is ignored.
      */
     fun apply(
         jobs: List<ImageJob>,
@@ -231,7 +240,7 @@ object ImagesLogic {
     ): Pair<List<ImageJob>, Boolean> {
         val current = jobs.firstOrNull { it.id == event.imageJobId } ?: return jobs to false
         val status = JobStatus(event.status)
-        if (isFinished(current.status)) return jobs to false
+        if (isFinished(current.status) || stage(status) < stage(current.status)) return jobs to false
         val updated = jobs.map { if (it.id == current.id) it.copy(status = status) else it }
         return updated to isFinished(status)
     }

@@ -13,8 +13,6 @@ import react.FC
  */
 object ComposerFeature : Feature {
     override val id = "composer"
-    override val usesServerApi = true
-
     override val composerView: ComposerView = Composer
 
     override val modelPicker: FC<RouteProps> = ModelPicker

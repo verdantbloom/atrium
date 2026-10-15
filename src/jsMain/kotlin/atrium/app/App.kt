@@ -4,7 +4,6 @@ import atrium.app.pages.BootScreen
 import atrium.app.pages.ForbiddenPage
 import atrium.app.pages.NotFoundPage
 import atrium.app.pages.ServerErrorScreen
-import atrium.core.auth.SessionStatus
 import atrium.core.js.browser
 import atrium.core.nav.Location
 import atrium.core.nav.Nav
@@ -91,26 +90,6 @@ fun decideScreen(
         }
     }
 }
-
-/** LEGACY overload (old session status) kept for existing tests. */
-fun decideScreen(
-    location: Location,
-    resolved: Pair<RouteDef, RouteParams>?,
-    status: SessionStatus,
-    isAdmin: Boolean,
-    isPending: Boolean,
-): Screen =
-    decideScreen(
-        location,
-        resolved,
-        when (status) {
-            SessionStatus.Unknown -> AuthStatus.Unknown
-            SessionStatus.SignedOut -> AuthStatus.SignedOut
-            SessionStatus.SignedIn -> AuthStatus.SignedIn
-        },
-        isAdmin,
-        isPending,
-    )
 
 private val notFoundRoute = RouteDef("*", "Not found", FC { NotFoundPage() })
 private val forbiddenRoute = RouteDef("*", "Admins only", FC { ForbiddenPage() })

@@ -5,10 +5,10 @@ import atrium.app.Feature
 import atrium.app.SettingsTab
 import atrium.app.ShellState
 import atrium.app.TopBarItem
+import atrium.core.conversation.ComposerSlot
 import atrium.core.conversation.DraftExtension
 import atrium.core.conversation.ReplyAction
 import atrium.core.nav.Nav
-import atrium.core.seams.ComposerSlot
 import atrium.core.server.Me
 import atrium.core.ui.IconName
 
@@ -20,8 +20,6 @@ import atrium.core.ui.IconName
  */
 object MemoriesVoiceFeature : Feature {
     override val id = "memories-voice"
-    override val usesServerApi = true
-
     override val settingsTabs =
         listOf(
             SettingsTab("personalization", "Personalisation", IconName.Memory, MemoriesTab, order = 30, feature = "memories"),

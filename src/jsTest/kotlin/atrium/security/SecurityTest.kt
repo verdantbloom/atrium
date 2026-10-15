@@ -5,10 +5,10 @@ import atrium.app.RouteDef
 import atrium.app.RouteParams
 import atrium.app.Screen
 import atrium.app.decideScreen
-import atrium.core.auth.SessionStatus
 import atrium.core.js.Lazy
 import atrium.core.nav.Location
 import atrium.core.nav.safeAppPath
+import atrium.core.session.AuthStatus
 import atrium.core.ui.sanitizeHtml
 import atrium.features.authscreens.safeRedirect
 import atrium.features.messagerender.Markdown
@@ -187,7 +187,7 @@ class ImageUrlTest {
         assertNull(safeImageUrl("/cache/image/generations/a.png"), "the retired server's image cache is not ours any more")
         // Same-origin pages that render HTML, API reads and traversal tricks are not images.
         assertNull(safeImageUrl("/api/v1/files/x/content/html"))
-        assertNull(safeImageUrl("/api/v1/auths/"))
+        assertNull(safeImageUrl("/api/v1/auth/sign-out"))
         assertNull(safeImageUrl("/api/v1/files/../auths/content"))
         assertNull(safeImageUrl("/cache/image/../../x.svg"))
         assertNull(safeImageUrl("/api/v1/files/x\\y/content"))
@@ -220,9 +220,9 @@ class RedirectTest {
         val guest = RouteDef("/auth", "Sign in", react.FC { }, access = Access.Guest)
         val none = RouteParams(emptyMap())
         for (q in listOf("%2F%5Cevil.example", "%2F%09%2Fevil.example", "%2F%2Fevil.example", "javascript%3Aalert(1)")) {
-            assertEquals(Screen.Redirect("/"), decideScreen(Location("/auth", "?redirect=$q"), guest to none, SessionStatus.SignedIn, false, false), q)
+            assertEquals(Screen.Redirect("/"), decideScreen(Location("/auth", "?redirect=$q"), guest to none, AuthStatus.SignedIn, false, false), q)
         }
-        assertEquals(Screen.Redirect("/notes"), decideScreen(Location("/auth", "?redirect=%2Fnotes"), guest to none, SessionStatus.SignedIn, false, false))
+        assertEquals(Screen.Redirect("/notes"), decideScreen(Location("/auth", "?redirect=%2Fnotes"), guest to none, AuthStatus.SignedIn, false, false))
     }
 }
 

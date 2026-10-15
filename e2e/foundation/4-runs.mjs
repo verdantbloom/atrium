@@ -108,20 +108,13 @@ try {
     await tab.close();
   });
 
-  // BACKEND-GAP ar-core-1: atrium-server runs builtin:note_create without asking (no input.requested). Re-enable this
-  // step when it is fixed: a run started elsewhere with a tool that needs confirmation shows Allow / Deny here.
-  const BACKEND_GAP_AR_CORE_1 = true;
-  if (!BACKEND_GAP_AR_CORE_1) {
-    await s.step('a tool that needs confirmation waits for Allow', async () => {
-      const res = await seed.call('POST', `/api/v1/chats/${chatId}/messages`, { parentId: null, content: 'Make a note', models: ['mock-tools'], toolIds: ['builtin:note_create'] }, ann);
-      await page.waitForSelector('.seam-input, [data-testid="tool-confirmation"]', { visible: true, timeout: 20000 });
-      await page.evaluate(() => [...document.querySelectorAll('.seam-input button, [data-testid="tool-confirmation"] button')].find((b) => /Allow/.test(b.textContent)).click());
-      await seed.waitRun(res.run.id, ann);
-      await waitFor(async () => !(await page.$('.seam-input, [data-testid="tool-confirmation"]')), { what: 'request answered' });
-    });
-  } else {
-    console.error(`[${s.tag}] skipped: "a tool that needs confirmation waits for Allow" (BACKEND-GAP ar-core-1)`);
-  }
+  await s.step('a tool that needs confirmation waits for Allow', async () => {
+    const res = await seed.call('POST', `/api/v1/chats/${chatId}/messages`, { parentId: null, content: 'Make a note', models: ['mock-tools'], toolIds: ['builtin:note_create'] }, ann);
+    await page.waitForSelector('[data-testid="tool-confirmation"] [data-testid="tool-allow"]', { visible: true, timeout: 20000 });
+    await page.click('[data-testid="tool-confirmation"] [data-testid="tool-allow"]');
+    await seed.waitRun(res.run.id, ann);
+    await waitFor(async () => !(await page.$('[data-testid="tool-confirmation"]')), { what: 'request answered' });
+  });
 
   await finish(s);
 } catch (err) {

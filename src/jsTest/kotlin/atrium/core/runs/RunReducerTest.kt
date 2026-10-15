@@ -15,6 +15,7 @@ import atrium.core.server.SseParser
 import atrium.core.server.TextPart
 import atrium.core.server.ToolCallPart
 import atrium.core.server.ToolCallStatus
+import kotlinx.coroutines.promise
 import kotlinx.serialization.json.JsonObject
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -197,4 +198,33 @@ class RunReducerTest {
     fun backoff() {
         assertEquals(listOf(500L, 1000L, 2000L, 4000L, 5000L, 5000L), (1..6).map { RunStream.backoffMs(it) })
     }
+}
+
+class BrowserCodeClaimTest {
+    @Test
+    fun twoStreamsOfOneRunAnswerABrowserCodeRequestOnce(): kotlin.js.Promise<Unit> =
+        kotlinx.coroutines.GlobalScope.promise {
+            val calls = mutableListOf<String>()
+            val before = Runs.browserCodeRunner
+            Runs.browserCodeRunner = { r ->
+                calls += r.id
+                // Never answers: the test only counts who runs the code.
+                kotlinx.coroutines.awaitCancellation()
+            }
+            try {
+                val request = RunInputRequest("in-dup", "browser_code", "m1", "call_1", "", JsonObject(emptyMap()), "open", "2030-01-01T00:00:00.000Z")
+                val asked = atrium.core.server.InputRequestedEvent(runId = "run-dup", seq = 1, request = request)
+                // A send's stream and a page that attached the same run both see the request.
+                repeat(2) {
+                    val stream = RunStream(RunReducer.empty("run-dup")) { error("not opened") }
+                    stream.apply(asked)
+                }
+                repeat(5) { kotlinx.coroutines.yield() }
+                assertEquals(listOf("in-dup"), calls)
+                assertFalse(Runs.claimBrowserCode("in-dup"), "already claimed")
+                assertTrue(Runs.claimBrowserCode("in-other"))
+            } finally {
+                Runs.browserCodeRunner = before
+            }
+        }
 }

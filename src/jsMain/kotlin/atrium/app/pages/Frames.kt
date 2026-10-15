@@ -79,7 +79,8 @@ private val TabbedFrame =
             }
             section {
                 className = cx("shell-frame-body")
-                ariaLabel = current.label
+                // "Settings: Chats": unique, though a tab's own sections may carry the tab's name too.
+                ariaLabel = "${props.title}: ${current.label}"
                 current.component()
             }
         }

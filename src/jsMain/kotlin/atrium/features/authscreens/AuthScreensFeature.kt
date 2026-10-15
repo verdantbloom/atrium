@@ -19,8 +19,6 @@ import react.Props
  */
 object AuthScreensFeature : Feature {
     override val id = "auth-screens"
-    override val usesServerApi = true
-
     override val routes =
         listOf(
             RouteDef("/auth", "Sign in", AuthPage, access = Access.Guest, layout = Layout.Bare, inPalette = false),

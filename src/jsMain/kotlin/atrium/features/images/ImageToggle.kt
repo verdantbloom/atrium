@@ -1,8 +1,8 @@
 package atrium.features.images
 
 import atrium.app.Seams
+import atrium.core.conversation.ComposerPlacement
 import atrium.core.conversation.DraftExtensionProps
-import atrium.core.seams.ComposerPlacement
 import atrium.core.session.Auth
 import atrium.core.session.ModelCatalog
 import atrium.core.state.useStore

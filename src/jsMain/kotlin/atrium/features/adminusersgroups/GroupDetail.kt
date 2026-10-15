@@ -51,6 +51,7 @@ import react.dom.html.ReactHTML.p
 import react.dom.html.ReactHTML.span
 import react.dom.html.ReactHTML.ul
 import react.useEffect
+import react.useEffectOnce
 import react.useState
 import web.html.InputType
 import web.html.checkbox
@@ -104,6 +105,9 @@ val GroupDetail =
         val (error, setError) = useState<ApiProblem?>(null)
         val (version, setVersion) = useState(0)
         val (deleted, setDeleted) = useState(false)
+        // While a panel has unsaved edits it keeps the version they were made on: a change made elsewhere doesn't
+        // wipe them, and saving them is refused (412) and then shows the latest.
+        val (held, setHeld) = useState<Group?>(null)
         val tick =
             useLiveTick(listOf(AdminEvents.GROUP_CHANGED)) { e ->
                 (e.data["groupId"] as? JsonPrimitive)?.contentOrNull == props.groupId
@@ -200,6 +204,7 @@ val GroupDetail =
                             )
                         }
                     }
+                    val shown = held ?: group
                     Tabs {
                         items = GroupPanel.entries.map { TabItem(it.id, it.label) }
                         selected = panel.id
@@ -216,21 +221,35 @@ val GroupDetail =
                         when (panel) {
                             GroupPanel.Details -> {
                                 GroupDetailsPanel {
-                                    key = react.Key("d-${group.version}")
-                                    this.group = group
+                                    key = react.Key("d-${shown.version}")
+                                    this.group = shown
                                     this.ctx = ctx
-                                    onSaved = { setGroup(it) }
-                                    onStale = { setVersion { it + 1 } }
+                                    onSaved = {
+                                        setHeld(null)
+                                        setGroup(it)
+                                    }
+                                    onStale = {
+                                        setHeld(null)
+                                        setVersion { it + 1 }
+                                    }
+                                    onDirty = { d -> setHeld { cur -> if (d) cur ?: group else null } }
                                 }
                             }
 
                             GroupPanel.Permissions -> {
                                 GroupPermissionsPanel {
-                                    key = react.Key("p-${group.version}")
-                                    this.group = group
+                                    key = react.Key("p-${shown.version}")
+                                    this.group = shown
                                     this.ctx = ctx
-                                    onSaved = { setGroup(it) }
-                                    onStale = { setVersion { it + 1 } }
+                                    onSaved = {
+                                        setHeld(null)
+                                        setGroup(it)
+                                    }
+                                    onStale = {
+                                        setHeld(null)
+                                        setVersion { it + 1 }
+                                    }
+                                    onDirty = { d -> setHeld { cur -> if (d) cur ?: group else null } }
                                 }
                             }
 
@@ -256,6 +275,24 @@ private external interface GroupPanelProps : Props {
 
     /** The group changed elsewhere (`412`): load it again. */
     var onStale: () -> Unit
+
+    /** The panel has unsaved edits (true) or not any more (false). */
+    var onDirty: ((Boolean) -> Unit)?
+}
+
+/** Tells the page whether the panel has unsaved edits, and that it has none once it is gone. */
+private fun reportDirty(
+    props: GroupPanelProps,
+    dirty: Boolean,
+) {
+    useEffect(dirty) { props.onDirty?.invoke(dirty) }
+    useEffectOnce {
+        try {
+            awaitCancellation()
+        } finally {
+            props.onDirty?.invoke(false)
+        }
+    }
 }
 
 private val GroupDetailsPanel =
@@ -269,6 +306,7 @@ private val GroupDetailsPanel =
         val (deleting, setDeleting) = useState(false)
         val (deleteBusy, setDeleteBusy) = useState(false)
         val dirty = name.trim() != g.name || description.trim() != g.description
+        reportDirty(props, dirty)
 
         fun save() {
             if (name.isBlank()) {
@@ -409,6 +447,7 @@ private val GroupPermissionsPanel =
         val (draft, setDraft) = useState(g.permissions)
         val (saving, setSaving) = useState(false)
         val dirty = !Perms.same(draft, g.permissions, keys)
+        reportDirty(props, dirty)
 
         fun save() {
             setSaving(true)

@@ -93,8 +93,13 @@ try {
     const t = await byName('Tickets');
     await fill(s, '#tool-base-url', `${svc.url}/api`);
     s.expectHttp(422, new RegExp(`^/api/v1/tool-servers/${t.id}$`), 'PATCH');
-    await page.click('[data-testid="tool-save"]');
-    await expectText(s, /enter the key again|secret/i);
+    // Wait for the refusal itself (the page also says "Not for secrets" under the extra headers).
+    const [refused] = await Promise.all([
+      page.waitForResponse((r) => r.request().method() === 'PATCH' && r.url().endsWith(`/api/v1/tool-servers/${t.id}`)),
+      page.click('[data-testid="tool-save"]'),
+    ]);
+    if (refused.status() !== 422) throw new Error(`a new address without the key: ${refused.status()}`);
+    await expectText(s, /The address changed: enter the key again/);
     if ((await seed.call('GET', `/api/v1/tool-servers/${t.id}`)).config.baseUrl !== `${svc.url}/keyed`) throw new Error('the address changed without the key');
     // with the key typed again the change is saved
     await fill(s, '#tool-api-key', svc.key);

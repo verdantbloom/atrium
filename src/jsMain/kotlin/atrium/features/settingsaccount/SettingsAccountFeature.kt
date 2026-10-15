@@ -16,8 +16,6 @@ import atrium.core.ui.IconName
  */
 object SettingsAccountFeature : Feature {
     override val id = "settings-account"
-    override val usesServerApi = true
-
     override val settingsTabs =
         listOf(
             SettingsTab("account", "Account", IconName.User, AccountTab, order = 10),

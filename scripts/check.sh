@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Atrium must not name the origin project of the old server anywhere in its UI, code, scripts or docs (clean room).
-# design/ (the owner's mockup), build output and the vendored API spec copy are not part of the app.
+# design/ (the owner's mockup), build output and the vendored API spec copy are not part of the app. Also: the page's
+# CSP and the header form agree, and none of the retired backend API is used (scripts/check-retired.sh).
 #
 #   atrium/scripts/check.sh
 set -euo pipefail
@@ -25,4 +26,6 @@ if [ -z "$meta_csp" ] || [ "$meta_csp; frame-ancestors 'none'" != "$header_csp" 
 	echo "  header: $header_csp" >&2
 	exit 1
 fi
+# Nothing of the retired backend API (its paths, fields, realtime transport and event names) may come back.
+"$ATRIUM/scripts/check-retired.sh"
 echo "check.sh: ok" >&2

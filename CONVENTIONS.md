@@ -5,14 +5,10 @@ Atrium is the Kotlin/JS (React) frontend of **atrium-server**. It talks only to 
 parallel, each in its own package. This file is the contract that keeps them from colliding. Read it before you
 start; read [RUNNING.md](RUNNING.md) for building, running and testing.
 
-**Where we are.** The core (`atrium.core.server`, `.session`, `.realtime`, `.runs`, `.conversation`) and the shell
-(`atrium.app`) run on Atrium API v1. The old client (`atrium.core.api`, `.auth`, `.config`, `.settings`, `.socket`,
-`.streaming`, `.chat`, `.seams` models) is still in the tree so features that have not moved yet compile; it does not
-work against atrium-server, and the shell does not mount features that use it (§3, `usesServerApi`). Each feature
-task moves its feature onto the new core and sets `usesServerApi = true`; the integration task deletes the old client.
-The packages `channels`, `calendar`, `automations`, `notifications`, `telemetry` and `evaluations` are registered
-stubs (an empty `<Name>Feature`, an empty CSS file, an `e2e/<name>/` with only a README) that their feature tasks fill
-in; §3.1 says which hook each kind of UI uses.
+**Where we are.** Everything runs on Atrium API v1: the core (`atrium.core.server`, `.session`, `.realtime`, `.runs`,
+`.conversation`), the shell (`atrium.app`) and every feature. The old client and its seams are gone; `scripts/check.sh`
+fails if a retired path, field or event name comes back (`scripts/check-retired.sh`). §3.1 says which hook each kind of
+UI uses.
 
 ## 1. What you own, what you don't touch
 
@@ -48,15 +44,14 @@ src/jsMain/kotlin/atrium/
   Main.kt                 entry point: fonts, Boot.start(), render App
   app/                    the shell (core task)
     Feature.kt            the Feature interface and its building blocks (RouteDef, SidebarEntry, SettingsTab, ...)
-    Registry.kt           every feature; `active` = those on API v1; derives routes, sidebar, tabs, commands, shortcuts
+    Registry.kt           every feature; derives routes, sidebar, tabs, commands, shortcuts
     Seams.kt              which implementation of each seam is in use
     App.kt Boot.kt        startup, session lifecycle, routing decision (decideScreen) and route guards
     Shell.kt Banners.kt   sidebar frame, top bar, banners, user menu, status bar (realtime state)
     ChatLayout.kt         the chat page layout (centred composer when empty, docked under a thread)
     Palette.kt            command palette (Ctrl+/) and the shortcuts dialog
-    Legacy.kt             `Me.toLegacyUser()` for the legacy members of Feature
-    pages/                settings/admin frames, workspace index, dev kit, licences, 404, boot/pending screens,
-                          and the stand-ins: SignInPage (/auth) and ChatPage (/ and /c/:id)
+    SidebarSlots.kt       the sidebar's chats panel seam (the `sidebar` feature fills it) and its plain default
+    pages/                settings/admin frames, workspace index, dev kit, licences, 404, boot/pending screens
   core/                   shared services (core task)
     server/               Atrium API v1: Http, ApiProblem, paging, ids, SSE parsing, and generated/ (models + ops)
     session/              Auth (instance, sign-in methods, /me, can()), MySettings (/me/settings), ModelCatalog
@@ -64,7 +59,6 @@ src/jsMain/kotlin/atrium/
     runs/                 RunReducer (events → RunView), RunStream / Runs (SSE runs: send, resume, attach, stop, inputs)
     conversation/         the chat seams on API v1: ConversationStore, Draft/DraftController, MessageView, ComposerView
     state/ nav/ ui/ i18n/ format/ js/   Store/useStore/AppScope, Nav/Link, the component kit, t(), Format, externals
-    api/ auth/ config/ settings/ socket/ streaming/ chat/ seams/   LEGACY (old client and old seams; see the top)
   features/<pkg>/         one package per feature
 ```
 
@@ -75,7 +69,6 @@ Everything goes through your `Feature` object (`app/Feature.kt` documents every 
 ```kotlin
 object NotesFeature : Feature {
     override val id = "notes"
-    override val usesServerApi = true   // set it once the feature calls only the new core
 
     override val routes =
         listOf(
@@ -91,10 +84,6 @@ object NotesFeature : Feature {
 }
 ```
 
-- **`usesServerApi`**: false (the default) means the shell does not mount the feature at all: none of its routes,
-  entries, tabs, commands, shortcuts, seams or hooks are used. Set it to `true` in the commit that moves your feature
-  onto the new core. Until a feature serves them, the shell's stand-ins answer `/auth` (plain sign-in), `/` and
-  `/c/:id` (plain chat on the conversation seams).
 - **Routes**: `RouteDef(path, title, component, access, layout, topBar, fill, inPalette, feature, permission)`. Paths use
   `:param` and an optional last `*`; literal segments win over params. `access`: `User` (default), `Admin`, `Guest`
   (signed-out only), `Public`. **Guards**: `feature = "notes"` makes the route 404 while the instance feature is off
@@ -102,14 +91,12 @@ object NotesFeature : Feature {
   `/`, `/c/:id`, `/auth` belong to chat-thread and auth-screens; `/settings[/:tab]`, `/admin[/:tab]`, `/workspace`,
   `/dev/kit`, `/licences` to the shell.
 - **Sidebar entries, settings tabs, commands**: `feature`, `permission` and `show: (Me) -> Boolean` decide visibility.
-  Admin tabs: `feature`. The old `visible: (SessionUser) -> Boolean` still works (a legacy user record is built from
-  `Me`) but don't use it in new code.
+  Admin tabs: `feature`.
 - **Hooks**: `onSignedIn(me)` runs after sign-in once `/me`, `/me/settings` and the model catalogue are loaded and the
-  realtime connection is opening (not for pending accounts); `onSignedOut()` after sign-out. (`onSessionStart`,
-  `onSessionEnd` are the legacy forms.)
+  realtime connection is opening (not for pending accounts); `onSignedOut()` after sign-out.
 - **Shortcuts, top bar items**: as before. A unit test fails if two shortcuts share a combination or two routes a path,
   across every feature (active or not).
-- `shellBanner` is legacy and not rendered: the shell draws the banners (`GET /banners`, `banners.changed`).
+- The shell draws the banners itself (`GET /banners`, `banners.changed`).
 
 ### 3.1 Where each kind of UI goes
 
@@ -299,9 +286,8 @@ implementation through its `Feature` object; everyone reaches it through `atrium
   The message carries `rating` and `arena` (`revealed`, `actualModelId`); after a rating reveals an arena reply the
   server sends `chat.messages_changed` and the conversation reloads the message (its model label changes by itself).
 - `ConversationSignals.bump()` tells chat lists to reload (they also follow `chat.*` realtime events).
-- Composer placement and slot enums are `atrium.core.seams.ComposerPlacement` / `ComposerSlot` (model-free; they stay).
-- The old seams (`chatStore`, `messageRenderer`, `composer`, `composerExtensions`, `messageActions`, `messageImages`)
-  are legacy: the shell no longer renders them.
+- Composer placement and slot enums are `atrium.core.conversation.ComposerPlacement` / `ComposerSlot`; a message's
+  images are `MessageImage` (same package).
 
 ## 9. UI kit, styling and the look
 
@@ -318,8 +304,8 @@ implementation through its `Feature` object; everyone reaches it through `atrium
 - **No sideways scrolling** from 320 to 1440 px: `min-width: 0` on flex/grid children, wrap or truncate long text,
   scroll wide things inside their own `overflow-x: auto` box. Phones are ≤ 760 px (the sidebar becomes a drawer).
 - **Shared helpers**: `Clipboard.copy`, `Downloads.text/blob` (`core/js/BrowserIo.kt`); `LoadFailed`, `EmptyState {
-  heading = 1 }`; `useSyncEffect`; `Shortcuts.label("Mod+Enter")`; `Format.*`. (`PeopleApi` in `core/api` is
-  legacy: use `Server.usersGroups.searchDirectory` and `listGroups`.)
+  heading = 1 }`; `useSyncEffect`; `Shortcuts.label("Mod+Enter")`; `Format.*`. People pickers use
+  `Server.usersGroups.searchDirectory` and `listGroups`.
 - **Headings**: the top bar's title is a label; every page renders its own `h1`.
 - **Accessibility**: every control has a visible label or an accessible name; keyboard works everywhere; visible focus
   from the base styles. The e2e axe check must show no serious or critical violations.

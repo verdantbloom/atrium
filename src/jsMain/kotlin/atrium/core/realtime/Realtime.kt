@@ -421,7 +421,10 @@ object Realtime : Store<RealtimeState>(RealtimeState()) {
             }, heartbeatSeconds * 1000)
     }
 
-    /** Close [s] without its handlers firing. */
+    /**
+     * Close [s] without its handlers firing. A socket still connecting is closed as soon as it opens: closing it
+     * earlier makes the browser report "closed before the connection is established" as an error.
+     */
     private fun drop(
         s: BrowserWebSocket,
         code: Int,
@@ -431,6 +434,20 @@ object Realtime : Store<RealtimeState>(RealtimeState()) {
         s.onmessage = null
         s.onerror = null
         if (socket === s) socket = null
+        if (s.readyState == 0) {
+            s.onopen = { closeQuietly(s, code, reason) }
+            s.onerror = {}
+            return
+        }
+        s.onopen = null
+        closeQuietly(s, code, reason)
+    }
+
+    private fun closeQuietly(
+        s: BrowserWebSocket,
+        code: Int,
+        reason: String,
+    ) {
         try {
             s.close(code, reason)
         } catch (_: Throwable) {

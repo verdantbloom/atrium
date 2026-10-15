@@ -15,8 +15,6 @@ import atrium.core.ui.IconName
  */
 object TelemetryFeature : Feature {
     override val id = "telemetry"
-    override val usesServerApi = true
-
     override val adminTabs = listOf(AdminTab("usage", "Usage", IconName.Chart, UsageAdminTab, order = 60))
 
     override val settingsTabs =

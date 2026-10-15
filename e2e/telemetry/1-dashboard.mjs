@@ -39,13 +39,24 @@ try {
       count = n;
       return still;
     }, { timeout: 60000, interval: 3000, what: 'records to settle' });
-    await s.goto('/admin/usage/records', { waitFor: '[data-testid="record"]' });
-    await s.idle();
-    const api = await seed.call('GET', '/api/v1/admin/usage/records?limit=200');
+    // The page must list exactly what the server has. A background task can still add a record while the page loads
+    // (seen on Postgres): then the count before and after the load differ, and the page is loaded again.
+    let api;
+    await waitFor(
+      async () => {
+        const before = (await seed.call('GET', '/api/v1/admin/usage/records?limit=200')).items.length;
+        await s.goto('/admin/usage/records', { waitFor: '[data-testid="record"]' });
+        await s.idle();
+        api = await seed.call('GET', '/api/v1/admin/usage/records?limit=200');
+        if (api.items.length !== before) return false;
+        const shown = await page.$$eval('[data-testid="record"]', (els) => els.length);
+        if (shown !== api.items.length) throw new Error(`shown ${shown}, api ${api.items.length}`);
+        return true;
+      },
+      { timeout: 60000, interval: 1000, what: 'records shown as stored' },
+    );
     const chats = api.items.filter((r) => r.kind === 'chat');
     if (chats.length < 4) throw new Error(`chat records: ${chats.length}`);
-    const shown = await page.$$eval('[data-testid="record"]', (els) => els.length);
-    if (shown !== api.items.length) throw new Error(`shown ${shown}, api ${api.items.length}`);
     const times = api.items.map((r) => Date.parse(r.occurredAt));
     if (times.some((t, i) => i > 0 && t > times[i - 1])) throw new Error('not newest first');
     const r = chats.find((x) => x.chatId === annChat.id);

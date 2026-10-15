@@ -1,7 +1,6 @@
 package atrium.core.session
 
 import atrium.app.Banners
-import atrium.app.toLegacyUser
 import atrium.core.conversation.ConversationState
 import atrium.core.conversation.isSendKey
 import atrium.core.conversation.merge
@@ -50,15 +49,6 @@ class AuthTest {
         assertEquals(null, Auth.me)
         Auth.clearNotice()
         assertEquals(null, Auth.value.notice)
-    }
-
-    @Test
-    fun legacyUserRecord() {
-        val legacy = me.copy(permissions = mapOf("chat.share" to true, "workspace.models" to false)).toLegacyUser()
-        assertEquals(me.id, legacy.id)
-        assertTrue(legacy.isAdmin)
-        assertEquals("admin", legacy.role)
-        assertTrue(legacy.can("chat", "share"))
     }
 }
 

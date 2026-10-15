@@ -17,8 +17,6 @@ import atrium.core.ui.IconName
  */
 object EvaluationsFeature : Feature {
     override val id = "evaluations"
-    override val usesServerApi = true
-
     override val replyActions = listOf(ReplyAction("evaluations.rate", RateAction, order = 20))
 
     override val adminTabs = listOf(AdminTab("evaluations", "Evaluations", IconName.Star, EvaluationsAdmin, order = 45))
