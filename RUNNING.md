@@ -70,7 +70,8 @@ only until access is granted, as on a real server).
 | Logs | `$TMPDIR/atrium-backend-<port>/server.log`, `mock.log` |
 
 Other server variables (`spec/config.md`) pass through, e.g. `ATRIUM_AUTH_SIGNUP_ENABLED=true`. For tests the
-script raises the `auth` and `runs` rate limits to 300/min (`ATRIUM_RATE_AUTH`, `ATRIUM_RATE_RUNS` to change);
+script raises the `auth` and `runs` rate limits to 300/min and the per-address default to 6000/min (`ATRIUM_RATE_AUTH`,
+`ATRIUM_RATE_RUNS`, `ATRIUM_RATE_DEFAULT` to change);
 `MOCK_LLM_ARGS` tunes the mock (default `--latency-ms 5`; `--latency-ms 25` makes a 200-token reply take ~5 s). The
 server reads the frontend files on each request: rebuild (`./gradlew jsBrowserDistribution`) and reload.
 

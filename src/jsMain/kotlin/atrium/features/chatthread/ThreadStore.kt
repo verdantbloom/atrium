@@ -633,20 +633,19 @@ class ThreadStore : ConversationStore {
                 pendingStreams -= stream
                 if (view == null) {
                     // The request was refused: nothing of it is on the server. Show the branch as it is there.
-                    extras.update { it.copy(problem = st.problem, restore = refused) }
-                    if (state.value.chatId != null && !state.value.temporary) {
-                        reload()
-                    } else {
-                        state.update { s ->
-                            s.copy(
-                                messages =
-                                    s.messages.dropLastWhile {
-                                        it.role == MessageRole.User &&
-                                            it.createdAt.isEmpty()
-                                    },
-                            )
-                        }
+                    // The question was never stored: it leaves the thread at once (its text goes back to the
+                    // composer), then a stored chat is read again as the server has it.
+                    state.update { s ->
+                        s.copy(
+                            messages =
+                                s.messages.dropLastWhile {
+                                    it.role == MessageRole.User &&
+                                        it.createdAt.isEmpty()
+                                },
+                        )
                     }
+                    extras.update { it.copy(problem = st.problem, restore = refused) }
+                    if (state.value.chatId != null && !state.value.temporary) reload()
                 } else {
                     state.update { it.copy(reconnecting = false) }
                     extras.update { it.copy(problem = st.problem) }

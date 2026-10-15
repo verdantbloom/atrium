@@ -24,6 +24,8 @@
 #   ATRIUM_DATABASE_URL  postgresql://… instead of SQLite (see scripts/pg-fresh.sh); ATRIUM_DB_RESET empties it first
 #   ATRIUM_RATE_AUTH / ATRIUM_RATE_RUNS   rate limits (default here 300/m each, so e2e sign-ins don't hit the
 #                        production 10/m; set ATRIUM_RATE_AUTH=10/m to test the real limit)
+#   ATRIUM_RATE_DEFAULT  the per-address limit of every other request (default here 6000/m instead of 600/m: an e2e
+#                        test's browser and its own API seeding share 127.0.0.1, and screenshots reload pages)
 #   ATRIUM_SECURITY_HEADERS=0   don't apply scripts/security-headers.env (Atrium's CSP as the server's header)
 #   STATE_DIR            default ${TMPDIR:-/tmp}/atrium-backend-<port>
 #   Any other ATRIUM_* server variable (spec/config.md) is passed through.
@@ -93,6 +95,7 @@ start_server() {
 		ATRIUM_SECRET_KEY="${ATRIUM_SECRET_KEY:-YXRyaXVtLWUyZS10ZXN0LXNlY3JldC1rZXktMzItYnl0ZXM=}" \
 		ATRIUM_FRONTEND_DIR="$DIST" ATRIUM_LOG_FORMAT="${ATRIUM_LOG_FORMAT:-text}" ATRIUM_LOG_LEVEL="${ATRIUM_LOG_LEVEL:-warn}" \
 		ATRIUM_RATE_AUTH="${ATRIUM_RATE_AUTH:-300/m}" ATRIUM_RATE_RUNS="${ATRIUM_RATE_RUNS:-300/m}" \
+		ATRIUM_RATE_DEFAULT="${ATRIUM_RATE_DEFAULT:-6000/m}" \
 		ATRIUM_SHUTDOWN_GRACE_SECONDS="${ATRIUM_SHUTDOWN_GRACE_SECONDS:-2}" \
 		"$SERVER/bin/atrium-server" >"$STATE_DIR/server.log" 2>&1 &
 	echo $! >"$STATE_DIR/server.pid"

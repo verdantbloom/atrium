@@ -61,6 +61,8 @@ export async function launch(base, { tag = 'e2e', out = null, viewport = DESKTOP
   const expected = [{ status: 401, path: /^\/api\/v1\/me$/, method: 'GET', seen: 0 }];
   const expectedAborts = [];
   const expectedFailures = [];
+  // Requests per path (ids folded), printed by finish() with E2E_REQUESTS=1: to find request storms.
+  const requestCounts = new Map();
   const inflight = new Map();
   let current = 'start';
   let navigating = 0;
@@ -93,6 +95,7 @@ export async function launch(base, { tag = 'e2e', out = null, viewport = DESKTOP
     const accept = e.request.headers.Accept || e.request.headers.accept || '';
     // Event streams (runs) stay open by design: `idle` does not wait for them and closing one is not a failure.
     const stream = accept.includes('text/event-stream');
+    requestCounts.set(new URL(e.request.url).pathname.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, ':id'), (requestCounts.get(new URL(e.request.url).pathname.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, ':id')) || 0) + 1);
     inflight.set(e.requestId, { method: e.request.method, url: e.request.url, path: new URL(e.request.url).pathname, type: e.type, loaderId: e.loaderId, stream, at: Date.now() });
   });
   cdp.on('Network.responseReceived', (e) => {
@@ -187,6 +190,7 @@ export async function launch(base, { tag = 'e2e', out = null, viewport = DESKTOP
   const s = {
     BASE,
     page,
+    requestCounts,
     browser,
     problems,
     steps,
@@ -659,6 +663,10 @@ export async function restartServer(base) {
 /** Print the summary, close the browser, and exit (non-zero on a failed step or any problem). */
 export async function finish(s, err) {
   if (err) console.error(`[${s.tag}] FAILED: ${err.stack || err}`);
+  if (process.env.E2E_REQUESTS) {
+    const top = [...s.requestCounts].sort((a, b) => b[1] - a[1]).slice(0, 15);
+    console.error(`[${s.tag}] requests: ${[...s.requestCounts.values()].reduce((a, b) => a + b, 0)}; most: ${top.map(([p, n]) => `${n} ${p}`).join(', ')}`);
+  }
   await s.close();
   const failed = s.steps.filter((x) => !x.ok);
   const slow = s.steps.filter((x) => x.ok).sort((a, b) => b.ms - a.ms).slice(0, 3);

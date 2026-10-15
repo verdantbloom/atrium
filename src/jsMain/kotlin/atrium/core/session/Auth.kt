@@ -54,7 +54,7 @@ data class AuthState(
  */
 object Auth : Store<AuthState>(AuthState()) {
     private const val SIGNED_OUT_KEY = "atrium.signedOut"
-    private const val SIGNED_OUT_ELSEWHERE = "You signed out in another tab or window."
+    private const val SIGNED_OUT_ELSEWHERE = "You were signed out in another tab or on another device. Sign in again to continue."
     private var verifying: Job? = null
 
     val me: Me? get() = value.me
