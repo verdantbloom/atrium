@@ -183,7 +183,7 @@ export async function launch(base, { tag = 'e2e', out = null, viewport = DESKTOP
       const status = Number(failed[1]);
       if (u.origin === origin && expected.some((x) => x.status === status && x.path.test(u.pathname))) return;
     }
-    problem(`console error: ${m.text()}`);
+    problem(`console error: ${m.text()}${failed ? ` (${m.location()?.url || 'no URL'})` : ''}`);
   });
   page.on('pageerror', (err) => problem(`page error: ${err.message || err}`));
 
