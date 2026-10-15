@@ -22,6 +22,14 @@ page.on('request', (r) => {
 let office;
 const body = (i) => `${sel.ai}:nth-of-type(${i}) [data-testid="message-render"]`;
 const last = () => page.evaluate(() => [...document.querySelectorAll('[data-testid="message-assistant"]')].length);
+/**
+ * Answer the code question with one of its buttons (the element's own click: the card sits under a reply that is still
+ * being written, so its position can move under a mouse click), then wait for the card to close.
+ */
+async function decide(button) {
+  await page.$eval(`[data-testid="code-confirmation"] [data-testid="${button}"]`, (b) => b.click());
+  await waitFor(async () => !(await page.$('[data-testid="code-confirmation"]')), { what: 'the code question answered' });
+}
 
 try {
   // Pyodide is served from the build under test, same origin (never a CDN).
@@ -88,7 +96,7 @@ try {
     if (answers.some((a) => a.codeResult)) throw new Error('the code ran before the user said so');
     await axe(s, 'code confirmation');
     await page.screenshot({ path: path.join(SHOTS, 'code-confirmation-1440.png') });
-    await page.click('[data-testid="code-run"]');
+    await decide('code-run');
     await page.waitForSelector('[data-testid="mr-run"]', { visible: true, timeout: 20000 });
     await waitReplies(s, 1, { timeout: 60000 });
     if (await page.$('[data-testid="code-confirmation"]')) throw new Error('the card stayed after Run');
@@ -106,7 +114,7 @@ try {
     const chatId = new URL(page.url()).pathname.split('/')[2];
     await send(s, 'Compute again');
     await page.waitForSelector('[data-testid="code-confirmation"]', { visible: true, timeout: 20000 });
-    await page.click('[data-testid="code-always"]');
+    await decide('code-always');
     await waitReplies(s, 2, { timeout: 60000 });
     await waitFor(async () => ((await seed.call('GET', '/api/v1/me/settings', undefined, ann)).client.codeRuns?.chats || []).includes(chatId), { what: 'the chat is remembered' });
     // Count every card that shows up from now on: none should.
@@ -127,7 +135,7 @@ try {
     await waitFor(async () => (await page.$eval('[data-testid="composer-chip-CodeInterpreter"]', (e) => e.getAttribute('aria-pressed'))) === 'true', { what: 'Run code on' });
     await send(s, 'Compute elsewhere');
     await page.waitForSelector('[data-testid="code-confirmation"]', { visible: true, timeout: 20000 });
-    await page.click('[data-testid="code-dont-run"]');
+    await decide('code-dont-run');
     await waitReplies(s, 1, { timeout: 60000 });
     const refused = answers.filter((a) => a.codeResult).at(-1).codeResult;
     if (refused.status !== 'failed' || !/chose not to run/.test(refused.stderr)) throw new Error(`refusal: ${JSON.stringify(refused)}`);

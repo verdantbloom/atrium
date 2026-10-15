@@ -88,6 +88,19 @@ scripts).
   needed by Atrium (no worker is started from a served script any more) but does no harm.
 - **Test:** `e2e/message-render/sandbox.mjs` and `live.mjs` pass with Atrium's policy; nothing to skip.
 
+### ar-integrate-3: deactivating someone can close their socket before it says why
+
+- **Endpoint:** `PATCH /users/{id}` `{active: false}` (and SCIM deactivation) → realtime `session.revoked`, close 4401.
+- **Expected:** `spec/realtime.md` §6: `session.revoked` `{reason: "deactivated"}` reaches the sockets of the ended
+  sessions, which are then closed with 4401 (`Gateway.closeConn` drains queued frames for exactly this).
+- **Actual:** the user change also re-checks that person's sockets (`Gateway.recheckUserLocal` → `revalidate`); when
+  that runs before the after-commit `session.revoked` is published, the socket closes with 4401 and nothing else.
+  The page confirms with `GET /me` (401) and can only say "Your session has ended" instead of "This account has
+  been deactivated" (seen once in a dozen runs of `e2e/foundation/2-session.mjs`). Signing in again does say the
+  account is deactivated, so nobody is left guessing for long.
+- **Fix:** publish `session.revoked` before re-checking the sockets (or let `revalidate` skip sockets whose session
+  was just revoked and leave them to the event).
+
 ### Note (no gap): why the sandbox is a `srcdoc` iframe, not a served page
 
 The security report suggests a sandboxed iframe "or a separate origin". A page served by atrium-server cannot be
