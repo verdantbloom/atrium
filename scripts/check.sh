@@ -27,7 +27,9 @@ scan() {
 }
 # Case-insensitive: the product name (also inside identifiers such as WEBUI_SECRET_KEY or open-webui), its
 # abbreviation, the terminal add-on and the plugin settings.
-scan "the origin project's name or terms" -iE 'open[ _-]?web[ _-]?ui|webui|owui|open[ _-]?terminal|\bvalves?\b'
+# release.sh reads this line (pattern='...') to scan the built site with the same expression.
+pattern='open[ _-]?web[ _-]?ui|webui|owui|open[ _-]?terminal|\bvalves?\b'
+scan "the origin project's name or terms" -iE "$pattern"
 # The plugin nouns as names (capitalised: "Functions" in a nav, "Pipes"; so also any list of them), and filters,
 # pipes or actions as kinds of plugin ("filter functions", "action plugins"). A filter control's own label is fine.
 scan "the origin project's plugin nouns" -E '\b(Functions|Pipes?)\b'
