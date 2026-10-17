@@ -140,6 +140,8 @@ every one: design tokens, JetBrains Mono, dark teal, nothing overflowing.
   models settings section).
 - **Stale tests of other tasks:** `e2e/auth-screens/1-password.mjs` (step AUTH-4) and `e2e/journeys/1-team.mjs` (Bob's
   waiting screen) expect the admin's contact on the waiting screen without turning `auth.showAdminContact` on, but
-  atrium-server made it off by default on 2026-10-14 (commit `4cde87f`, `spec/config.md`: "off by default"). They
-  fail the same way without this change; their owners should set `showAdminContact: true` in the test's seeding.
+  atrium-server made it off by default on 2026-10-14 (commit `4cde87f`, `spec/config.md`: "off by default"). Probed
+  on the server: `GET /me` of a pending user answers `adminContact: null` with the default settings; this change
+  touches neither that screen nor its data (not re-run on the base build). Their owners should set
+  `showAdminContact: true` in the test's seeding.
 - `e2e/channels/1-channels.mjs` failed once in the full pass (a message row not found) and passed alone.
