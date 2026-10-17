@@ -4,6 +4,7 @@ import atrium.core.format.Format
 import atrium.core.server.ApiProblem
 import atrium.core.server.ChatSearchSnippetHighlightsItem
 import atrium.core.server.ChatSummary
+import atrium.core.server.ChatUsageSummary
 import atrium.core.server.Project
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
@@ -63,6 +64,25 @@ object SidebarLogic {
 
     /** The title to show: untitled chats are "New chat". */
     fun titleOf(title: String?): String = title?.trim()?.ifEmpty { null } ?: "New chat"
+
+    /**
+     * A chat's usage for its row (`usageSummary`, features/context-usage.md rule 6): the cost when the server sends one
+     * ("~" when some calls had no price), else the tokens; null for a chat that used nothing yet.
+     */
+    fun usageText(u: ChatUsageSummary): String? {
+        val cost = u.costMicros
+        return when {
+            cost != null -> "${if (u.costComplete) "" else "~"}${Format.cost(cost.toLong(), u.currency)}"
+            u.totalTokens > 0 -> "${Format.count(u.totalTokens.toLong())} tokens"
+            else -> null
+        }
+    }
+
+    /** Search results, most expensive first (then most tokens; chats without a cost after those with one). */
+    fun byCost(chats: List<ChatSummary>): List<ChatSummary> =
+        chats.sortedWith(
+            compareByDescending<ChatSummary> { it.usageSummary.costMicros ?: -1 }.thenByDescending { it.usageSummary.totalTokens },
+        )
 
     /** Append a page, dropping rows already listed (a chat that moved between pages while paging). */
     fun merge(

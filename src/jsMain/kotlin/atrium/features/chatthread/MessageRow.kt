@@ -92,6 +92,12 @@ external interface MessageRowProps : Props {
 
     /** The other replies of the same multi-model run, this one included (empty: none). */
     var compare: List<Message>
+
+    /** The chat's currency for reply costs (null while costs are hidden from this user). */
+    var currency: String?
+
+    /** Automatic summaries are on for this chat (the wording of `context_truncated` warnings). */
+    var summariesOn: Boolean
 }
 
 /**
@@ -120,6 +126,8 @@ private fun MessageRowProps.copyFrom(p: MessageRowProps) {
     inputs = p.inputs
     warnings = p.warnings
     compare = p.compare
+    currency = p.currency
+    summariesOn = p.summariesOn
 }
 
 private val UserMessage =
@@ -206,7 +214,10 @@ private val AssistantMessage =
                     argumentDrafts = props.argumentDrafts
                 }
             }
-            Warnings { warnings = props.warnings }
+            Warnings {
+                warnings = props.warnings
+                summariesOn = props.summariesOn
+            }
             for (input in props.inputs) {
                 if (input.kind == "browser_code") {
                     CodeConfirmation {
@@ -240,7 +251,12 @@ private val AssistantMessage =
                                 chatId = props.chatId
                             }
                         }
-                        m.usage?.let { u -> UsageButton { usage = u } }
+                        m.usage?.let { u ->
+                            UsageButton {
+                                usage = u
+                                currency = props.currency
+                            }
+                        }
                         if (props.rights.continueReply && !props.temporary && ThreadLogic.canContinue(m)) {
                             IconButton {
                                 icon = IconName.Right
@@ -364,7 +380,10 @@ private val CompareRow =
                     }
                 }
             }
-            Warnings { warnings = props.warnings }
+            Warnings {
+                warnings = props.warnings
+                summariesOn = props.summariesOn
+            }
             for (input in props.inputs) {
                 if (input.kind == "browser_code") {
                     CodeConfirmation {
@@ -422,6 +441,7 @@ private val EditedMark =
 
 private external interface WarningsProps : Props {
     var warnings: List<RunWarning>
+    var summariesOn: Boolean
 }
 
 /** What the run skipped for this reply ("Web search is not available for this reply."). */
@@ -440,20 +460,46 @@ private val Warnings =
                         name = IconName.Info
                         size = 14
                     }
-                    span { +warningText(w) }
+                    span { +warningText(w, props.summariesOn) }
                 }
             }
         }
     }
 
-/** A warning in our words where we know the code; the server's detail otherwise. */
-fun warningText(w: RunWarning): String =
+/**
+ * A warning in our words where we know the code; the server's detail otherwise. `context_truncated` says why the
+ * oldest messages were left out: the summary failed (features/context-usage.md rule 25), summaries are off for the
+ * chat (rule 19), or even the summary left too little room.
+ */
+fun warningText(
+    w: RunWarning,
+    summariesOn: Boolean = true,
+): String =
     when (w.code) {
         "context_truncated" -> {
-            t(
-                "chat-thread.warn.truncated",
-                "The conversation was too long for this model: the oldest messages were left out.",
-            )
+            when {
+                w.detail.contains("summar", ignoreCase = true) -> {
+                    t(
+                        "chat-thread.warn.summary-failed",
+                        "Summarising earlier messages failed, so the oldest messages were left out of this reply.",
+                    )
+                }
+
+                !summariesOn -> {
+                    t(
+                        "chat-thread.warn.truncated-off",
+                        "The conversation was too long for this model: the oldest messages were left out. " +
+                            "Automatic summaries are off for this chat.",
+                    )
+                }
+
+                else -> {
+                    t(
+                        "chat-thread.warn.truncated",
+                        "The conversation was too long for this model: the oldest messages were left out.",
+                    )
+                }
+            }
         }
 
         "models.no_vision" -> {
@@ -756,9 +802,12 @@ private val CopyButton =
 
 private external interface UsageProps : Props {
     var usage: Usage
+
+    /** The chat's currency (null: costs are hidden from this user). */
+    var currency: String?
 }
 
-/** Tokens and timing of a reply (`usage`), behind an info button. */
+/** Tokens, cost and timing of a reply (`usage`, features/context-usage.md rule 9), behind an info button. */
 private val UsageButton =
     FC<UsageProps>("ChatThreadUsage") { props ->
         val u = props.usage
@@ -798,6 +847,7 @@ private val UsageButton =
                 }
                 row(t("chat-thread.usage.in", "Input tokens"), number(u.inputTokens))
                 row(t("chat-thread.usage.out", "Output tokens"), number(u.outputTokens))
+                u.costMicros?.let { c -> row(t("chat-thread.usage.cost", "Cost"), Format.cost(c.toLong(), props.currency)) }
                 if (u.reasoningTokens > 0) row(t("chat-thread.usage.reasoning", "Reasoning tokens"), number(u.reasoningTokens))
                 if (u.cachedInputTokens > 0) row(t("chat-thread.usage.cached", "Cached input"), number(u.cachedInputTokens))
                 if (u.modelCalls > 1) row(t("chat-thread.usage.calls", "Model calls"), number(u.modelCalls))
@@ -994,6 +1044,3 @@ private val FollowUps =
             }
         }
     }
-
-/** 12345 → "12,345". */
-private fun number(n: Int): String = n.asDynamic().toLocaleString("en-US").unsafeCast<String>()

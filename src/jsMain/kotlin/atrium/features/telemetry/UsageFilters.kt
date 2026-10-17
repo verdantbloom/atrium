@@ -92,9 +92,14 @@ object UsageFilterStore : Store<UsageFilters>(loadFilters()) {
 /** Groups for the group filter (loaded once per visit). */
 private object UsageGroups : Store<List<Group>?>(null)
 
+external interface UsageFilterBarProps : Props {
+    /** The conversations report: no kind or source filter (it sums every kind of a chat). */
+    var conversations: Boolean?
+}
+
 /** The filter row: date range first (presets, then custom dates), then group, kind, source and drilled-in chips. */
 val UsageFilterBar =
-    FC<Props>("UsageFilterBar") {
+    FC<UsageFilterBarProps>("UsageFilterBar") { props ->
         val f = useStore(UsageFilterStore)
         val groups = useStore(UsageGroups)
         val catalog = useStore(ModelCatalog)
@@ -195,30 +200,32 @@ val UsageFilterBar =
                     onChange = { v -> UsageFilterStore.update { it.copy(groupId = v) } }
                 }
             }
-            div {
-                className = cx("telemetry-filter")
-                asDynamic()["data-testid"] = "usage-kind"
-                SelectField {
-                    label = t("telemetry.kind", "Kind")
-                    value = f.kind
-                    inputId = "telemetry-kind"
-                    options =
-                        listOf(SelectOption("", t("telemetry.all-kinds", "All kinds"))) +
-                        UsageKind.entries.map { SelectOption(it.value, kindLabel(it.value)) }
-                    onChange = { v -> UsageFilterStore.update { it.copy(kind = v) } }
+            if (props.conversations != true) {
+                div {
+                    className = cx("telemetry-filter")
+                    asDynamic()["data-testid"] = "usage-kind"
+                    SelectField {
+                        label = t("telemetry.kind", "Kind")
+                        value = f.kind
+                        inputId = "telemetry-kind"
+                        options =
+                            listOf(SelectOption("", t("telemetry.all-kinds", "All kinds"))) +
+                            UsageKind.entries.map { SelectOption(it.value, kindLabel(it.value)) }
+                        onChange = { v -> UsageFilterStore.update { it.copy(kind = v) } }
+                    }
                 }
-            }
-            div {
-                className = cx("telemetry-filter")
-                asDynamic()["data-testid"] = "usage-source"
-                SelectField {
-                    label = t("telemetry.source", "Source")
-                    value = f.source
-                    inputId = "telemetry-source"
-                    options =
-                        listOf(SelectOption("", t("telemetry.all-sources", "All sources"))) +
-                        UsageSource.entries.map { SelectOption(it.value, sourceLabel(it.value)) }
-                    onChange = { v -> UsageFilterStore.update { it.copy(source = v) } }
+                div {
+                    className = cx("telemetry-filter")
+                    asDynamic()["data-testid"] = "usage-source"
+                    SelectField {
+                        label = t("telemetry.source", "Source")
+                        value = f.source
+                        inputId = "telemetry-source"
+                        options =
+                            listOf(SelectOption("", t("telemetry.all-sources", "All sources"))) +
+                            UsageSource.entries.map { SelectOption(it.value, sourceLabel(it.value)) }
+                        onChange = { v -> UsageFilterStore.update { it.copy(source = v) } }
+                    }
                 }
             }
         }

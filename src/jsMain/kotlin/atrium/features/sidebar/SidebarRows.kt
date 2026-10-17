@@ -93,6 +93,7 @@ val ChatRow =
         val (deleting, setDeleting) = useState(false)
         val (moving, setMoving) = useState(false)
         val (tagging, setTagging) = useState(false)
+        val (settings, setSettings) = useState(false)
         val projectsOn = useStoreSelect(SidebarStore) { it.projectsEnabled }
         val link = useRef<HTMLAnchorElement>(null)
         val refocus = useRef(false)
@@ -111,6 +112,7 @@ val ChatRow =
         val current = location.path == href
         val title = c.title?.trim()?.ifEmpty { null } ?: t("sidebar.untitled", "New chat")
         val canDelete = Auth.can("chat.delete")
+        val usage = SidebarLogic.usageText(c.usageSummary)
         li {
             className = cx("sidebar-row", "sidebar-row--current".takeIf { current })
             asDynamic().style = depthStyle(props.depth)
@@ -131,7 +133,12 @@ val ChatRow =
                 this.ref = link
                 this.href = href
                 className = cx("sidebar-chat")
-                this.title = t("sidebar.row-hint", "{title} · Shift-click to pin", "title" to title)
+                this.title =
+                    if (usage != null) {
+                        t("sidebar.row-hint-usage", "{title} · {usage} · Shift-click to pin", "title" to title, "usage" to usage)
+                    } else {
+                        t("sidebar.row-hint", "{title} · Shift-click to pin", "title" to title)
+                    }
                 if (current) asDynamic()["aria-current"] = "page"
                 asDynamic()["data-testid"] = "sidebar-chat"
                 asDynamic()["data-chat-id"] = c.id
@@ -179,6 +186,13 @@ val ChatRow =
                 span {
                     className = cx("sidebar-chat-title")
                     +title
+                }
+                if (usage != null) {
+                    span {
+                        className = cx("sidebar-usage")
+                        asDynamic()["data-testid"] = "sidebar-chat-usage"
+                        +usage
+                    }
                 }
                 span {
                     className = cx("sidebar-meta")
@@ -230,6 +244,14 @@ val ChatRow =
                                 )
                             }
                             add(MenuItem(t("sidebar.tags", "Tags…"), { setTagging(true) }, IconName.Tag, testId = "sidebar-action-tags"))
+                            add(
+                                MenuItem(
+                                    t("sidebar.chat-settings", "Chat settings…"),
+                                    { setSettings(true) },
+                                    IconName.Sliders,
+                                    testId = "sidebar-action-settings",
+                                ),
+                            )
                             if (projectsOn) {
                                 add(
                                     MenuItem(
@@ -307,6 +329,13 @@ val ChatRow =
                 SidebarStore.delete(c)
             }
             onCancel = { setDeleting(false) }
+        }
+        if (settings) {
+            ChatSettingsDialog {
+                chatId = c.id
+                chatTitle = title
+                onClose = { setSettings(false) }
+            }
         }
         if (tagging) {
             TagsDialog {

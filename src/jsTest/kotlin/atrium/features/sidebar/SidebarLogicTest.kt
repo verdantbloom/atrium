@@ -243,7 +243,8 @@ class SidebarLogicTest {
             """{"items":[{"id":"0192a","title":null,"pinned":true,"archived":false,"archivedAt":null,"projectId":"p1",
             "tags":["Work"],"messageCount":2,"lastMessageAt":"2026-10-13T14:05:09.120Z","lastReadAt":null,"unread":true,
             "active":true,"createdAt":"2026-10-13T14:05:00.000Z","updatedAt":"2026-10-13T14:05:09.120Z",
-            "snippet":{"messageId":"m1","text":"the budget","highlights":[{"start":4,"length":6}]},"future":1}],
+            "snippet":{"messageId":"m1","text":"the budget","highlights":[{"start":4,"length":6}]},"future":1,
+            "usageSummary":{"inputTokens":900,"outputTokens":0,"reasoningTokens":0,"cachedInputTokens":0,"totalTokens":900,"modelCalls":0,"costMicros":null,"costComplete":true,"currency":"USD"}}],
             "nextCursor":"abc"}"""
         val page = ServerJson.decodeFromString(ChatPage.serializer(), json)
         val c = page.items.single()
@@ -252,5 +253,33 @@ class SidebarLogicTest {
         assertTrue(c.unread && c.active && c.pinned)
         val snippet = c.snippet!!
         assertEquals(listOf("the ", "budget"), SidebarLogic.snippetRuns(snippet.text, snippet.highlights).map { it.text })
+    }
+}
+
+class SidebarUsageTest {
+    private fun usage(
+        tokens: Int,
+        cost: Int?,
+        complete: Boolean = true,
+    ) = atrium.core.server.ChatUsageSummary(tokens, 0, 0, 0, tokens, 1, cost, complete, if (cost == null) null else "USD")
+
+    @kotlin.test.Test
+    fun rowsShowCostElseTokens() {
+        kotlin.test.assertEquals("$0.042", SidebarLogic.usageText(usage(18_400, 42_000)))
+        kotlin.test.assertEquals("~$0.042", SidebarLogic.usageText(usage(18_400, 42_000, complete = false)))
+        kotlin.test.assertEquals("18.4k tokens", SidebarLogic.usageText(usage(18_400, null)))
+        kotlin.test.assertEquals(null, SidebarLogic.usageText(usage(0, null)))
+    }
+
+    @kotlin.test.Test
+    fun searchResultsByCost() {
+        val chats =
+            listOf(
+                summary("cheap", usage = usage(100, 10)),
+                summary("none", usage = usage(9_000, null)),
+                summary("dear", usage = usage(50, 900)),
+                summary("big", usage = usage(20_000, null)),
+            )
+        kotlin.test.assertEquals(listOf("dear", "cheap", "big", "none"), SidebarLogic.byCost(chats).map { it.id })
     }
 }

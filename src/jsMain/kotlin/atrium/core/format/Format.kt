@@ -2,6 +2,7 @@ package atrium.core.format
 
 import kotlin.js.Date
 import kotlin.math.abs
+import kotlin.math.pow
 import kotlin.math.round
 
 /** Date and size formatting shared by every screen. Times are epoch **seconds** unless the name says otherwise. */
@@ -114,6 +115,32 @@ object Format {
             a < 1000 -> n.toString()
             a < 1_000_000 -> "${(round(n / 100.0) / 10).toString().removeSuffix(".0")}k"
             else -> "${(round(n / 100_000.0) / 10).toString().removeSuffix(".0")}M"
+        }
+    }
+
+    /**
+     * A cost in micro-units of [currency] (features/context-usage.md): "$0.042", "$1.24", "EUR 0.0031". Amounts under
+     * a cent keep four decimals, under one unit three, else two. USD is written with "$"; other codes go in front.
+     */
+    fun cost(
+        micros: Long,
+        currency: String?,
+    ): String {
+        val v = micros / 1_000_000.0
+        val digits =
+            when {
+                v != 0.0 && abs(v) < 0.01 -> 4
+                abs(v) < 1 -> 3
+                else -> 2
+            }
+        val f = 10.0.pow(digits)
+        val r = round(abs(v) * f) / f
+        val whole = r.toLong()
+        val frac = round((r - whole) * f).toLong().toString().padStart(digits, '0')
+        val text = "${if (v < 0) "-" else ""}$whole.$frac"
+        return when (currency) {
+            null, "", "USD" -> "$$text"
+            else -> "$currency $text"
         }
     }
 

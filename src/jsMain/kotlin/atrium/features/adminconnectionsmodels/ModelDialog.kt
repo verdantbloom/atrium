@@ -211,8 +211,9 @@ internal val ModelDialog =
                     +num("topK", t("$P.model.top-k", "Top K"), draft.topK) { draft.copy(topK = it) }
                     +num(
                         "contextWindow",
-                        t("$P.model.context", "Context window (Ollama)"),
+                        t("$P.model.context", "Context window"),
                         draft.contextWindow,
+                        contextWindowHint(m),
                     ) { draft.copy(contextWindow = it) }
                     TextField {
                         label = t("$P.model.keep-alive", "Keep loaded (Ollama)")
@@ -256,3 +257,25 @@ internal val ModelDialog =
             }
         }
     }
+
+/** The window in use now and where it comes from (features/context-usage.md rule 14); empty uses the provider's. */
+private fun contextWindowHint(m: Model): String {
+    val w = m.contextWindow
+    val source =
+        when (m.contextWindowSource) {
+            atrium.core.server.ContextWindowSource.Admin -> t("$P.model.window-admin", "set here")
+            atrium.core.server.ContextWindowSource.Provider -> t("$P.model.window-provider", "reported by the connection")
+            atrium.core.server.ContextWindowSource.Builtin -> t("$P.model.window-builtin", "from the known model families")
+            else -> t("$P.model.window-unknown", "unknown")
+        }
+    return if (w == null) {
+        t("$P.model.window-none", "Now unknown: long chats are neither summarised nor shortened. Ollama also gets it as num_ctx.")
+    } else {
+        t(
+            "$P.model.window-now",
+            "Now {n} tokens, {source}. Empty: what the connection reports. Ollama also gets it as num_ctx.",
+            "n" to w.asDynamic().toLocaleString("en-US").unsafeCast<String>(),
+            "source" to source,
+        )
+    }
+}

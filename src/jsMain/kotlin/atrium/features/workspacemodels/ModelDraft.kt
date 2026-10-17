@@ -3,6 +3,7 @@ package atrium.features.workspacemodels
 import atrium.core.server.AccessControl
 import atrium.core.server.AccessGrant
 import atrium.core.server.AccessLevel
+import atrium.core.server.ContextWindowSource
 import atrium.core.server.EveryoneAccess
 import atrium.core.server.Model
 import atrium.core.server.ModelBuiltinTool
@@ -130,9 +131,44 @@ val PARAMS =
             choices = listOf("native", "prompt"),
             hint = "prompt: tools are described in the prompt.",
         ),
-        ParamDef("contextWindow", "Context window", ParamKind.Integer, 256.0, 10_000_000.0, "Ollama only."),
+        ParamDef(
+            "contextWindow",
+            "Context window",
+            ParamKind.Integer,
+            256.0,
+            10_000_000.0,
+            "Tokens. Long chats are summarised to fit it; Ollama also gets it as num_ctx.",
+        ),
         ParamDef("keepAlive", "Keep alive", ParamKind.Text, hint = "Ollama only: 5m, 1h, 0 or -1."),
     )
+
+/** Where a model's context window comes from (features/context-usage.md rule 14), in our words. */
+fun windowSourceLabel(source: ContextWindowSource): String =
+    when (source) {
+        ContextWindowSource.Admin -> "set on the model"
+        ContextWindowSource.Provider -> "reported by the provider"
+        ContextWindowSource.Builtin -> "from the known model families"
+        else -> "unknown"
+    }
+
+/**
+ * The context window field's hint: the window in use now ([current]: the model being edited, else its [base]) and
+ * where it comes from, and what leaving the field empty means.
+ */
+fun contextWindowHint(
+    current: Model?,
+    base: Model?,
+): String {
+    val m = current ?: base ?: return "Tokens. Empty: the base model's window."
+    val w = m.contextWindow
+    val now =
+        if (w == null) {
+            "Now unknown: long chats are neither summarised nor shortened. Set it to the window the provider serves."
+        } else {
+            "Now ${w.asDynamic().toLocaleString("en-US")} tokens, ${windowSourceLabel(m.contextWindowSource)}."
+        }
+    return "$now Empty: the base model's window."
+}
 
 /** Keys `params.extra` cannot set (features/models.md rule 33). */
 val EXTRA_FORBIDDEN = setOf("model", "messages", "input", "system", "instructions", "stream", "tools")
