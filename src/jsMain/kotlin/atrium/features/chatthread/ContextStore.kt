@@ -51,13 +51,17 @@ object ContextStore : Store<ContextState>(ContextState()) {
         return ContextKey(chatId, leaf.id, s.models.firstOrNull())
     }
 
-    /** What else makes a new measure worth taking: summaries made by runs, the chat's switch, its system prompt. */
+    /**
+     * What else makes a new measure worth taking: summaries made by runs, the chat's switch and system prompt, and
+     * the messages on screen (an edit in place clears their counts). Not the chat record's own changes: a measure
+     * started between a message's deletion and the thread's reload would ask for a leaf that is gone.
+     */
     private fun signalOf(s: ConversationState): String =
         listOf(
             s.runs.values.sumOf { it.summaries.size },
             s.chat?.contextSummaryEnabled,
             s.chat?.systemPrompt?.length,
-            s.chat?.updatedAt,
+            s.messages.joinToString("") { it.updatedAt }.hashCode(),
         ).joinToString("|")
 
     fun start(thread: ThreadStore) {
@@ -66,8 +70,6 @@ object ContextStore : Store<ContextState>(ContextState()) {
     }
 
     private fun onThread(s: ConversationState) {
-        val key = keyOf(s)
-        val signal = signalOf(s)
         if (s.chatId == null || s.temporary) {
             if (value != ContextState()) {
                 job?.cancel()
@@ -76,7 +78,8 @@ object ContextStore : Store<ContextState>(ContextState()) {
             }
             return
         }
-        if (key == null) return
+        val key = keyOf(s) ?: return
+        val signal = signalOf(s)
         if (key == last && signal == lastSignal) return
         val sameChat = last?.chatId == key.chatId
         last = key
