@@ -65,6 +65,8 @@ private fun cal(
     access = AccessControl(EveryoneAccess.None, emptyList()),
     myAccess = access,
     feed = CalendarFeed(false, null),
+    subscriptionUrl = null,
+    subscription = null,
     version = 1,
     createdAt = "2026-10-01T00:00:00.000Z",
     updatedAt = "2026-10-01T00:00:00.000Z",

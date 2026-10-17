@@ -5,6 +5,7 @@ import atrium.core.server.ChatThreadMessage
 import atrium.core.server.ChatTitleUpdatedEvent
 import atrium.core.server.CitationAddedEvent
 import atrium.core.server.CodeExecutionUpdatedEvent
+import atrium.core.server.ContextSummarizedEvent
 import atrium.core.server.EmbedAddedEvent
 import atrium.core.server.FileAddedEvent
 import atrium.core.server.FollowUpsReadyEvent
@@ -66,6 +67,8 @@ data class RunView(
     /** Raw argument JSON of tool calls still being written, by tool call id. */
     val argumentDrafts: Map<String, String> = emptyMap(),
     val warnings: Map<String, List<RunWarning>> = emptyMap(),
+    /** `context.summarized` events, by the reply whose context needed the summary. */
+    val summaries: Map<String, ContextSummarizedEvent> = emptyMap(),
     /** Open input requests (confirmations, browser code), in arrival order. */
     val pendingInputs: List<RunInputRequest> = emptyList(),
     /** A title / tags the run generated for the chat. */
@@ -276,6 +279,10 @@ object RunReducer {
                     warnings =
                         s.warnings + (event.messageId to (s.warnings[event.messageId].orEmpty() + RunWarning(event.code, event.detail))),
                 )
+            }
+
+            is ContextSummarizedEvent -> {
+                s.copy(summaries = s.summaries + (event.messageId to event))
             }
 
             is MessageCompletedEvent -> {
