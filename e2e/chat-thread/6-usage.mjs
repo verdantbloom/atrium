@@ -4,9 +4,9 @@
 // reply's footer details show its tokens and cost (rule 9); the panel's replies open the message in the thread.
 import { axe, finish, launch, noSidewaysScroll, seeder, signIn, signOut, waitFor, waitPath } from '../lib.mjs';
 import { chatIdOf, sel, send, waitReplies } from './lib/thread.mjs';
-import { USAGE_SHOTS, chip, chipMatches, chipSel, chipText, cost, exact, panelRows } from './lib/usage.mjs';
+import { USAGE_FAILS, chip, chipMatches, chipSel, chipText, cost, exact, panelRows } from './lib/usage.mjs';
 
-const s = await launch(process.argv[2], { tag: 'chat-thread:usage', out: USAGE_SHOTS });
+const s = await launch(process.argv[2], { tag: 'chat-thread:usage', out: USAGE_FAILS });
 const { page } = s;
 const PRICE = { model: 'mock', inputPerMillion: 2.5, outputPerMillion: 10, cachedInputPerMillion: null, perUnit: 0 };
 

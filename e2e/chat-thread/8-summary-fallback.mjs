@@ -3,9 +3,9 @@
 // is 5 and the mock writes slowly (8-summary-fallback.env).
 import { finish, launch, seeder, signIn, waitFor } from '../lib.mjs';
 import { importChat, sel, send, waitReplies } from './lib/thread.mjs';
-import { USAGE_SHOTS } from './lib/usage.mjs';
+import { USAGE_FAILS } from './lib/usage.mjs';
 
-const s = await launch(process.argv[2], { tag: 'chat-thread:summary-fallback', out: USAGE_SHOTS });
+const s = await launch(process.argv[2], { tag: 'chat-thread:summary-fallback', out: USAGE_FAILS });
 const { page } = s;
 
 try {

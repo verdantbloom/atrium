@@ -8,9 +8,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { axe, finish, launch, noSidewaysScroll, seeder, signIn, sleep, waitFor } from '../lib.mjs';
 import { importChat, sel, send, waitReplies } from './lib/thread.mjs';
-import { USAGE_SHOTS, compact, meter, openMeter, parts } from './lib/usage.mjs';
+import { USAGE_FAILS, compact, meter, openMeter, parts } from './lib/usage.mjs';
 
-const s = await launch(process.argv[2], { tag: 'chat-thread:context', out: USAGE_SHOTS });
+const s = await launch(process.argv[2], { tag: 'chat-thread:context', out: USAGE_FAILS });
 const { page } = s;
 
 // A 1×1 PNG (an image the meter counts as 800 tokens).

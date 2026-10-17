@@ -6,6 +6,8 @@ import { waitFor } from '../../lib.mjs';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 /** Screenshots of this task: reports/ar-conv-usage/ (override with ATRIUM_SHOTS). */
 export const USAGE_SHOTS = process.env.ATRIUM_SHOTS || path.resolve(HERE, '../../../reports/ar-conv-usage');
+/** Failure screenshots go to a scratch folder, not the report. */
+export const USAGE_FAILS = path.resolve(HERE, '../../../build/e2e-fail/ar-conv-usage');
 
 /** Atrium's compact counts (core Format.count): 950, "1.2k", "18.4k", "3.4M". */
 export function count(n) {

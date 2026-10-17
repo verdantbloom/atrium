@@ -135,8 +135,8 @@
 @media (max-width: 520px) { .telemetry-chip .ui-icon { display: none; } .telemetry-chip { padding: 0 8px; max-width: 34vw; } }
 
 /* a conversation's usage (panel, admin read) */
-.telemetry-conv { display: grid; gap: var(--sp-4); min-width: 0; }
-.telemetry-conv-section { display: grid; gap: var(--sp-2); min-width: 0; }
+.telemetry-conv { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); min-width: 0; }
+.telemetry-conv-section { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-2); min-width: 0; }
 .telemetry-conv-note { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 .telemetry-conv-note .ui-notice { flex: 1 1 240px; min-width: 0; }
 .telemetry-conv-table .telemetry-link { text-align: left; }
@@ -146,7 +146,7 @@
 .telemetry-thread-msg { display: grid; gap: 2px; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); min-width: 0; }
 .telemetry-thread-msg--user { background: var(--bubble); }
 .telemetry-thread-role { font-size: var(--fs-xs); color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
-.telemetry-thread-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--fs-sm); max-height: 12em; overflow: auto; }
+.telemetry-thread-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--fs-sm); }
 .telemetry-link {
   border: 0; background: none; padding: 1px 2px; margin: -1px -2px; border-radius: var(--radius-sm); color: var(--accent);
   font: inherit; text-align: left; cursor: pointer; overflow-wrap: anywhere;
