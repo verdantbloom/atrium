@@ -121,6 +121,7 @@ try {
     if (id !== summary.id || text !== summary.text) throw new Error('the dialog shows another summary');
     const meta = await page.$eval('[data-testid="summary-meta"]', (e) => e.textContent);
     if (!meta.includes(`Stands for ${summary.coveredMessages} messages`)) throw new Error(`meta: ${meta}`);
+    await sleep(400); // the dialog fades in: measure contrast once it is opaque
     await axe(s, 'summary-dialog');
     await page.click('[data-testid="summary-refresh"]');
     await waitFor(async () => (await page.$eval('[data-testid="summary-text"]', (e) => e.dataset.summaryId)) !== summary.id, { timeout: 30000, what: 'a new summary' });
@@ -158,6 +159,27 @@ try {
     if ((await seed.call('GET', `/api/v1/chats/${chatId}/context/summary`, undefined, ann)).items.length) throw new Error('a summary was made while off');
     if (s.frames.some((x) => x.at >= since && x.event === 'context.summarized')) throw new Error('context.summarized while off');
   });
+
+  // BACKEND-GAP ar-conv-usage-1: `GET /chats/{id}/context` counts the built-in tools' definitions in `parts.tools` and so
+  // in `used` and `nextAction` (rule 17), but the reply that follows neither sends them to this model nor counts them
+  // against the trigger (rule 20): `nextAction: summarize` is answered while the next reply does not summarise, and the
+  // meter warns too early. Re-enable when the measure and the reply agree.
+  const BACKEND_GAP_AR_CONV_USAGE_1 = true;
+  if (!BACKEND_GAP_AR_CONV_USAGE_1) {
+    await s.step('CTX-13/rule 17: when the measure says summarize, the next reply summarises', async () => {
+      const mid = await importChat(seed, ann, {
+        title: 'Near the trigger',
+        turns: Array.from({ length: 12 }, (_, i) => [`Day ${i + 1}?`, paragraph(i + 1).repeat(2).slice(0, 640)]),
+      });
+      const ctx = await seed.call('GET', `/api/v1/chats/${mid}/context`, undefined, ann);
+      if (ctx.nextAction !== 'summarize') throw new Error(`set-up: nextAction ${ctx.nextAction}, used ${ctx.used}`);
+      await seed.send(mid, 'Which day is the hardest?', {}, ann);
+      const list = (await seed.call('GET', `/api/v1/chats/${mid}/context/summary`, undefined, ann)).items;
+      if (list.length !== 1) throw new Error(`nextAction was summarize, the reply made ${list.length} summaries (tools part ${ctx.parts.tools})`);
+    });
+  } else {
+    console.error(`[${s.tag}] skipped: "CTX-13/rule 17: when the measure says summarize, the next reply summarises" (BACKEND-GAP ar-conv-usage-1)`);
+  }
 } catch (err) {
   await finish(s, err);
 }

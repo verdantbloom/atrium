@@ -248,3 +248,8 @@
 /* a message brought into view from the usage panel */
 .chat-thread-msg--found { box-shadow: 0 0 0 2px var(--accent-line); border-radius: var(--radius); transition: box-shadow .3s; }
 @media (prefers-reduced-motion: reduce) { .chat-thread-msg--found { transition: none; } }
+@media (max-width: 520px) {
+  .chat-thread-summary-line { display: none; }
+  .chat-thread-summary { justify-content: center; }
+  .chat-thread-summary-saved::before, .chat-thread-summary-view::before { display: none; }
+}

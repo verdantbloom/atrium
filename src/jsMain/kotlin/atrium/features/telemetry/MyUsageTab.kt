@@ -150,10 +150,6 @@ val MyUsageTab =
                                 tick = { v -> UsageFormat.count(v.toLong()) }
                             }
                         }
-                        div {
-                            className = cx("telemetry-conv-section")
-                            MyConversations { this.days = days }
-                        }
                         if (m.models.isEmpty()) {
                             p {
                                 className = cx("telemetry-empty")
@@ -218,6 +214,10 @@ val MyUsageTab =
                                     }
                                 }
                             }
+                        }
+                        div {
+                            className = cx("telemetry-conv-section", "telemetry-conv-mine")
+                            MyConversations { this.days = days }
                         }
                     }
                 }

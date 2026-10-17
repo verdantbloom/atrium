@@ -63,12 +63,14 @@ val ContextMeter =
                 draft = draft,
                 summariesOn = state.chat?.contextSummaryEnabled ?: true,
             )
-        // Hover opens after a moment and closes when the pointer leaves, unless a click pinned it open.
-        useEffect(hover) {
+        // Hover opens after a moment and closes when the pointer leaves, unless a click or tap pinned it open (a pin
+        // cancels a pending close).
+        useEffect(hover, pinned) {
+            if (pinned) return@useEffect
             if (hover) {
                 delay(250)
                 setOpen(true)
-            } else if (!pinned) {
+            } else {
                 delay(200)
                 setOpen(false)
             }

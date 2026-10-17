@@ -37,7 +37,7 @@ val ConversationsSection =
         val form = useKnobForm("conversations", "runs", CONVERSATION_RULES)
         val catalog = useStore(ModelCatalog)
         val models =
-            listOf(SelectOption("", t("admin-settings.conv.model-default", "The task model, else the reply's model"))) +
+            listOf(SelectOption("", t("admin-settings.conv.model-default", "Default"))) +
                 catalog.models.map { SelectOption(it.id, it.name) }
         div {
             className = cx("admin-settings-stack")
@@ -73,7 +73,13 @@ val ConversationsSection =
                             hint = "Empty: a quarter of the window. The last two turns always stay.",
                             placeholder = "A quarter of the window",
                         )
-                        selectInput(form, SUMMARY_MODEL, "Model that writes summaries", models)
+                        selectInput(
+                            form,
+                            SUMMARY_MODEL,
+                            "Model that writes summaries",
+                            models,
+                            hint = "Default: the task model, else the reply's model.",
+                        )
                         numberInput(form, summary("maxSummaryTokens"), "Longest summary (tokens)", hint = "100 to 8000.")
                         numberInput(
                             form,

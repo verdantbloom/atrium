@@ -153,3 +153,5 @@
 }
 .telemetry-link:hover { text-decoration: underline; }
 .telemetry-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.telemetry-conv-owner { white-space: nowrap; }
+.telemetry-conv-mine { margin-top: var(--sp-5); }

@@ -49,7 +49,7 @@ import kotlin.math.round
 const val REPORT_MAX_DAYS = 92
 
 /** The report's two orders: most expensive (unpriced calls count as 0) or largest first. */
-val REPORT_SORTS = listOf("-cost" to "Most expensive first", "-tokens" to "Most tokens first")
+val REPORT_SORTS = listOf("-cost" to "By cost", "-tokens" to "By tokens")
 
 /** Why [range] can't be asked for in a conversation report, or null. */
 fun reportRangeProblem(range: UsageRange?): String? {
@@ -152,6 +152,7 @@ val ConversationsTable =
                             }
                             if (props.owners) {
                                 td {
+                                    className = cx("telemetry-conv-owner")
                                     val u = r.user
                                     val pick = props.onOwner
                                     when {

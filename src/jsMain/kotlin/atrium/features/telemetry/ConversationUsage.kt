@@ -304,7 +304,7 @@ val ChatUsageBody =
             val inOut = arrayOf(t("telemetry.conv.in", "In"), t("telemetry.conv.out", "Out"))
             UsageTable {
                 heading = t("telemetry.conv.by-model", "By model")
-                heads = listOf(t("telemetry.conv.model", "Model"), t("telemetry.conv.calls", "Model calls"), *inOut) + costHead
+                heads = listOf(t("telemetry.conv.model", "Model"), t("telemetry.conv.calls-short", "Calls"), *inOut) + costHead
                 testId = "conv-by-model"
                 rows =
                     u.byModel.map { r ->
@@ -329,7 +329,7 @@ val ChatUsageBody =
             }
             UsageTable {
                 heading = t("telemetry.conv.by-kind", "By kind of work")
-                heads = listOf(t("telemetry.conv.kind", "Kind"), t("telemetry.conv.calls", "Model calls"), *inOut) + costHead
+                heads = listOf(t("telemetry.conv.kind", "Kind"), t("telemetry.conv.calls-short", "Calls"), *inOut) + costHead
                 testId = "conv-by-kind"
                 rows =
                     u.byKind.map { r ->
@@ -347,7 +347,7 @@ val ChatUsageBody =
             }
             UsageTable {
                 heading = t("telemetry.conv.by-message", "By reply")
-                heads = listOf(t("telemetry.conv.reply-col", "Reply"), t("telemetry.conv.calls", "Model calls"), *inOut) + costHead
+                heads = listOf(t("telemetry.conv.reply-col", "Reply"), t("telemetry.conv.calls-short", "Calls"), *inOut) + costHead
                 testId = "conv-by-message"
                 onRow = props.onMessage
                 rows =
