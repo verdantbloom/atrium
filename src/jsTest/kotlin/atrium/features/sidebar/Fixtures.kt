@@ -1,6 +1,7 @@
 package atrium.features.sidebar
 
 import atrium.core.server.ChatSummary
+import atrium.core.server.ChatUsageSummary
 import atrium.core.server.Project
 import atrium.core.server.UserRef
 import kotlin.js.Date
@@ -18,6 +19,7 @@ internal fun summary(
     projectId: String? = null,
     tags: List<String> = emptyList(),
     lastRead: Long? = updated,
+    usage: ChatUsageSummary = ChatUsageSummary(0, 0, 0, 0, 0, 0, null, false, null),
 ) = ChatSummary(
     id = id,
     title = title,
@@ -34,6 +36,7 @@ internal fun summary(
     createdAt = iso(created),
     updatedAt = iso(updated),
     snippet = null,
+    usageSummary = usage,
 )
 
 internal fun project(

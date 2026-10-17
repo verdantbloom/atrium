@@ -160,6 +160,14 @@ object Status {
                 }
             }
 
+            "context_summary" -> {
+                if (done) {
+                    t("message-render.status.summary-done", "Summarised earlier messages")
+                } else {
+                    t("message-render.status.summary", "Summarising earlier messages")
+                }
+            }
+
             "image" -> {
                 server.ifBlank {
                     if (done) {

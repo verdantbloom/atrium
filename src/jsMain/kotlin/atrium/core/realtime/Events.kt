@@ -2,6 +2,7 @@ package atrium.core.realtime
 
 import atrium.core.server.ChannelMessage
 import atrium.core.server.ChatSummary
+import atrium.core.server.ChatUsageSummary
 import atrium.core.server.Notification
 import atrium.core.server.RunEvent
 import kotlinx.serialization.KSerializer
@@ -57,6 +58,7 @@ object RealtimeEvents {
 
     // chat:<id> (run events are decoded as RunEvent: see Realtime.runEvents)
     val ChatMessagesChanged = EventType("chat.messages_changed", ChatMessagesChangedData.serializer())
+    val ChatUsageUpdated = EventType("chat.usage.updated", ChatUsageUpdatedData.serializer())
 
     // note:<id>
     val YjsSync = EventType("yjs.sync", YjsSyncData.serializer())
@@ -133,6 +135,7 @@ object RealtimeEvents {
             SessionRevoked,
             ModelsChanged,
             ChatMessagesChanged,
+            ChatUsageUpdated,
             YjsSync,
             YjsAwareness,
             YjsSaved,
@@ -345,6 +348,12 @@ object RealtimeEvents {
     val messageIds: List<String> = emptyList(),
     val deletedIds: List<String> = emptyList(),
     val activeLeafId: String? = null,
+)
+
+/** The chat's new running totals (features/context-usage.md rule 10; costs as its owner may see them). */
+@Serializable data class ChatUsageUpdatedData(
+    val chatId: String = "",
+    val usageSummary: ChatUsageSummary? = null,
 )
 
 /** `kind`: `step1`, `step2`, `update`; `payload` is base64 (features/notes.md, realtime protocol). */

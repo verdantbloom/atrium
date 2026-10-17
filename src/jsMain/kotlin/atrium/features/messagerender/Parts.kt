@@ -498,7 +498,7 @@ val StatusLines =
 private fun statusIcon(kind: String): IconName =
     when (kind) {
         "web_search", "page_fetch" -> IconName.Globe
-        "knowledge_search", "query_generation", "file_reading" -> IconName.Book
+        "knowledge_search", "query_generation", "file_reading", "context_summary" -> IconName.Book
         "memory" -> IconName.Memory
         "tool", "skill" -> IconName.Plug
         "image" -> IconName.Image

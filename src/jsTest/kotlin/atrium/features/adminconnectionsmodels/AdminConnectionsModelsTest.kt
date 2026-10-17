@@ -37,7 +37,7 @@ class AdminConnectionsModelsTest {
                "defaultFeatures":{"webSearch":false,"imageGeneration":false,"codeInterpreter":false},
                "params":{"temperature":null,"maxTokens":null,"topP":null,"topK":null,"minP":null,"frequencyPenalty":null,"presencePenalty":null,"seed":null,"stop":null,"reasoningEffort":null,"reasoningBudgetTokens":null,"functionCalling":null,"contextWindow":null,"keepAlive":null,"extra":null},
                "systemPrompt":null,"suggestions":[],"knowledgeIds":[],"toolServerIds":[],"builtinTools":null,"skillIds":[],"voice":null,
-               "access":{"everyone":"none","grants":[]},"accessInherited":true,"myAccess":"owner","arena":null,"contextWindowTokens":null,"maxOutputTokens":null,
+               "access":{"everyone":"none","grants":[]},"accessInherited":true,"contextWindow":null,"contextWindowSource":"unknown","myAccess":"owner","arena":null,"contextWindowTokens":null,"maxOutputTokens":null,
                "meta":{},"version":0,"createdAt":"2026-10-14T08:55:48.422Z","updatedAt":"2026-10-14T08:55:48.422Z"}""",
         )
 

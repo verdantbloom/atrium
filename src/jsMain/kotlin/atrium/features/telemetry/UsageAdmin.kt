@@ -49,6 +49,7 @@ import react.useState
 private val VIEWS =
     listOf(
         TabItem("overview", "Overview"),
+        TabItem("chats", "Conversations"),
         TabItem("activity", "Live activity"),
         TabItem("records", "Records"),
     )
@@ -58,12 +59,13 @@ fun usageView(path: String): String =
     when (path.removePrefix("/admin/usage").trim('/').substringBefore('/')) {
         "activity" -> "activity"
         "records" -> "records"
+        "chats" -> "chats"
         else -> "overview"
     }
 
 /**
  * Admin › Usage (spec `features/telemetry.md`): overview dashboards over the rollups, live activity, and the raw
- * records. Sub-pages: `/admin/usage/activity`, `/admin/usage/records`.
+ * records, and the conversations report. Sub-pages: `/admin/usage/chats`, `/admin/usage/activity`, `/admin/usage/records`.
  */
 val UsageAdminTab =
     FC<Props>("UsageAdminTab") {
@@ -105,8 +107,12 @@ val UsageAdminTab =
                 role = atrium.core.ui.role("tabpanel")
                 asDynamic()["aria-labelledby"] = "telemetry-tab-$view"
                 className = cx("telemetry-panel")
-                if (view != "activity") UsageFilterBar {}
+                if (view != "activity") UsageFilterBar { conversations = view == "chats" }
                 when (view) {
+                    "chats" -> {
+                        ConversationsView {}
+                    }
+
                     "activity" -> {
                         ActivityView {}
                     }

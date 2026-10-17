@@ -2,7 +2,7 @@ package atrium.features.adminsettings
 
 /**
  * The settings sections of the services Atrium uses (documents and retrieval, files, web search, audio, images, code
- * execution, tools, usage). [SECTIONS] merges them with [CORE_SECTIONS] by [SettingsSection.order].
+ * execution, tools, conversations, usage). [SECTIONS] merges them with [CORE_SECTIONS] by [SettingsSection.order].
  */
 val KNOB_SECTIONS: List<SettingsSection> by lazy {
     listOf(
@@ -13,6 +13,13 @@ val KNOB_SECTIONS: List<SettingsSection> by lazy {
         SettingsSection("images", "Images", ImagesSection, listOf("image generation", "comfyui", "edit"), order = 60),
         SettingsSection("code", "Code execution", CodeSection, listOf("jupyter", "pyodide", "interpreter"), order = 70),
         SettingsSection("tools", "Tools", ToolsSection, listOf("tool servers", "mcp", "openapi"), order = 75),
+        SettingsSection(
+            "conversations",
+            "Conversations",
+            ConversationsSection,
+            listOf("context", "summary", "summaries", "long conversations"),
+            order = 77,
+        ),
         SettingsSection("usage", "Usage", TelemetrySection, listOf("telemetry", "tokens", "cost", "prices"), order = 87),
     )
 }

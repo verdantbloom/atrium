@@ -44,9 +44,10 @@ tags:
       owner, post the reply to a chat, and record each run.
   - name: calendar
     description: |
-      Personal and shared calendars with one-off and recurring events, reminders delivered
-      as notifications, iCalendar (RFC 5545) import and export, and private feed URLs for
-      other calendar apps. Models use it through the `calendar_*` built-in tools.
+      Personal and shared calendars with one-off and recurring events, attendees, reminders
+      delivered as notifications, iCalendar (RFC 5545) import and export, calendars that
+      follow an iCalendar address, and private feed URLs for other calendar apps. Models use
+      it through the `calendar_*` built-in tools.
   - name: channels
     description: |
       Shared rooms where people post Markdown messages, reply in threads, react, pin, and
@@ -1069,6 +1070,9 @@ paths:
         - feature:speech_to_text
         - perm:chat.stt
       x-rate-limit: generation
+      parameters:
+        - $ref: "#/components/parameters/UsageChatHeader"
+        - $ref: "#/components/parameters/UsageMessageHeader"
       requestBody:
         required: true
         content:
@@ -1151,6 +1155,8 @@ paths:
           description: An `ETag` from an earlier identical request.
           schema:
             type: string
+        - $ref: "#/components/parameters/UsageChatHeader"
+        - $ref: "#/components/parameters/UsageMessageHeader"
       requestBody:
         required: true
         content:
@@ -3266,8 +3272,15 @@ paths:
       x-source: calendar
     post:
       operationId: createCalendar
-      summary: Create a calendar
-      description: A user owns at most 100 calendars (`409 calendar.too_many_calendars`).
+      summary: Create a calendar, or subscribe to an iCalendar address
+      description: |
+        A user owns at most 100 calendars (`409 calendar.too_many_calendars`). With
+        `subscriptionUrl` the calendar follows that iCalendar address (features/calendar.md
+        rule 19): it needs the feature `calendar_subscriptions` (`403 feature_disabled`), a
+        user has at most 20 of them (`409 calendar.too_many_subscriptions`), its events are
+        read-only and the first refresh starts right after the response. An address whose
+        host resolves to a private, loopback or other refused address returns `422` with code
+        `address_not_allowed` on `subscriptionUrl`.
       tags:
         - calendar
       x-module: calendar
@@ -3307,7 +3320,7 @@ paths:
         "403":
           $ref: "#/components/responses/Forbidden"
         "409":
-          description: The caller already owns 100 calendars (`calendar.too_many_calendars`).
+          description: The caller already owns 100 calendars (`calendar.too_many_calendars`) or 20 subscribed ones (`calendar.too_many_subscriptions`).
           content:
             application/problem+json:
               schema:
@@ -3351,8 +3364,9 @@ paths:
       summary: Update a calendar
       description: |
         Writers may change `name`, `description`, `color` and `timezone`; only the owner may
-        change `access`. Changing `timezone` does not move existing events (each event keeps
-        its own time zone).
+        change `access` and, on a subscribed calendar, `subscriptionUrl` (which refreshes it
+        at once; `422 not_allowed` on other calendars). Changing `timezone` does not move
+        existing events (each event keeps its own time zone).
       tags:
         - calendar
       x-module: calendar
@@ -3614,8 +3628,9 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           description: |
-            The calendar already has an event with this `uid` (`calendar.uid_taken`) or holds
-            50,000 events (`calendar.too_many_events`).
+            The calendar already has an event with this `uid` (`calendar.uid_taken`), holds
+            50,000 events (`calendar.too_many_events`), or follows an iCalendar address and is
+            read-only (`calendar.read_only`).
           content:
             application/problem+json:
               schema:
@@ -3726,6 +3741,15 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          description: |
+            The target calendar of a move already has this UID (`calendar.uid_taken`) or 50,000
+            events (`calendar.too_many_events`), or a calendar involved is read-only
+            (`calendar.read_only`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
         "412":
           $ref: "#/components/responses/PreconditionFailed"
         "422":
@@ -3762,6 +3786,110 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          description: The calendar follows an iCalendar address and is read-only (`calendar.read_only`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+      x-source: calendar
+  /api/v1/calendars/{calendarId}/events/{eventId}/attendance:
+    parameters:
+      - $ref: "#/components/parameters/CalendarIdPath"
+      - $ref: "#/components/parameters/CalendarEventIdPath"
+    put:
+      operationId: setCalendarAttendance
+      summary: Answer an invitation to an event
+      description: |
+        The caller answers for themselves on an event or series that lists them in
+        `attendees` (by `userId`): their entry's `status` becomes the given answer on the
+        event and on every changed occurrence that lists them (features/calendar.md rule
+        18). Needs read access to the calendar, not write access; works on subscribed
+        calendars too. A caller who is not listed gets `403 forbidden`.
+      tags:
+        - calendar
+      x-module: calendar
+      x-permission:
+        - auth
+        - feature:calendar
+        - perm:features.calendar
+        - access:calendar:read
+        - rule:the caller is listed in attendees (else 403)
+      x-events:
+        - calendar.event_changed
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CalendarAttendanceUpdate"
+            example:
+              status: accepted
+      responses:
+        "200":
+          description: The event or series after the answer.
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CalendarEvent"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+      x-source: calendar
+  /api/v1/calendars/{calendarId}/refresh:
+    parameters:
+      - $ref: "#/components/parameters/CalendarIdPath"
+    post:
+      operationId: refreshCalendarSubscription
+      summary: Refresh a subscribed calendar now
+      description: |
+        Owner only, needs the feature `calendar_subscriptions`. Fetches the calendar's
+        iCalendar address now and applies it (features/calendar.md rule 19), then returns the
+        calendar with its `subscription` state. A fetch that fails is not an error of this
+        request: the answer is `200` with `subscription.error` set. A calendar without
+        `subscriptionUrl` returns `409 calendar.not_subscribed`.
+      tags:
+        - calendar
+      x-module: calendar
+      x-permission:
+        - auth
+        - feature:calendar
+        - feature:calendar_subscriptions
+        - perm:features.calendar
+        - access:calendar:owner
+      x-events:
+        - calendar.changed
+        - calendar.event_changed
+      responses:
+        "200":
+          description: The calendar after the refresh.
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Calendar"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The calendar does not follow an iCalendar address (`calendar.not_subscribed`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
       x-source: calendar
   /api/v1/calendars/{calendarId}/import:
     parameters:
@@ -3818,6 +3946,12 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          description: The calendar follows an iCalendar address and is read-only (`calendar.read_only`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
         "413":
           $ref: "#/components/responses/PayloadTooLarge"
         "415":
@@ -13429,6 +13563,173 @@ paths:
         "502":
           $ref: "#/components/responses/UpstreamError"
       x-source: runs
+  /api/v1/chats/{chatId}/context:
+    parameters:
+      - $ref: "#/components/parameters/ChatIdPath"
+    get:
+      operationId: getChatContext
+      summary: Measure the context of the next reply
+      description: |
+        How full the model's context would be for a reply after `leafId` with `model`
+        (features/context-usage.md rule 17): window, reply reserve, tokens per part, whether
+        the counts are exact, the path's summary and what the next send would do. A sum of
+        token counts stored on the messages (`messages.token_counts`), not a
+        re-tokenisation; messages without a count for the model's tokenizer are counted once
+        and stored. The client adds its own estimate of the unsent draft (rule 18). The path
+        is read like `getChatThread` (primary key walk from the leaf); a `leafId` that is not
+        a message of the chat answers `404`.
+      tags:
+        - runs
+      x-module: runs
+      x-permission:
+        - auth
+        - access:chat:owner
+      parameters:
+        - name: leafId
+          in: query
+          description: The message the next user message would follow. Default the chat's `activeLeafId`.
+          schema:
+            $ref: "#/components/schemas/Id"
+        - name: model
+          in: query
+          description: Model of the next reply. Default the chat's first model, else the leaf's model.
+          schema:
+            $ref: "#/components/schemas/ModelId"
+      responses:
+        "200":
+          description: The measurement.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChatContext"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The model is turned off or cannot be used now (`models.model_disabled`, `models.model_unavailable`, `models.arena_no_candidates`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+      x-source: runs
+  /api/v1/chats/{chatId}/context/summary:
+    parameters:
+      - $ref: "#/components/parameters/ChatIdPath"
+    get:
+      operationId: listChatContextSummaries
+      summary: Summaries of older messages valid for a path
+      description: |
+        The summaries whose covered message is on the path to `leafId` (default the active
+        leaf), the one a reply would use first, then older ones (features/context-usage.md
+        rule 26). At most 50. Index `chat_context_summaries_chat_idx`.
+      tags:
+        - runs
+      x-module: runs
+      x-permission:
+        - auth
+        - access:chat:owner
+      parameters:
+        - name: leafId
+          in: query
+          schema:
+            $ref: "#/components/schemas/Id"
+      responses:
+        "200":
+          description: The summaries.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChatContextSummaryList"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+      x-source: runs
+    delete:
+      operationId: deleteChatContextSummaries
+      summary: Delete every summary of a chat
+      description: The next reply measures the context again and summarises anew when needed.
+      tags:
+        - runs
+      x-module: runs
+      x-permission:
+        - auth
+        - access:chat:owner
+      responses:
+        "204":
+          $ref: "#/components/responses/NoContent"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+      x-source: runs
+  /api/v1/chats/{chatId}/context/summary/refresh:
+    parameters:
+      - $ref: "#/components/parameters/ChatIdPath"
+    post:
+      operationId: refreshChatContextSummary
+      summary: Summarise the older messages of a path now
+      description: |
+        Writes a new summary of the path to `leafId` (default the active leaf) from scratch:
+        everything but the recent messages kept word for word (features/context-usage.md
+        rule 20), even when the context is below the trigger. Waits for the summary model
+        (at most `runs.contextSummary.timeoutSeconds`). The usage record has
+        `kind: context_summary` and no message id. Works while summaries are turned off; the
+        summary is then stored but not used until they are on.
+      tags:
+        - runs
+      x-module: runs
+      x-permission:
+        - auth
+        - access:chat:owner
+      x-rate-limit: runs
+      parameters:
+        - name: leafId
+          in: query
+          schema:
+            $ref: "#/components/schemas/Id"
+        - name: model
+          in: query
+          description: Model whose tokenizer and window measure the path. Default as in `getChatContext`.
+          schema:
+            $ref: "#/components/schemas/ModelId"
+      responses:
+        "201":
+          description: The new summary.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChatContextSummary"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: |
+            The path has nothing older than the kept recent messages (`runs.nothing_to_summarize`),
+            or the model cannot be used (`models.model_disabled`, `models.model_unavailable`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "502":
+          $ref: "#/components/responses/UpstreamError"
+        "504":
+          $ref: "#/components/responses/UpstreamTimeout"
+      x-source: runs
   /api/v1/openai/chat/completions:
     post:
       operationId: createOpenAiChatCompletion
@@ -15739,6 +16040,144 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/UsageMine"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+      x-source: telemetry
+  /api/v1/chats/{chatId}/usage:
+    parameters:
+      - $ref: "#/components/parameters/ChatIdPath"
+    get:
+      operationId: getChatUsage
+      summary: Usage and cost of one conversation
+      description: |
+        Totals and breakdowns by model, kind, assistant message and UTC day, summed from the
+        chat's retained usage records (index `usage_records_chat_idx`; features/context-usage.md
+        rule 7). Owner only: other users, admins included, get `404` (admins use
+        `getUserChatUsage`). Costs are null for non-admins while
+        `telemetry.showCostToUsers` is off (rule 5).
+      tags:
+        - telemetry
+      x-module: telemetry
+      x-permission:
+        - auth
+        - access:chat:owner
+      responses:
+        "200":
+          description: The conversation's usage.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChatUsage"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+      x-source: telemetry
+  /api/v1/users/{userId}/chats/{chatId}/usage:
+    parameters:
+      - $ref: "#/components/parameters/UserIdPath"
+      - $ref: "#/components/parameters/ChatIdPath"
+    get:
+      operationId: getUserChatUsage
+      summary: Usage and cost of a user's conversation (admin)
+      description: |
+        Same as `getChatUsage` for a chat owned by `userId` (otherwise `404`), always with
+        costs. Written to the audit log (`chats.admin_usage_read`, target the chat).
+        `403 feature_disabled` when `ATRIUM_ADMIN_CHAT_ACCESS` is false.
+      tags:
+        - telemetry
+      x-module: telemetry
+      x-permission:
+        - auth
+        - admin
+        - rule:ATRIUM_ADMIN_CHAT_ACCESS is true
+      responses:
+        "200":
+          description: The conversation's usage.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChatUsage"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+      x-source: telemetry
+  /api/v1/admin/telemetry/chats:
+    get:
+      operationId: listChatUsageReport
+      summary: Conversations by usage in a range
+      description: |
+        The most expensive or largest conversations in `from`–`to` (at most 92 days, else
+        `400 invalid_query`), summed from raw records (features/context-usage.md rule 11). A
+        report query: it groups the range's records by chat (`usage_records_user_occurred_idx`
+        with `userId`, otherwise the primary key with partition pruning) and pages with a
+        keyset on the sort value and the chat id. `modelId` limits the sums to those models'
+        records. Titles are shown only while `ATRIUM_ADMIN_CHAT_ACCESS` is on.
+      tags:
+        - telemetry
+      x-module: telemetry
+      x-permission:
+        - admin
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/UsageFrom"
+        - $ref: "#/components/parameters/UsageTo"
+        - $ref: "#/components/parameters/UsageUserFilter"
+        - $ref: "#/components/parameters/UsageGroupFilter"
+        - $ref: "#/components/parameters/UsageModelFilter"
+        - $ref: "#/components/parameters/ChatUsageSort"
+      responses:
+        "200":
+          description: A page of conversations.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChatUsageReportPage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+      x-source: telemetry
+  /api/v1/me/usage/chats:
+    get:
+      operationId: listMyChatUsage
+      summary: The caller's conversations by usage in a range
+      description: |
+        `listChatUsageReport` over the caller's own records (index
+        `usage_records_user_occurred_idx`), with titles. Needs `telemetry.showUsageToUsers`
+        (feature `my_usage`); costs follow `telemetry.showCostToUsers` for non-admins.
+      tags:
+        - telemetry
+      x-module: telemetry
+      x-permission:
+        - auth
+        - feature:my_usage
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/UsageFrom"
+        - $ref: "#/components/parameters/UsageTo"
+        - $ref: "#/components/parameters/UsageModelFilter"
+        - $ref: "#/components/parameters/ChatUsageSort"
+      responses:
+        "200":
+          description: A page of conversations.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChatUsageReportPage"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -18320,6 +18759,31 @@ components:
           $ref: "#/components/schemas/UsageKind"
       style: form
       explode: true
+    ChatUsageSort:
+      name: sort
+      in: query
+      description: "`-cost` (cost, unpriced records as 0) or `-tokens` (input + output), largest first; ties by chat id."
+      schema:
+        type: string
+        enum:
+          - -cost
+          - -tokens
+        default: -cost
+    UsageChatHeader:
+      name: Atrium-Chat-Id
+      in: header
+      description: |
+        Attributes the usage of this request to one of the caller's chats
+        (features/context-usage.md rule 2). Ignored, never an error, when the chat is not the
+        caller's.
+      schema:
+        $ref: "#/components/schemas/Id"
+    UsageMessageHeader:
+      name: Atrium-Message-Id
+      in: header
+      description: With `Atrium-Chat-Id`, the message of that chat the request is for (e.g. the reply read aloud).
+      schema:
+        $ref: "#/components/schemas/Id"
     UsageSourceFilter:
       name: source
       in: query
@@ -18907,7 +19371,9 @@ components:
       description: |
         Read-only fields present on every settings section (config.md §1). `lockedFields`
         lists fields pinned by the environment (`ATRIUM_SETTINGS_ENV_WINS=true` and the
-        variable is set); a PATCH that changes one returns 409 `settings.locked`.
+        variable is set) by their path inside the section, the way a PATCH body names them
+        (`maxConcurrentRuns`, nested `ldap.host`; never prefixed with the section name); a
+        PATCH that changes one returns 409 `settings.locked`.
       required:
         - version
         - updatedAt
@@ -19148,8 +19614,9 @@ components:
               additionalProperties: true
               description: |
                 Admin defaults for fields of `/me/settings` (e.g. `sendWithEnter`,
-                `memoriesEnabled`). A user's own value wins; without one, this default
-                applies; without both, the built-in default.
+                `memoriesEnabled`, `browserCodeConfirm`). A user's own value wins; without one,
+                this default applies; without both, the built-in default. `client` is per
+                device and has no default (`422`).
     InterfaceSettingsUpdate:
       type: object
       additionalProperties: false
@@ -21322,6 +21789,7 @@ components:
         - voice
         - dictation
         - chatSort
+        - browserCodeConfirm
         - client
         - version
         - updatedAt
@@ -21368,6 +21836,18 @@ components:
             - title
             - null
           description: Order of the chat list in the sidebar.
+        browserCodeConfirm:
+          type:
+            - string
+            - "null"
+          enum:
+            - ask
+            - always
+            - null
+          description: |
+            Whether the client asks before model-written code runs in the browser (`ask`, also what `null`
+            means when the admin set no default) or runs it without asking (`always`). The chats a user
+            allowed with "always for this chat" stay client state.
         client:
           type: object
           additionalProperties: true
@@ -21554,6 +22034,14 @@ components:
             - updated
             - created
             - title
+            - null
+        browserCodeConfirm:
+          type:
+            - string
+            - "null"
+          enum:
+            - ask
+            - always
             - null
         client:
           type:
@@ -22898,6 +23386,122 @@ components:
         type: integer
         minimum: 0
         maximum: 40320
+    CalendarAttendeeStatus:
+      type: string
+      enum:
+        - needs_action
+        - accepted
+        - tentative
+        - declined
+      description: The attendee's answer (RFC 5545 `PARTSTAT`); `needs_action` until they answer.
+    CalendarAttendee:
+      type: object
+      description: |
+        Someone invited to an event: an Atrium user (`userId`, `name` is their current name,
+        `email` null) or a person outside Atrium (`email`, optional `name`, `userId` null).
+      required:
+        - userId
+        - email
+        - name
+        - status
+      properties:
+        userId:
+          oneOf:
+            - $ref: "#/components/schemas/Id"
+            - type: "null"
+        email:
+          type:
+            - string
+            - "null"
+          maxLength: 254
+        name:
+          type:
+            - string
+            - "null"
+          maxLength: 200
+        status:
+          $ref: "#/components/schemas/CalendarAttendeeStatus"
+    CalendarAttendeeInput:
+      type: object
+      additionalProperties: false
+      description: |
+        Exactly one of `userId` (an existing user) and `email`. `name` only with `email`.
+        `status` defaults to `needs_action` (features/calendar.md rule 18).
+      properties:
+        userId:
+          $ref: "#/components/schemas/Id"
+        email:
+          type: string
+          format: email
+          maxLength: 254
+        name:
+          type: string
+          maxLength: 200
+        status:
+          $ref: "#/components/schemas/CalendarAttendeeStatus"
+    CalendarAttendees:
+      type: array
+      maxItems: 100
+      description: At most 100, each person once (same `userId`, or same email ignoring case).
+      items:
+        $ref: "#/components/schemas/CalendarAttendeeInput"
+    CalendarAttendanceUpdate:
+      type: object
+      additionalProperties: false
+      required:
+        - status
+      properties:
+        status:
+          $ref: "#/components/schemas/CalendarAttendeeStatus"
+    CalendarSubscriptionUrl:
+      type: string
+      minLength: 1
+      maxLength: 2000
+      description: An `http`, `https` or `webcal` (read as `https`) address of an iCalendar file, without user info.
+      examples:
+        - https://calendars.example.org/holidays.ics
+    CalendarSubscriptionState:
+      type: object
+      description: How a subscribed calendar's last refreshes went (features/calendar.md rule 19).
+      required:
+        - lastFetchedAt
+        - lastSyncedAt
+        - nextFetchAt
+        - error
+      properties:
+        lastFetchedAt:
+          description: The last fetch attempt.
+          oneOf:
+            - $ref: "#/components/schemas/Timestamp"
+            - type: "null"
+        lastSyncedAt:
+          description: The last fetch that succeeded (events applied, or unchanged).
+          oneOf:
+            - $ref: "#/components/schemas/Timestamp"
+            - type: "null"
+        nextFetchAt:
+          oneOf:
+            - $ref: "#/components/schemas/Timestamp"
+            - type: "null"
+        error:
+          description: Why the last fetch failed; null after a success.
+          oneOf:
+            - type: object
+              required:
+                - code
+                - message
+              properties:
+                code:
+                  type: string
+                  examples:
+                    - address_not_allowed
+                    - http_error
+                    - invalid_ics
+                    - too_large
+                    - unreachable
+                message:
+                  type: string
+            - type: "null"
     Calendar:
       type: object
       required:
@@ -22911,6 +23515,8 @@ components:
         - access
         - myAccess
         - feed
+        - subscriptionUrl
+        - subscription
         - version
         - createdAt
         - updatedAt
@@ -22953,6 +23559,16 @@ components:
                     - $ref: "#/components/schemas/Timestamp"
                     - type: "null"
             - type: "null"
+        subscriptionUrl:
+          description: The iCalendar address a subscribed calendar follows. Shown to the owner; null for everyone else and for other calendars.
+          oneOf:
+            - $ref: "#/components/schemas/CalendarSubscriptionUrl"
+            - type: "null"
+        subscription:
+          description: Set on subscribed calendars (their events are read-only), null on others.
+          oneOf:
+            - $ref: "#/components/schemas/CalendarSubscriptionState"
+            - type: "null"
         version:
           type: integer
           minimum: 1
@@ -22984,6 +23600,9 @@ components:
         access:
           $ref: "#/components/schemas/AccessControl"
           description: "Defaults to private (`everyone: none`, no grants)."
+        subscriptionUrl:
+          $ref: "#/components/schemas/CalendarSubscriptionUrl"
+          description: Makes this a subscribed calendar that follows the address (read-only events).
     CalendarUpdate:
       type: object
       additionalProperties: false
@@ -23002,6 +23621,9 @@ components:
           $ref: "#/components/schemas/CalendarTimezone"
         access:
           $ref: "#/components/schemas/AccessControl"
+        subscriptionUrl:
+          $ref: "#/components/schemas/CalendarSubscriptionUrl"
+          description: Owner only, subscribed calendars only.
     CalendarList:
       type: object
       description: Bounded list (at most 1000).
@@ -23037,6 +23659,7 @@ components:
         - timezone
         - recurrence
         - reminders
+        - attendees
         - source
         - createdBy
         - seriesId
@@ -23093,6 +23716,11 @@ components:
             - type: "null"
         reminders:
           $ref: "#/components/schemas/CalendarReminders"
+        attendees:
+          type: array
+          maxItems: 100
+          items:
+            $ref: "#/components/schemas/CalendarAttendee"
         source:
           $ref: "#/components/schemas/CalendarEventSource"
         createdBy:
@@ -23163,6 +23791,8 @@ components:
           $ref: "#/components/schemas/CalendarRecurrence"
         reminders:
           $ref: "#/components/schemas/CalendarReminders"
+        attendees:
+          $ref: "#/components/schemas/CalendarAttendees"
         uid:
           type: string
           minLength: 1
@@ -23209,6 +23839,8 @@ components:
             - type: "null"
         reminders:
           $ref: "#/components/schemas/CalendarReminders"
+        attendees:
+          $ref: "#/components/schemas/CalendarAttendees"
         calendarId:
           $ref: "#/components/schemas/Id"
           description: Move to another calendar the caller can write (`scope=all` only).
@@ -23374,11 +24006,23 @@ components:
             - feedsEnabled
             - defaultTimezone
             - reminderMaxLateMinutes
+            - subscriptionsEnabled
+            - subscriptionRefreshMinutes
           properties:
             feedsEnabled:
               type: boolean
               default: true
               description: Private feed URLs may be created and read.
+            subscriptionsEnabled:
+              type: boolean
+              default: true
+              description: Users may subscribe to iCalendar addresses (feature `calendar_subscriptions`); when off, subscribed calendars keep their events but are not refreshed.
+            subscriptionRefreshMinutes:
+              type: integer
+              minimum: 15
+              maximum: 1440
+              default: 60
+              description: How often subscribed calendars are fetched again.
             defaultTimezone:
               $ref: "#/components/schemas/CalendarTimezone"
               description: Used for new calendars when the user has no time zone setting. Default `UTC`.
@@ -23400,6 +24044,12 @@ components:
         reminderMaxLateMinutes:
           type: integer
           minimum: 0
+          maximum: 1440
+        subscriptionsEnabled:
+          type: boolean
+        subscriptionRefreshMinutes:
+          type: integer
+          minimum: 15
           maximum: 1440
     ChannelName:
       type: string
@@ -23948,6 +24598,7 @@ components:
         - lastReadAt
         - unread
         - active
+        - usageSummary
         - createdAt
         - updatedAt
         - snippet
@@ -23989,6 +24640,9 @@ components:
         active:
           type: boolean
           description: A run is writing replies in this chat right now.
+        usageSummary:
+          $ref: "#/components/schemas/ChatUsageSummary"
+          description: Running usage totals of the conversation (features/context-usage.md rule 6).
         createdAt:
           $ref: "#/components/schemas/Timestamp"
         updatedAt:
@@ -24034,6 +24688,8 @@ components:
         - lastReadAt
         - unread
         - active
+        - contextSummaryEnabled
+        - usageSummary
         - createdAt
         - updatedAt
       properties:
@@ -24104,6 +24760,13 @@ components:
           type: boolean
         active:
           type: boolean
+        contextSummaryEnabled:
+          type: boolean
+          description: |
+            Older messages are summarised when the context fills up (features/context-usage.md
+            rule 19); false = the oldest messages are left out instead.
+        usageSummary:
+          $ref: "#/components/schemas/ChatUsageSummary"
         createdAt:
           $ref: "#/components/schemas/Timestamp"
         updatedAt:
@@ -24146,6 +24809,9 @@ components:
             $ref: "#/components/schemas/ToolId"
         features:
           $ref: "#/components/schemas/ChatFeatures"
+        contextSummaryEnabled:
+          type: boolean
+          default: true
     ChatUpdate:
       type: object
       additionalProperties: false
@@ -24195,6 +24861,8 @@ components:
           oneOf:
             - $ref: "#/components/schemas/Timestamp"
             - type: "null"
+        contextSummaryEnabled:
+          type: boolean
     ChatStats:
       type: object
       required:
@@ -24367,6 +25035,7 @@ components:
         - features
         - activeLeafId
         - lastReadAt
+        - usageSummary
         - createdAt
         - updatedAt
       properties:
@@ -24419,6 +25088,11 @@ components:
         lastReadAt:
           oneOf:
             - $ref: "#/components/schemas/Timestamp"
+            - type: "null"
+        usageSummary:
+          description: The conversation's usage when exported (costs as the exporter may see them); ignored on import.
+          oneOf:
+            - $ref: "#/components/schemas/ChatUsageSummary"
             - type: "null"
         createdAt:
           $ref: "#/components/schemas/Timestamp"
@@ -29397,7 +30071,10 @@ components:
             - "null"
           minimum: 256
           maximum: 10000000
-          description: Ollama `num_ctx`. Ignored by other kinds.
+          description: |
+            The model's context window in tokens. Runs fits the context to it and the context
+            meter measures against it (features/context-usage.md rule 14); Ollama also gets it
+            as `num_ctx`.
         keepAlive:
           type:
             - string
@@ -29608,6 +30285,8 @@ components:
         - myAccess
         - arena
         - contextWindowTokens
+        - contextWindow
+        - contextWindowSource
         - maxOutputTokens
         - meta
         - version
@@ -29747,7 +30426,17 @@ components:
           type:
             - integer
             - "null"
-          description: From the upstream list when it reports one.
+          description: From the upstream list (or Ollama `show`) when it reports one.
+        contextWindow:
+          type:
+            - integer
+            - "null"
+          description: |
+            The window runs fits the context to and the context meter measures against
+            (features/context-usage.md rule 14): `params.contextWindow`, else the provider's
+            value, else the server's table of model families; null when unknown.
+        contextWindowSource:
+          $ref: "#/components/schemas/ContextWindowSource"
         maxOutputTokens:
           type:
             - integer
@@ -30196,6 +30885,8 @@ components:
             - firstTokenTimeoutMs
             - idleTimeoutMs
             - listTimeoutMs
+            - tokenizerDownloads
+            - tokenizerBaseUrl
             - order
           properties:
             openaiEnabled:
@@ -30254,6 +30945,14 @@ components:
               minimum: 500
               maximum: 120000
               description: Limit for reading a model list or a check.
+            tokenizerDownloads:
+              type: boolean
+              description: Fetch tokenizer files of known open-weight families on first use (features/context-usage.md rule 15).
+            tokenizerBaseUrl:
+              type: string
+              format: uri
+              maxLength: 500
+              description: Where tokenizer files are fetched from (`<base>/<repo>/resolve/main/tokenizer.json`).
             order:
               type: array
               readOnly: true
@@ -30310,6 +31009,12 @@ components:
           type: integer
           minimum: 500
           maximum: 120000
+        tokenizerDownloads:
+          type: boolean
+        tokenizerBaseUrl:
+          type: string
+          format: uri
+          maxLength: 500
     OpenaiModel:
       type: object
       x-vendor-shape: true
@@ -32306,6 +33011,7 @@ components:
             - code
             - skill
             - waiting_input
+            - context_summary
             - other
         text:
           type: string
@@ -32360,6 +33066,7 @@ components:
         - modelCalls
         - durationMs
         - timeToFirstTokenMs
+        - costMicros
       properties:
         inputTokens:
           type: integer
@@ -32381,6 +33088,15 @@ components:
           type:
             - integer
             - "null"
+        costMicros:
+          type:
+            - integer
+            - "null"
+          description: |
+            Cost of the reply's model calls in micro-units of `telemetry.currency`, priced when
+            each call was recorded. Null when a call had no price, usage tracking is off, or the
+            chat's owner may not see costs (features/context-usage.md rules 5 and 9). Messages
+            stored before costs were tracked may lack the field on import.
     ChatFeatures:
       type: object
       additionalProperties: false
@@ -32784,6 +33500,7 @@ components:
         - $ref: "#/components/schemas/InputRequestedEvent"
         - $ref: "#/components/schemas/InputResolvedEvent"
         - $ref: "#/components/schemas/MessageWarningEvent"
+        - $ref: "#/components/schemas/ContextSummarizedEvent"
         - $ref: "#/components/schemas/MessageCompletedEvent"
         - $ref: "#/components/schemas/FollowUpsReadyEvent"
         - $ref: "#/components/schemas/ChatTitleUpdatedEvent"
@@ -32811,6 +33528,7 @@ components:
           input.requested: "#/components/schemas/InputRequestedEvent"
           input.resolved: "#/components/schemas/InputResolvedEvent"
           message.warning: "#/components/schemas/MessageWarningEvent"
+          context.summarized: "#/components/schemas/ContextSummarizedEvent"
           message.completed: "#/components/schemas/MessageCompletedEvent"
           follow_ups.ready: "#/components/schemas/FollowUpsReadyEvent"
           chat.title_updated: "#/components/schemas/ChatTitleUpdatedEvent"
@@ -33133,6 +33851,39 @@ components:
               type: string
             detail:
               type: string
+    ContextSummarizedEvent:
+      allOf:
+        - $ref: "#/components/schemas/MessageEventBase"
+        - type: object
+          description: |
+            Older messages were folded into a summary while building this reply's context
+            (features/context-usage.md rule 24). Sent after the `context_summary` status step
+            ends, before the reply's first delta.
+          required:
+            - summaryId
+            - coversUpToMessageId
+            - coveredMessages
+            - tokensBefore
+            - tokensAfter
+          properties:
+            type:
+              const: context.summarized
+            summaryId:
+              $ref: "#/components/schemas/Id"
+            coversUpToMessageId:
+              $ref: "#/components/schemas/Id"
+            coveredMessages:
+              type: integer
+              minimum: 1
+              description: Messages on the path the summary stands for.
+            tokensBefore:
+              type: integer
+              minimum: 0
+              description: Tokens of every message the summary covers.
+            tokensAfter:
+              type: integer
+              minimum: 0
+              description: Tokens of the new summary.
     MessageCompletedEvent:
       allOf:
         - $ref: "#/components/schemas/MessageEventBase"
@@ -33207,6 +33958,247 @@ components:
               oneOf:
                 - $ref: "#/components/schemas/Problem"
                 - type: "null"
+    ChatContext:
+      type: object
+      description: The context of the next reply on a path (features/context-usage.md rule 17).
+      required:
+        - chatId
+        - leafId
+        - model
+        - window
+        - windowSource
+        - reserve
+        - budget
+        - tokenizer
+        - exact
+        - parts
+        - used
+        - remaining
+        - percent
+        - historyMessages
+        - summary
+        - summaryEnabled
+        - triggerPercent
+        - nextAction
+      properties:
+        chatId:
+          $ref: "#/components/schemas/Id"
+        leafId:
+          description: The message the next one would follow; null for an empty chat.
+          oneOf:
+            - $ref: "#/components/schemas/Id"
+            - type: "null"
+        model:
+          type: object
+          required:
+            - id
+            - name
+          properties:
+            id:
+              $ref: "#/components/schemas/ModelId"
+            name:
+              type: string
+        window:
+          type:
+            - integer
+            - "null"
+          description: Context window in tokens; null when unknown.
+        windowSource:
+          $ref: "#/components/schemas/ContextWindowSource"
+        reserve:
+          type: integer
+          minimum: 0
+          description: "Tokens kept for the reply: `maxTokens` when set, else min(output limit or 4,096, window ÷ 4)."
+        budget:
+          type:
+            - integer
+            - "null"
+          description: "`window` − `reserve`; null when the window is unknown."
+        tokenizer:
+          type: string
+          description: "`o200k`, `cl100k`, `hf:<name>`, or `estimate` (4 characters per token)."
+        exact:
+          type: boolean
+          description: False when any part was estimated.
+        parts:
+          $ref: "#/components/schemas/ChatContextParts"
+        used:
+          type: integer
+          minimum: 0
+          description: Sum of `parts`.
+        remaining:
+          type:
+            - integer
+            - "null"
+          minimum: 0
+          description: "`budget` − `used`, not below 0."
+        percent:
+          type:
+            - number
+            - "null"
+          minimum: 0
+          description: "`used` ÷ `budget` × 100, one decimal; may exceed 100."
+        historyMessages:
+          type: object
+          description: Messages on the path before the next one.
+          required:
+            - total
+            - covered
+            - sent
+          properties:
+            total:
+              type: integer
+              minimum: 0
+            covered:
+              type: integer
+              minimum: 0
+              description: Stood for by the summary.
+            sent:
+              type: integer
+              minimum: 0
+              description: Counted in `parts.history` (failed and empty replies left out).
+        summary:
+          description: The summary this path uses; null when none.
+          oneOf:
+            - $ref: "#/components/schemas/ChatContextSummaryState"
+            - type: "null"
+        summaryEnabled:
+          type: boolean
+          description: "`runs.contextSummary.enabled` and the chat's `contextSummaryEnabled`."
+        triggerPercent:
+          type: integer
+        nextAction:
+          type: string
+          enum:
+            - none
+            - summarize
+            - drop_oldest
+          description: What the next send (without its draft) would do to fit.
+    ChatContextParts:
+      type: object
+      required:
+        - system
+        - summary
+        - history
+        - attachments
+        - tools
+      properties:
+        system:
+          type: integer
+          minimum: 0
+          description: Model, personal, project and chat system prompts.
+        summary:
+          type: integer
+          minimum: 0
+        history:
+          type: integer
+          minimum: 0
+        attachments:
+          type: integer
+          minimum: 0
+          description: Project and model knowledge (retrieval estimated), older images.
+        tools:
+          type: integer
+          minimum: 0
+          description: Tool definitions and tool-use guidance.
+    ContextWindowSource:
+      type: string
+      enum:
+        - admin
+        - provider
+        - builtin
+        - unknown
+      description: |
+        Where `contextWindow` came from (features/context-usage.md rule 14): `admin` (the
+        model's `params.contextWindow`), `provider` (the connection's model list or Ollama
+        `show`), `builtin` (the server's table of model families), `unknown`.
+    ChatContextSummaryState:
+      type: object
+      required:
+        - id
+        - coversUpToMessageId
+        - coveredMessages
+        - tokensBefore
+        - tokensAfter
+        - tokensSaved
+        - createdAt
+      properties:
+        id:
+          $ref: "#/components/schemas/Id"
+        coversUpToMessageId:
+          $ref: "#/components/schemas/Id"
+        coveredMessages:
+          type: integer
+          minimum: 1
+        tokensBefore:
+          type: integer
+          minimum: 0
+        tokensAfter:
+          type: integer
+          minimum: 0
+        tokensSaved:
+          type: integer
+          description: "`tokensBefore` − `tokensAfter`."
+        createdAt:
+          $ref: "#/components/schemas/Timestamp"
+    ChatContextSummary:
+      type: object
+      description: One stored summary of older messages.
+      required:
+        - id
+        - chatId
+        - coversUpToMessageId
+        - coveredMessages
+        - previousId
+        - text
+        - tokenCount
+        - tokensExact
+        - tokensBefore
+        - modelId
+        - inUse
+        - createdAt
+      properties:
+        id:
+          $ref: "#/components/schemas/Id"
+        chatId:
+          $ref: "#/components/schemas/Id"
+        coversUpToMessageId:
+          $ref: "#/components/schemas/Id"
+        coveredMessages:
+          type: integer
+          minimum: 1
+        previousId:
+          description: The summary this one extended; null when made from scratch.
+          oneOf:
+            - $ref: "#/components/schemas/Id"
+            - type: "null"
+        text:
+          type: string
+        tokenCount:
+          type: integer
+          minimum: 0
+        tokensExact:
+          type: boolean
+        tokensBefore:
+          type: integer
+          minimum: 0
+        modelId:
+          type: string
+        inUse:
+          type: boolean
+          description: The summary a reply on this path would use.
+        createdAt:
+          $ref: "#/components/schemas/Timestamp"
+    ChatContextSummaryList:
+      type: object
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          maxItems: 50
+          items:
+            $ref: "#/components/schemas/ChatContextSummary"
     RunsSettingsFields:
       type: object
       properties:
@@ -33265,6 +34257,45 @@ components:
           minimum: 0
           default: 8000
           description: Attachments up to this size go into the context whole in `auto` mode.
+        contextSummary:
+          $ref: "#/components/schemas/ContextSummarySettings"
+    ContextSummarySettings:
+      type: object
+      additionalProperties: false
+      description: |
+        Automatic summaries of older messages (features/context-usage.md rules 19–26). In a
+        `PATCH` this object is merged field by field.
+      properties:
+        enabled:
+          type: boolean
+          default: true
+        triggerPercent:
+          type: integer
+          minimum: 10
+          maximum: 100
+          default: 80
+          description: Share of the budget (window minus reply reserve) above which a reply summarises.
+        keepRecentTokens:
+          type:
+            - integer
+            - "null"
+          minimum: 0
+          description: Recent history kept word for word. Null = a quarter of the window. At least the last 2 turns are always kept.
+        model:
+          description: Model that writes summaries. Null = the task model (`tasks`), else the reply's model.
+          oneOf:
+            - $ref: "#/components/schemas/ModelId"
+            - type: "null"
+        maxSummaryTokens:
+          type: integer
+          minimum: 100
+          maximum: 8000
+          default: 1500
+        timeoutSeconds:
+          type: integer
+          minimum: 5
+          maximum: 600
+          default: 60
     RunsSettings:
       allOf:
         - $ref: "#/components/schemas/SettingsMeta"
@@ -33281,6 +34312,7 @@ components:
             - checkpointIntervalMs
             - eventBufferTtlSeconds
             - fullTextMaxTokens
+            - contextSummary
     RunsSettingsUpdate:
       allOf:
         - $ref: "#/components/schemas/RunsSettingsFields"
@@ -34646,12 +35678,15 @@ components:
         - transcription
         - web_search
         - tool_call
+        - context_summary
       description: |
         `chat`: a model call that writes a reply (each step of a multi-step run is one
         record). `task`: a background model call (titles, tags, follow-ups, query
-        generation, AI help). `embedding`: one embedding batch. `image`: one image job.
-        `speech`: one text-to-speech call. `transcription`: one speech-to-text call.
-        `web_search`: one search request. `tool_call`: one tool execution.
+        generation, AI help; `toolName` names the task). `embedding`: one embedding batch.
+        `image`: one image job. `speech`: one text-to-speech call. `transcription`: one
+        speech-to-text call. `web_search`: one search request. `tool_call`: one tool
+        execution. `context_summary`: one summary of older messages of a conversation
+        (features/context-usage.md rule 24).
     UsageSource:
       type: string
       enum:
@@ -34922,6 +35957,7 @@ components:
         - connectionId
         - chatId
         - runId
+        - messageId
         - toolName
         - inputTokens
         - outputTokens
@@ -34967,11 +36003,18 @@ components:
           oneOf:
             - $ref: "#/components/schemas/Id"
             - type: "null"
+        messageId:
+          description: The assistant message the work was for (features/context-usage.md rule 1).
+          oneOf:
+            - $ref: "#/components/schemas/Id"
+            - type: "null"
         toolName:
           type:
             - string
             - "null"
-          description: "For `tool_call`: the tool (`web_search`, `<server>.<operation>`)."
+          description: |
+            For `tool_call`: the tool (`web_search`, `<server>.<operation>`). For `task`: the task
+            (`title`, `tags`, `follow_ups`, `queries`, `image_prompt`). For `image`: `generate` or `edit`.
         inputTokens:
           type: integer
           minimum: 0
@@ -35150,6 +36193,264 @@ components:
                 type: integer
               outputTokens:
                 type: integer
+    ChatUsageSummary:
+      type: object
+      description: |
+        Lifetime usage of a conversation, kept on the chat row (features/context-usage.md
+        rules 3–6). Costs in micro-units of `currency`; `costMicros` and `currency` are null and
+        `costComplete` is false when the caller may not see costs.
+      required:
+        - inputTokens
+        - outputTokens
+        - reasoningTokens
+        - cachedInputTokens
+        - totalTokens
+        - modelCalls
+        - costMicros
+        - costComplete
+        - currency
+      properties:
+        inputTokens:
+          type: integer
+          minimum: 0
+        outputTokens:
+          type: integer
+          minimum: 0
+        reasoningTokens:
+          type: integer
+          minimum: 0
+          description: Part of `outputTokens`.
+        cachedInputTokens:
+          type: integer
+          minimum: 0
+          description: Part of `inputTokens`.
+        totalTokens:
+          type: integer
+          minimum: 0
+          description: Input + output.
+        modelCalls:
+          type: integer
+          minimum: 0
+        costMicros:
+          type:
+            - integer
+            - "null"
+          description: Sum of the priced records; null when none was priced or costs are hidden.
+        costComplete:
+          type: boolean
+          description: False when a record with a model had no price (or costs are hidden).
+        currency:
+          type:
+            - string
+            - "null"
+          examples:
+            - USD
+    ChatUsageTotals:
+      type: object
+      required:
+        - records
+        - modelCalls
+        - toolCalls
+        - inputTokens
+        - outputTokens
+        - reasoningTokens
+        - cachedInputTokens
+        - units
+        - costMicros
+        - costComplete
+      properties:
+        records:
+          type: integer
+          minimum: 0
+        modelCalls:
+          type: integer
+          minimum: 0
+          description: Records of every kind but `tool_call` and `web_search`.
+        toolCalls:
+          type: integer
+          minimum: 0
+        inputTokens:
+          type: integer
+          minimum: 0
+        outputTokens:
+          type: integer
+          minimum: 0
+        reasoningTokens:
+          type: integer
+          minimum: 0
+        cachedInputTokens:
+          type: integer
+          minimum: 0
+        units:
+          type: integer
+          minimum: 0
+        costMicros:
+          type:
+            - integer
+            - "null"
+        costComplete:
+          type: boolean
+    ChatUsage:
+      type: object
+      required:
+        - chatId
+        - currency
+        - costsVisible
+        - totals
+        - byModel
+        - byKind
+        - byMessage
+        - daily
+        - firstAt
+        - lastAt
+      properties:
+        chatId:
+          $ref: "#/components/schemas/Id"
+        currency:
+          type:
+            - string
+            - "null"
+          description: "`telemetry.currency`; null when costs are hidden."
+        costsVisible:
+          type: boolean
+        totals:
+          $ref: "#/components/schemas/ChatUsageTotals"
+        byModel:
+          type: array
+          maxItems: 200
+          description: Most expensive first, then most tokens.
+          items:
+            allOf:
+              - $ref: "#/components/schemas/ChatUsageTotals"
+              - type: object
+                required:
+                  - modelId
+                  - modelName
+                properties:
+                  modelId:
+                    type:
+                      - string
+                      - "null"
+                    description: Null for records without a model (tool calls).
+                  modelName:
+                    type:
+                      - string
+                      - "null"
+                    description: The model's current name for the caller; null when unknown.
+        byKind:
+          type: array
+          maxItems: 20
+          items:
+            allOf:
+              - $ref: "#/components/schemas/ChatUsageTotals"
+              - type: object
+                required:
+                  - kind
+                properties:
+                  kind:
+                    $ref: "#/components/schemas/UsageKind"
+        byMessage:
+          type: array
+          maxItems: 20000
+          description: |
+            One entry per assistant message with records, oldest record first, and one with
+            `messageId: null` (last) for work of the whole chat (titles and tags on request,
+            refreshed summaries, read-aloud without a message).
+          items:
+            allOf:
+              - $ref: "#/components/schemas/ChatUsageTotals"
+              - type: object
+                required:
+                  - messageId
+                properties:
+                  messageId:
+                    oneOf:
+                      - $ref: "#/components/schemas/Id"
+                      - type: "null"
+        daily:
+          type: array
+          maxItems: 400
+          description: One entry per UTC day with records, oldest first (the latest 400 days).
+          items:
+            allOf:
+              - $ref: "#/components/schemas/ChatUsageTotals"
+              - type: object
+                required:
+                  - day
+                properties:
+                  day:
+                    type: string
+                    format: date
+        firstAt:
+          description: Oldest retained record; null when there are none.
+          oneOf:
+            - $ref: "#/components/schemas/Timestamp"
+            - type: "null"
+        lastAt:
+          oneOf:
+            - $ref: "#/components/schemas/Timestamp"
+            - type: "null"
+    ChatUsageReportRow:
+      type: object
+      required:
+        - chatId
+        - title
+        - chatDeleted
+        - user
+        - models
+        - totals
+        - firstAt
+        - lastAt
+      properties:
+        chatId:
+          $ref: "#/components/schemas/Id"
+        title:
+          type:
+            - string
+            - "null"
+          description: Current title; null when untitled, deleted, or (admin report) while admin chat access is off.
+        chatDeleted:
+          type: boolean
+        user:
+          description: The chat's owner (for deleted chats, the user of the records); null when deleted.
+          oneOf:
+            - $ref: "#/components/schemas/UserRef"
+            - type: "null"
+        models:
+          type: array
+          maxItems: 10
+          description: Models used in the range, most used first.
+          items:
+            type: string
+        totals:
+          $ref: "#/components/schemas/ChatUsageTotals"
+        firstAt:
+          $ref: "#/components/schemas/Timestamp"
+        lastAt:
+          $ref: "#/components/schemas/Timestamp"
+    ChatUsageReportPage:
+      type: object
+      required:
+        - from
+        - to
+        - currency
+        - items
+        - nextCursor
+      properties:
+        from:
+          $ref: "#/components/schemas/Timestamp"
+        to:
+          $ref: "#/components/schemas/Timestamp"
+        currency:
+          type:
+            - string
+            - "null"
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ChatUsageReportRow"
+        nextCursor:
+          $ref: "#/components/schemas/NextCursor"
     TelemetryPrice:
       type: object
       additionalProperties: false

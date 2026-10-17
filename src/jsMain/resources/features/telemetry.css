@@ -121,3 +121,37 @@
   .telemetry-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .telemetry-tile-value { font-size: 18px; }
 }
+
+/* the chat's usage in the top bar */
+.telemetry-chip {
+  display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 46vw; height: 30px; padding: 0 10px;
+  border: 1px solid var(--line); border-radius: var(--radius-pill); background: transparent; color: var(--muted);
+  font: inherit; font-size: var(--fs-xs); font-variant-numeric: tabular-nums; cursor: pointer; white-space: nowrap;
+}
+.telemetry-chip:hover { background: var(--hover); color: var(--ink-2); border-color: var(--line-2); }
+.telemetry-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.telemetry-chip .ui-icon { flex: none; color: var(--faint); }
+.telemetry-chip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 520px) { .telemetry-chip .ui-icon { display: none; } .telemetry-chip { padding: 0 8px; max-width: 34vw; } }
+
+/* a conversation's usage (panel, admin read) */
+.telemetry-conv { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); min-width: 0; }
+.telemetry-conv-section { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-2); min-width: 0; }
+.telemetry-conv-note { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.telemetry-conv-note .ui-notice { flex: 1 1 240px; min-width: 0; }
+.telemetry-conv-table .telemetry-link { text-align: left; }
+.telemetry-conv-models { color: var(--muted); overflow-wrap: anywhere; min-width: 100px; }
+.telemetry-when { color: var(--muted); white-space: nowrap; }
+.telemetry-thread { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-2); }
+.telemetry-thread-msg { display: grid; gap: 2px; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); min-width: 0; }
+.telemetry-thread-msg--user { background: var(--bubble); }
+.telemetry-thread-role { font-size: var(--fs-xs); color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+.telemetry-thread-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--fs-sm); }
+.telemetry-link {
+  border: 0; background: none; padding: 1px 2px; margin: -1px -2px; border-radius: var(--radius-sm); color: var(--accent);
+  font: inherit; text-align: left; cursor: pointer; overflow-wrap: anywhere;
+}
+.telemetry-link:hover { text-decoration: underline; }
+.telemetry-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.telemetry-conv-owner { white-space: nowrap; }
+.telemetry-conv-mine { margin-top: var(--sp-5); }

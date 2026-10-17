@@ -30,6 +30,7 @@ import atrium.core.session.ModelCatalog
 import atrium.core.state.AppScope
 import atrium.core.state.Store
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** Thread data the seam's [ConversationState] has no field for. */
@@ -48,6 +49,9 @@ data class ThreadExtras(
     val deleted: Boolean = false,
     /** A send the server refused: the page puts its text back in the composer (then clears this). */
     val restore: Draft? = null,
+    /** A message to bring into view (`/c/<id>?message=<messageId>`), and a counter that changes with each request. */
+    val reveal: String? = null,
+    val revealSeq: Int = 0,
 )
 
 /**
@@ -91,6 +95,11 @@ class ThreadStore : ConversationStore {
             if (data.chatId == state.value.chatId && !state.value.writing) reload()
         }
         Realtime.on(RealtimeEvents.ChatUpdated) { data, _ -> if (data.chatId == state.value.chatId) refreshChat() }
+        // The running totals of the open chat (features/context-usage.md rule 10): the top bar's usage chip reads them.
+        Realtime.on(RealtimeEvents.ChatUsageUpdated) { data, _ ->
+            val summary = data.usageSummary ?: return@on
+            state.update { st -> if (st.chat?.id == data.chatId) st.copy(chat = st.chat.copy(usageSummary = summary)) else st }
+        }
         Realtime.on(RealtimeEvents.ChatDeleted) { data, _ ->
             if (data.chatId == state.value.chatId) extras.update { it.copy(deleted = true) }
         }
@@ -105,6 +114,7 @@ class ThreadStore : ConversationStore {
             }
         }
         browser.document.addEventListener("visibilitychange", { markRead() })
+        ContextStore.start(this)
     }
 
     // ---- opening -------------------------------------------------------------------------------------------------
@@ -153,6 +163,7 @@ class ThreadStore : ConversationStore {
         pendingStreams.clear()
         state.set(next)
         extras.set(ThreadExtras())
+        SummaryDialogOpen.set(false)
     }
 
     /** Follow `chat:<id>`: run events of other tabs and devices (same `seq` as SSE). */
@@ -570,6 +581,46 @@ class ThreadStore : ConversationStore {
                 if (state.value.chatId == chatId) load(chatId, through = null)
             } catch (e: ApiProblem) {
                 extras.update { it.copy(problem = e) }
+            }
+        }
+    }
+
+    /**
+     * Bring [messageId] into view (the usage panel's "by message" list links to `?message=<id>`): load older pages of
+     * the branch until it is there, or, for a message of another branch, show that branch.
+     */
+    fun reveal(messageId: String) {
+        val gen = generation
+        AppScope.launch {
+            var switched = false
+            repeat(60) {
+                if (gen != generation) return@launch
+                val s = state.value
+                when {
+                    s.messages.any { it.id == messageId } -> {
+                        extras.update { it.copy(reveal = messageId, revealSeq = it.revealSeq + 1) }
+                        return@launch
+                    }
+
+                    s.loading || s.writing || loadJob?.isActive == true || extras.value.loadingEarlier -> {
+                        delay(100)
+                    }
+
+                    s.earlierCount > 0 -> {
+                        loadEarlier()
+                        delay(50)
+                    }
+
+                    !switched -> {
+                        switched = true
+                        switchBranch(messageId)
+                        delay(50)
+                    }
+
+                    else -> {
+                        return@launch
+                    }
+                }
             }
         }
     }

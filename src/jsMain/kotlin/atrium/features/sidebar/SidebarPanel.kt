@@ -886,8 +886,19 @@ private val SearchResults =
             asDynamic()["data-testid"] = "sidebar-results"
             heading(IconName.Search, t("sidebar.results", "Results"), "sidebar-h-results") {
                 if (r.loading) Spinner { small = true }
+                if (!r.results.isNullOrEmpty()) {
+                    button {
+                        type = "button".unsafeCast<web.html.ButtonType>()
+                        className = cx("sidebar-sort-cost")
+                        ariaPressed = atrium.core.ui.ariaPressed(r.byCost)
+                        asDynamic()["data-testid"] = "sidebar-results-by-cost"
+                        title = t("sidebar.by-cost-hint", "Most expensive first (then most tokens)")
+                        onClick = { SidebarSearch.setByCost(!r.byCost) }
+                        +t("sidebar.by-cost", "By cost")
+                    }
+                }
             }
-            val results = r.results
+            val results = r.results?.let { if (r.byCost) SidebarLogic.byCost(it) else it }
             when {
                 r.tooShort -> {
                     p {

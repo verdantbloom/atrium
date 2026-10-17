@@ -76,6 +76,18 @@ val ChatPage =
             val id = now.chatId
             if (id != null && routeId != id && !now.temporary && !now.loading) Nav.go("/c/$id", replace = true)
         }
+        // `?message=<id>` (the usage panel's "by message" list): bring that message into view, then drop the parameter.
+        val revealId = props.location.query("message")
+        useEffect(revealId, state.chat?.id, state.loading) {
+            val id = revealId ?: return@useEffect
+            if (routeId == null || store.state.value.chat
+                    ?.id != routeId || store.state.value.loading
+            ) {
+                return@useEffect
+            }
+            store.reveal(id)
+            Nav.go("/c/$routeId", replace = true)
+        }
         // The composer starts with the switches and tools last used in the chat.
         useEffect(state.chat?.id) {
             val chat = store.state.value.chat ?: return@useEffect
@@ -406,6 +418,19 @@ private val Thread =
             setAtBottom(true)
             toBottom(false)
         }
+        // A message asked for by `?message=`: scroll it into view and mark it for a moment.
+        useEffect(extras.revealSeq) {
+            val id = extras.reveal ?: return@useEffect
+            val e = el() ?: return@useEffect
+            val target = e.querySelector("[data-message-id=\"$id\"]") ?: return@useEffect
+            unpin()
+            val opts: dynamic = js("({})")
+            opts.block = "center"
+            target.scrollIntoView(opts)
+            target.classList.add("chat-thread-msg--found")
+            kotlinx.coroutines.delay(2400)
+            target.classList.remove("chat-thread-msg--found")
+        }
         // Keep the reader's place when earlier messages are added above.
         useLayoutEffect(messages.firstOrNull()?.id) {
             val r = restore.current ?: return@useLayoutEffect
@@ -434,7 +459,13 @@ private val Thread =
                 }.groupBy({ it.key }, { it.value })
                 .mapValues { it.value.flatten() }
 
+        val contextState = useStore(ContextStore)
+        val mark = summaryMark(state, contextState, busy)
+        val currency = state.chat?.usageSummary?.currency
+        val summariesOn = state.chat?.contextSummaryEnabled ?: true
+
         DeleteDialog()
+        SummaryDialogHost()
         div {
             className = cx("chat-layout", "chat-thread")
             div {
@@ -508,6 +539,14 @@ private val Thread =
                                     inputs.filter { r -> r.messageId == m.id || compare.any { it.id == r.messageId } }.ifEmpty { NO_INPUTS }
                                 this.warnings = (warnings[m.id] ?: NO_WARNINGS)
                                 this.compare = compare.ifEmpty { NO_MESSAGES }
+                                this.currency = currency
+                                this.summariesOn = summariesOn
+                            }
+                            if (mark != null && mark.coversUpTo == m.id && m !== last) {
+                                SummaryDivider {
+                                    key = react.Key("summary-${m.id}")
+                                    this.mark = mark
+                                }
                             }
                         }
                         if (last?.role == MessageRole.User && busy && !state.runs.values.any { r -> r.userMessage?.id == last.id }) {

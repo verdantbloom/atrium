@@ -215,6 +215,10 @@ val MyUsageTab =
                                 }
                             }
                         }
+                        div {
+                            className = cx("telemetry-conv-section", "telemetry-conv-mine")
+                            MyConversations { this.days = days }
+                        }
                     }
                 }
             }

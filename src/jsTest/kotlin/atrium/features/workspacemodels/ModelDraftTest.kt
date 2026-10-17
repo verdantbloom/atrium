@@ -42,7 +42,7 @@ internal val RECORDED_MODEL =
      "access":{"everyone":"read","grants":[
        {"principalType":"group","principalId":"g1","level":"write","principal":{"id":"g1","name":"Reviewers","memberCount":3}},
        {"principalType":"user","principalId":"u2","level":"read","principal":{"id":"u2","name":"Uma","email":"uma@atrium.test"}}]},
-     "accessInherited":false,"myAccess":"owner","arena":null,"contextWindowTokens":null,"maxOutputTokens":null,"meta":{},
+     "accessInherited":false,"contextWindow":null,"contextWindowSource":"unknown","myAccess":"owner","arena":null,"contextWindowTokens":null,"maxOutputTokens":null,"meta":{},
      "version":4,"createdAt":"2026-10-14T07:44:04.834Z","updatedAt":"2026-10-14T07:44:04.834Z"}
     """.trimIndent()
 

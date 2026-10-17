@@ -7,7 +7,9 @@ import atrium.app.Shortcut
 import atrium.app.SidebarEntry
 import atrium.app.SidebarSection
 import atrium.app.TopBarItem
+import atrium.core.conversation.ComposerSlot
 import atrium.core.conversation.ConversationStore
+import atrium.core.conversation.DraftExtension
 import atrium.core.nav.Nav
 import atrium.core.server.ApiProblem
 import atrium.core.server.Me
@@ -67,6 +69,8 @@ object ChatThreadFeature : Feature {
         listOf(
             TopBarItem("chat-thread.temporary", TemporaryToggle, showOn = { it.path == "/" }, order = 10),
         )
+
+    override val draftExtensions = listOf(DraftExtension("chat-thread.context", ComposerSlot.Trailing, ContextMeter, order = 5))
 
     override val conversationStore: (() -> ConversationStore) = { ThreadStore.instance }
 

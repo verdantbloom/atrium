@@ -15,6 +15,8 @@ data class SearchState(
     val cursor: String? = null,
     val loading: Boolean = false,
     val error: String? = null,
+    /** Show the results most expensive first (else in the sidebar's sort). */
+    val byCost: Boolean = false,
 ) {
     val hasMore: Boolean get() = cursor != null
 
@@ -34,7 +36,7 @@ object SidebarSearch : Store<SearchState>(SearchState()) {
         job?.cancel()
         val q = query.trim()
         if (!SidebarLogic.searchable(q)) {
-            set(SearchState(query = query))
+            set(SearchState(query = query, byCost = value.byCost))
             return
         }
         update { it.copy(query = query, loading = true, error = null) }
@@ -77,4 +79,6 @@ object SidebarSearch : Store<SearchState>(SearchState()) {
         job?.cancel()
         set(SearchState())
     }
+
+    fun setByCost(on: Boolean) = update { it.copy(byCost = on) }
 }

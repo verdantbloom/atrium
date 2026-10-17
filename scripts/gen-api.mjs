@@ -470,6 +470,8 @@ function paramDecls(o) {
       Range: { name: 'range', type: 'String?', def: 'null' },
       'If-Range': { name: 'ifRange', type: 'String?', def: 'null' },
       'Last-Event-ID': { name: 'lastEventId', type: 'Int?', def: 'null' },
+      'Atrium-Chat-Id': { name: 'usageChatId', type: 'String?', def: 'null' },
+      'Atrium-Message-Id': { name: 'usageMessageId', type: 'String?', def: 'null' },
     }[h.name];
     if (!map) throw new Error(`unknown header ${h.name} in ${o.op.operationId}`);
     decl.push({ kind: 'header', json: h.name, ...map, required: false });

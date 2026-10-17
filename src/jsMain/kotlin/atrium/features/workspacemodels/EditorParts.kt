@@ -2,6 +2,8 @@ package atrium.features.workspacemodels
 
 import atrium.core.i18n.t
 import atrium.core.server.Model
+import atrium.core.session.ModelCatalog
+import atrium.core.state.useStore
 import atrium.core.ui.Button
 import atrium.core.ui.ButtonSize
 import atrium.core.ui.ButtonVariant
@@ -424,6 +426,8 @@ val ParamsFields =
         val d = props.draft
         val change = props.onChange
         val off = props.disabled
+        useStore(ModelCatalog)
+        val windowHint = contextWindowHint(ModelCatalog.byId(d.id.ifBlank { null }), ModelCatalog.byId(d.baseModelId.ifBlank { null }))
         div {
             className = cx("workspace-models-params")
             for (p in PARAMS) {
@@ -447,7 +451,7 @@ val ParamsFields =
                         label = p.label
                         inputId = "workspace-models-param-${p.key}"
                         value = d.params[p.key].orEmpty()
-                        hint = p.hint
+                        hint = if (p.key == "contextWindow") windowHint else p.hint
                         error = props.errors["params.${p.key}"]
                         disabled = off
                         autoComplete = "off"

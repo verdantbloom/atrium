@@ -27,13 +27,14 @@ class SidebarStoreTest {
         val p = "c$i" in pinned
         return """{"id":"c$i","title":"Chat $i","pinned":$p,"archived":false,"archivedAt":null,"projectId":null,"tags":[],
             "messageCount":2,"lastMessageAt":"${iso(updated)}","lastReadAt":"${iso(updated)}","unread":false,"active":false,
-            "createdAt":"${iso(updated - 10)}","updatedAt":"${iso(updated)}","snippet":null}"""
+            "createdAt":"${iso(updated - 10)}","updatedAt":"${iso(updated)}","snippet":null,
+            "usageSummary":{"inputTokens":0,"outputTokens":0,"reasoningTokens":0,"cachedInputTokens":0,"totalTokens":0,"modelCalls":0,"costMicros":null,"costComplete":true,"currency":"USD"}}"""
     }
 
     private fun chat(i: Int): String =
         row(i).removeSuffix("}") +
             ""","owner":{"id":"u1","name":"Ann","avatarUrl":null},"models":["mock"],"systemPrompt":null,"params":{},
-            "toolIds":[],"features":null,"activeLeafId":null}"""
+            "toolIds":[],"features":null,"activeLeafId":null,"contextSummaryEnabled":true}"""
 
     private fun answer(
         url: String,
