@@ -128,6 +128,7 @@ try {
       await s.idle(300);
     };
     await open();
+    await sleep(400);
     await axe(s, 'usage-panel-shot');
     await shots(s, USAGE_SHOTS, 'usage-panel', { prepare: open });
     await page.keyboard.press('Escape');

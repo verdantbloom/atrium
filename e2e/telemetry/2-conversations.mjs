@@ -1,7 +1,7 @@
 // telemetry e2e (2): conversation reports (features/context-usage.md rules 8, 11, 12). Admin › Usage › Conversations
 // lists the most expensive conversations first, filters by person, group and model, and opens one through the audited
 // admin read (CTX-6, CTX-9); Settings › My usage › Conversations lists only the caller's (CTX-10).
-import { axe, finish, launch, noSidewaysScroll, seeder, signIn, signOut, waitFor, waitPath } from '../lib.mjs';
+import { axe, finish, launch, noSidewaysScroll, seeder, signIn, signOut, sleep, waitFor, waitPath } from '../lib.mjs';
 import { USAGE_FAILS, cost, exact, panelRows, settled } from '../chat-thread/lib/usage.mjs';
 import { choose } from './helpers.js';
 
@@ -112,6 +112,7 @@ try {
     await page.waitForSelector('[data-testid="admin-chat-thread"]', { visible: true });
     const text = await page.$eval('[data-testid="admin-chat-thread"]', (e) => e.innerText);
     if (!text.includes('When does the first ferry leave?')) throw new Error(`thread: ${text.slice(0, 200)}`);
+    await sleep(400); // the sheet fades in: measure contrast once it is opaque
     await axe(s, 'admin-chat-usage');
     await page.keyboard.press('Escape');
   });

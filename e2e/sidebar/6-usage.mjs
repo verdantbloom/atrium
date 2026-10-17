@@ -1,7 +1,7 @@
 // sidebar e2e (6): a chat's usage in the sidebar (features/context-usage.md rule 6): its cost (or tokens) on hover,
 // from the list's `usageSummary`; search results sorted by cost; a chat's settings with the switch for automatic
 // summaries (rule 19).
-import { axe, finish, launch, seeder, signIn, waitFor } from '../lib.mjs';
+import { axe, finish, launch, seeder, signIn, sleep, waitFor } from '../lib.mjs';
 import { USAGE_FAILS, cost, count, settled } from '../chat-thread/lib/usage.mjs';
 import { PANEL, helpers } from './shared.js';
 
@@ -69,6 +69,7 @@ try {
     await page.waitForSelector('[data-testid="chat-settings-summaries"] [role="switch"]', { visible: true });
     const sw = '[data-testid="chat-settings-summaries"] [role="switch"]';
     if ((await page.$eval(sw, (b) => b.getAttribute('aria-checked'))) !== 'true') throw new Error('summaries are off on a new chat');
+    await sleep(400); // the dialog fades in: measure contrast once it is opaque
     await axe(s, 'chat-settings');
     await page.$eval(sw, (b) => b.click());
     await waitFor(async () => (await seed.call('GET', `/api/v1/chats/${short.id}`)).contextSummaryEnabled === false, { what: 'off stored' });

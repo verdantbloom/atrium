@@ -1,7 +1,7 @@
 // Context windows (features/context-usage.md rule 14, CTX-12): the admin's model settings and the workspace model
 // editor show the window in use and where it comes from; an override is stored as `params.contextWindow` and the
 // model then reports it with the source `admin`.
-import { axe, finish, launch, seeder, signIn, waitFor } from '../lib.mjs';
+import { axe, finish, launch, seeder, signIn, sleep, waitFor } from '../lib.mjs';
 import { USAGE_FAILS } from '../chat-thread/lib/usage.mjs';
 import { choose, fill, openEditor, save } from './helpers.js';
 
@@ -38,6 +38,7 @@ try {
     await page.$eval(`[data-testid="${P}-model-row"][data-model-id="mock"] [data-testid="${P}-model-edit"]`, (b) => b.click());
     await page.waitForSelector(`[data-testid="${P}-model-dialog"]`, { visible: true });
     await waitHint(`${P}-model-contextWindow`, /^Now 32,768 tokens, set here\./);
+    await sleep(400); // the dialog fades in: measure contrast once it is opaque
     await axe(s, 'model-dialog-window');
     await page.keyboard.press('Escape');
   });

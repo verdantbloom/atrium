@@ -2,7 +2,7 @@
 // show the server's numbers (CTX-3, CTX-7) and follow `chat.usage.updated` (CTX-8); costs appear once a price is set
 // (CTX-4), are "~" while some calls had none, and stay hidden from people while `showCostToUsers` is off (CTX-5); a
 // reply's footer details show its tokens and cost (rule 9); the panel's replies open the message in the thread.
-import { axe, finish, launch, noSidewaysScroll, seeder, signIn, signOut, waitFor, waitPath } from '../lib.mjs';
+import { axe, finish, launch, noSidewaysScroll, seeder, signIn, signOut, sleep, waitFor, waitPath } from '../lib.mjs';
 import { chatIdOf, sel, send, waitReplies } from './lib/thread.mjs';
 import { USAGE_FAILS, chip, chipMatches, chipSel, chipText, cost, exact, panelRows } from './lib/usage.mjs';
 
@@ -66,6 +66,7 @@ try {
     const byMessage = await panelRows(page, 'conv-by-message');
     if (byMessage.length !== usage.byMessage.length || !byMessage[0].name.startsWith('Reply to “How should I plan')) throw new Error(`by reply: ${JSON.stringify(byMessage)}`);
     await page.waitForSelector('[data-testid="conv-daily-chart"]', { visible: true });
+    await sleep(400); // the sheet fades in: measure contrast once it is opaque
     await axe(s, 'usage-panel');
     await noSidewaysScroll(s, 'usage-panel', [320, 390, 1440]);
   });

@@ -58,6 +58,7 @@ try {
     if (p.draft !== 104 || p['draft-attachments'] !== 800 || p.reserve !== 1000) throw new Error(`breakdown: ${JSON.stringify(p)}`);
     const exactNote = await page.$eval('[data-testid="context-exact"]', (e) => e.textContent);
     if (!/Estimated/.test(exactNote)) throw new Error(`exactness: ${exactNote}`);
+    await sleep(300);
     await axe(s, 'context-meter');
     await closeAnything();
     // Clear the draft (and its attachment).
