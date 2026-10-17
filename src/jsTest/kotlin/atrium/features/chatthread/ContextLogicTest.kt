@@ -140,6 +140,11 @@ class ContextLogicTest {
         assertEquals(SummaryMark(event.coversUpToMessageId, 8, 1033), summaryMark(live, ContextState(), writing = true))
         // Another chat's measure is not this one's.
         assertNull(summaryMark(ConversationState(chatId = "other"), ctxState, writing = false))
+        // A measure of the leaf on screen wins: after "Clear" it has no summary, whatever the run made earlier.
+        val leaf = RunReducer.placeholder(context.leafId!!, context.chatId, null, "mock")
+        val cleared = ContextState(context = context.copy(summary = null))
+        assertNull(summaryMark(live.copy(messages = listOf(leaf)), cleared, writing = false))
+        assertEquals(SummaryMark(event.coversUpToMessageId, 8, 1033), summaryMark(live.copy(messages = listOf(leaf)), cleared, writing = true))
     }
 
     @Test

@@ -111,14 +111,14 @@ object ContextStore : Store<ContextState>(ContextState()) {
             }
     }
 
-    /** Load the path's summaries (for the summary dialog). */
+    /** Load the summaries of the path in view (for the summary dialog). */
     fun loadSummaries() {
-        val key = value.key ?: return
+        val key = last ?: return
         update { it.copy(summariesLoading = true) }
         AppScope.launch {
             try {
                 val list = Server.runs.listChatContextSummaries(key.chatId, leafId = key.leafId).items
-                if (last == key) update { it.copy(summaries = list, summariesLoading = false) }
+                update { if (last == key) it.copy(summaries = list, summariesLoading = false) else it.copy(summariesLoading = false) }
             } catch (e: ApiProblem) {
                 update { it.copy(summariesLoading = false, problem = e) }
             }
@@ -127,7 +127,7 @@ object ContextStore : Store<ContextState>(ContextState()) {
 
     /** Summarise the path again from scratch (`POST …/context/summary/refresh`). */
     fun refreshSummary(onDone: (ApiProblem?) -> Unit) {
-        val key = value.key ?: return
+        val key = last ?: return
         update { it.copy(working = true) }
         AppScope.launch {
             try {
@@ -145,7 +145,7 @@ object ContextStore : Store<ContextState>(ContextState()) {
 
     /** Delete every summary of the chat (`DELETE …/context/summary`); the next reply measures and may summarise anew. */
     fun clearSummaries(onDone: (ApiProblem?) -> Unit) {
-        val key = value.key ?: return
+        val key = last ?: return
         update { it.copy(working = true) }
         AppScope.launch {
             try {

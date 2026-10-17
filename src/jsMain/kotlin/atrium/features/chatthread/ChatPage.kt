@@ -465,6 +465,7 @@ private val Thread =
         val summariesOn = state.chat?.contextSummaryEnabled ?: true
 
         DeleteDialog()
+        SummaryDialogHost()
         div {
             className = cx("chat-layout", "chat-thread")
             div {

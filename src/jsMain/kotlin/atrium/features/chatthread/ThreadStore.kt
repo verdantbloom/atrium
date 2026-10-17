@@ -163,6 +163,7 @@ class ThreadStore : ConversationStore {
         pendingStreams.clear()
         state.set(next)
         extras.set(ThreadExtras())
+        SummaryDialogOpen.set(false)
     }
 
     /** Follow `chat:<id>`: run events of other tabs and devices (same `seq` as SSE). */

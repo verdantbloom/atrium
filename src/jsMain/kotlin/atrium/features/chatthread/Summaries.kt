@@ -5,6 +5,7 @@ import atrium.core.format.Format
 import atrium.core.i18n.t
 import atrium.core.server.ApiProblem
 import atrium.core.session.ModelCatalog
+import atrium.core.state.Store
 import atrium.core.state.useStore
 import atrium.core.ui.Button
 import atrium.core.ui.ButtonSize
@@ -19,7 +20,6 @@ import atrium.core.ui.Skeleton
 import atrium.core.ui.ToastKind
 import atrium.core.ui.Toggle
 import atrium.core.ui.cx
-import atrium.core.ui.role
 import atrium.core.ui.toast
 import atrium.core.ui.toastError
 import react.FC
@@ -42,8 +42,8 @@ data class SummaryMark(
 )
 
 /**
- * The summary the open path uses: from the run that just made one (`context.summarized`) while a reply is written,
- * else from the last measure of the path (`ChatContext.summary`).
+ * The summary the open path uses: the last measure of the path (`ChatContext.summary`) once it is for the leaf on
+ * screen; until then (a reply being written, or just finished) the one its run just made (`context.summarized`).
  */
 fun summaryMark(
     state: ConversationState,
@@ -55,29 +55,37 @@ fun summaryMark(
             .flatMap { it.summaries.values }
             .lastOrNull()
             ?.let { SummaryMark(it.coversUpToMessageId, it.coveredMessages, it.tokensBefore - it.tokensAfter) }
-    val measured =
-        context.context
-            ?.takeIf { it.chatId == state.chatId }
-            ?.summary
-            ?.let { SummaryMark(it.coversUpToMessageId, it.coveredMessages, it.tokensSaved) }
-    return if (writing) live ?: measured else measured ?: live
+    val ctx = context.context?.takeIf { it.chatId == state.chatId } ?: return live
+    val measured = ctx.summary?.let { SummaryMark(it.coversUpToMessageId, it.coveredMessages, it.tokensSaved) }
+    val current = !writing && ctx.leafId != null && ctx.leafId == state.leafId
+    return if (current) measured else live ?: measured
 }
 
 external interface SummaryDividerProps : Props {
     var mark: SummaryMark
 }
 
+/** Whether the summary dialog is open (one per page: the divider it is opened from moves when the summary changes). */
+object SummaryDialogOpen : Store<Boolean>(false)
+
+/** The summary dialog of the page, while [SummaryDialogOpen]. */
+val SummaryDialogHost =
+    FC<Props>("ChatThreadSummaryDialogHost") {
+        val open = useStore(SummaryDialogOpen)
+        if (open) SummaryDialog { onClose = { SummaryDialogOpen.set(false) } }
+    }
+
 /** A quiet line in the thread: "Earlier messages summarised · saved 38k tokens · View". */
 val SummaryDivider =
     FC<SummaryDividerProps>("ChatThreadSummaryDivider") { props ->
-        val (open, setOpen) = useState(false)
         div {
             className = cx("chat-thread-summary")
-            role = role("separator")
-            ariaLabel = t("chat-thread.summary.mark", "Earlier messages summarised")
             asDynamic()["data-testid"] = "summary-divider"
             asDynamic()["data-covers"] = props.mark.coversUpTo
-            span { className = cx("chat-thread-summary-line") }
+            span {
+                className = cx("chat-thread-summary-line")
+                ariaHidden = true
+            }
             span {
                 className = cx("chat-thread-summary-text")
                 Icon {
@@ -97,13 +105,15 @@ val SummaryDivider =
                     className = cx("chat-thread-summary-view")
                     asDynamic()["data-testid"] = "summary-view"
                     ariaLabel = t("chat-thread.summary.view-label", "View the summary of earlier messages")
-                    onClick = { setOpen(true) }
+                    onClick = { SummaryDialogOpen.set(true) }
                     +t("chat-thread.summary.view", "View")
                 }
             }
-            span { className = cx("chat-thread-summary-line") }
+            span {
+                className = cx("chat-thread-summary-line")
+                ariaHidden = true
+            }
         }
-        if (open) SummaryDialog { onClose = { setOpen(false) } }
     }
 
 external interface SummaryDialogProps : Props {
@@ -119,7 +129,8 @@ val SummaryDialog =
         val (clearing, setClearing) = useState(false)
         val (problem, setProblem) = useState<ApiProblem?>(null)
         val (saving, setSaving) = useState(false)
-        useEffect(Unit) { ContextStore.loadSummaries() }
+        // The path in view (a reply finished meanwhile, a branch switched): its summaries.
+        useEffect(ctx.key) { ContextStore.loadSummaries() }
         val list = ctx.summaries
         val current = list?.firstOrNull { it.inUse } ?: list?.firstOrNull()
         val summariesOn = thread.chat?.contextSummaryEnabled ?: true

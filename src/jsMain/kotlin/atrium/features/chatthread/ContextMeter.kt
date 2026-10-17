@@ -80,20 +80,12 @@ val ContextMeter =
             } else {
                 "${ContextLogic.compact(m.total)} / ${ContextLogic.compact(m.window)}"
             }
+        // The accessible name starts with the visible text (WCAG 2.5.3).
         val spoken =
-            when {
-                m.window == null -> {
-                    t("chat-thread.ctx.label-unknown", "Context: {used} tokens, the model's window is unknown", "used" to m.total)
-                }
-
-                else -> {
-                    t(
-                        "chat-thread.ctx.label",
-                        "Context: {used} of {window} tokens",
-                        "used" to ContextLogic.compact(m.total),
-                        "window" to ContextLogic.compact(m.window),
-                    )
-                }
+            if (m.window == null) {
+                t("chat-thread.ctx.label-unknown", "{text}: context of {used} tokens", "text" to label, "used" to m.total)
+            } else {
+                t("chat-thread.ctx.label", "{text} tokens of context", "text" to label)
             }
         button {
             this.ref = anchor
