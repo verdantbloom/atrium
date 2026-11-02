@@ -10,6 +10,7 @@ import atrium.core.runs.CodeConsent
 import atrium.core.runs.CodeDecision
 import atrium.core.runs.RunWarning
 import atrium.core.server.Message
+import atrium.core.server.MessageProgressEvent
 import atrium.core.server.MessageRole
 import atrium.core.server.MessageStatus
 import atrium.core.server.RunInputRequest
@@ -84,6 +85,9 @@ external interface MessageRowProps : Props {
     /** Raw argument JSON of its tool calls being written. */
     var argumentDrafts: Map<String, String>?
 
+    /** The latest cold-start progress event of this reply (null otherwise). */
+    var progress: MessageProgressEvent?
+
     /** Tool confirmations waiting for the user. */
     var inputs: List<RunInputRequest>
 
@@ -123,6 +127,7 @@ private fun MessageRowProps.copyFrom(p: MessageRowProps) {
     temporary = p.temporary
     interrupted = p.interrupted
     argumentDrafts = p.argumentDrafts
+    progress = p.progress
     inputs = p.inputs
     warnings = p.warnings
     compare = p.compare
@@ -212,6 +217,7 @@ private val AssistantMessage =
                     streaming = props.streaming
                     chatId = props.chatId
                     argumentDrafts = props.argumentDrafts
+                    progress = props.progress
                 }
             }
             Warnings {
@@ -353,6 +359,7 @@ private val CompareRow =
                             streaming = writing
                             chatId = props.chatId
                             argumentDrafts = props.argumentDrafts
+                            progress = if (selected) props.progress else null
                         }
                         div {
                             className = cx("chat-thread-actions", "chat-thread-actions--shown")

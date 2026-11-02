@@ -458,6 +458,7 @@ private val Thread =
                     r.warnings.entries
                 }.groupBy({ it.key }, { it.value })
                 .mapValues { it.value.flatten() }
+        val progress = state.runs.values.flatMap { it.progress.entries }.toMap()
 
         val contextState = useStore(ContextStore)
         val mark = summaryMark(state, contextState, busy)
@@ -535,6 +536,7 @@ private val Thread =
                                 temporary = state.temporary
                                 interrupted = ThreadLogic.interrupted(m, state)
                                 argumentDrafts = if (streaming || compare.isNotEmpty()) drafts else null
+                                this.progress = progress[m.id]
                                 this.inputs =
                                     inputs.filter { r -> r.messageId == m.id || compare.any { it.id == r.messageId } }.ifEmpty { NO_INPUTS }
                                 this.warnings = (warnings[m.id] ?: NO_WARNINGS)
