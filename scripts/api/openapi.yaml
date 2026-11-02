@@ -33485,6 +33485,7 @@ components:
         - $ref: "#/components/schemas/RunStartedEvent"
         - $ref: "#/components/schemas/RunSnapshotEvent"
         - $ref: "#/components/schemas/MessageStartedEvent"
+        - $ref: "#/components/schemas/MessageProgressEvent"
         - $ref: "#/components/schemas/MessageDeltaEvent"
         - $ref: "#/components/schemas/ReasoningDeltaEvent"
         - $ref: "#/components/schemas/ReasoningCompletedEvent"
@@ -33513,6 +33514,7 @@ components:
           run.started: "#/components/schemas/RunStartedEvent"
           run.snapshot: "#/components/schemas/RunSnapshotEvent"
           message.started: "#/components/schemas/MessageStartedEvent"
+          message.progress: "#/components/schemas/MessageProgressEvent"
           message.delta: "#/components/schemas/MessageDeltaEvent"
           reasoning.delta: "#/components/schemas/ReasoningDeltaEvent"
           reasoning.completed: "#/components/schemas/ReasoningCompletedEvent"
@@ -33632,6 +33634,48 @@ components:
               $ref: "#/components/schemas/ModelId"
             modelName:
               type: string
+    MessageProgressEvent:
+      allOf:
+        - $ref: "#/components/schemas/MessageEventBase"
+        - type: object
+          description: |
+            Cold-start / queue progress (`wait-progress.md`): the upstream is still preparing the model
+            call, no token yet. One status line in place of the typing indicator; it disappears at the
+            first token and is never stored with the reply (it carries no prompt or reply text).
+          required:
+            - stage
+            - pct
+            - etaSeconds
+            - ahead
+          properties:
+            type:
+              const: message.progress
+            stage:
+              type: string
+              enum:
+                - start
+                - gpu_check
+                - fetch
+                - load
+                - warmup
+                - queue
+            pct:
+              type:
+                - integer
+                - "null"
+              minimum: 0
+              maximum: 100
+            etaSeconds:
+              type:
+                - integer
+                - "null"
+              minimum: 0
+            ahead:
+              description: "`queue` only."
+              type:
+                - integer
+                - "null"
+              minimum: 0
     MessageDeltaEvent:
       allOf:
         - $ref: "#/components/schemas/MessageEventBase"
