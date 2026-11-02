@@ -15,6 +15,7 @@ import atrium.core.server.Message
 import atrium.core.server.MessageCompletedEvent
 import atrium.core.server.MessageDeltaEvent
 import atrium.core.server.MessagePart
+import atrium.core.server.MessageProgressEvent
 import atrium.core.server.MessageRole
 import atrium.core.server.MessageStartedEvent
 import atrium.core.server.MessageStatus
@@ -69,6 +70,8 @@ data class RunView(
     val warnings: Map<String, List<RunWarning>> = emptyMap(),
     /** `context.summarized` events, by the reply whose context needed the summary. */
     val summaries: Map<String, ContextSummarizedEvent> = emptyMap(),
+    /** The latest `message.progress` while the reply still has nothing to show (`wait-progress.md`), by messageId. */
+    val progress: Map<String, MessageProgressEvent> = emptyMap(),
     /** Open input requests (confirmations, browser code), in arrival order. */
     val pendingInputs: List<RunInputRequest> = emptyList(),
     /** A title / tags the run generated for the chat. */
@@ -165,6 +168,7 @@ object RunReducer {
                     replyIds = event.run.messageIds.ifEmpty { replies.map { it.id } },
                     replies = replies.associateBy { it.id },
                     argumentDrafts = emptyMap(),
+                    progress = emptyMap(),
                     pendingInputs = event.run.pendingInputs.filter { it.status == "open" },
                     error = event.run.error,
                 )
@@ -176,12 +180,20 @@ object RunReducer {
                 }
             }
 
+            is MessageProgressEvent -> {
+                // Cold-start progress (`wait-progress.md`): shown as one status line while the reply has
+                // nothing yet; never rendered after the first token and never stored.
+                s.copy(progress = s.progress + (event.messageId to event))
+            }
+
             is MessageDeltaEvent -> {
-                s.edit(event.messageId) { m -> m.withParts(appendText(m.parts, event.partIndex, event.text, reasoning = false)) }
+                s.copy(progress = s.progress - event.messageId)
+                    .edit(event.messageId) { m -> m.withParts(appendText(m.parts, event.partIndex, event.text, reasoning = false)) }
             }
 
             is ReasoningDeltaEvent -> {
-                s.edit(event.messageId) { m -> m.withParts(appendText(m.parts, event.partIndex, event.text, reasoning = true)) }
+                s.copy(progress = s.progress - event.messageId)
+                    .edit(event.messageId) { m -> m.withParts(appendText(m.parts, event.partIndex, event.text, reasoning = true)) }
             }
 
             is ReasoningCompletedEvent -> {
@@ -204,9 +216,11 @@ object RunReducer {
                         startedAt = "",
                         finishedAt = null,
                     )
-                s.edit(event.messageId) { m -> m.withParts(m.parts.put(event.partIndex, part)) }.let {
-                    it.copy(argumentDrafts = it.argumentDrafts + (event.toolCallId to ""))
-                }
+                s.copy(progress = s.progress - event.messageId)
+                    .edit(event.messageId) { m -> m.withParts(m.parts.put(event.partIndex, part)) }
+                    .let {
+                        it.copy(argumentDrafts = it.argumentDrafts + (event.toolCallId to ""))
+                    }
             }
 
             is ToolCallArgumentsDeltaEvent -> {
@@ -294,7 +308,7 @@ object RunReducer {
                             .map { it.id }
                             .toSet()
                 val ids = if (m.id in s.replyIds) s.replyIds else s.replyIds + m.id
-                s.copy(replies = s.replies + (m.id to m), replyIds = ids, argumentDrafts = drafts)
+                s.copy(replies = s.replies + (m.id to m), replyIds = ids, argumentDrafts = drafts, progress = s.progress - m.id)
             }
 
             is FollowUpsReadyEvent -> {

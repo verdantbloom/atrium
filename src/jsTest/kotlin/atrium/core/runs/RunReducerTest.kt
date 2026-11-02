@@ -78,6 +78,74 @@ class RunReducerTest {
     }
 
     @Test
+    fun progressShowsWhileNothingElseDoesAndDisappearsAtTheFirstToken() {
+        val s =
+            SseParser().feed(
+                """
+                event: run.started
+                data: {"type":"run.started","runId":"0192r","seq":1,"chatId":"0192c","messageIds":["0192m"],"models":["cold"]}
+
+                event: message.started
+                data: {"type":"message.started","runId":"0192r","seq":2,"messageId":"0192m","parentId":"0192u","model":"cold","modelName":"Cold"}
+
+                event: message.progress
+                data: {"type":"message.progress","runId":"0192r","seq":3,"messageId":"0192m","stage":"start","pct":null,"etaSeconds":null,"ahead":null}
+
+                event: message.progress
+                data: {"type":"message.progress","runId":"0192r","seq":4,"messageId":"0192m","stage":"fetch","pct":37,"etaSeconds":50,"ahead":null}
+
+                event: message.progress
+                data: {"type":"message.progress","runId":"0192r","seq":5,"messageId":"0192m","stage":"queue","pct":null,"etaSeconds":null,"ahead":2}
+
+                event: message.progress
+                data: {"type":"message.progress","runId":"0192r","seq":6,"messageId":"0192m","stage":"warmup","pct":null,"etaSeconds":null,"ahead":null}
+
+                """.trimIndent() + "\n\n",
+            ).map { ServerJson.decodeFromString(RunEvent.serializer(), it.data) }
+        val v = RunReducer.applyAll(RunReducer.empty("0192r"), s)
+        assertEquals(1, v.progress.size, "the latest progress of the message is kept")
+        val e = v.progress["0192m"]!!
+        assertEquals("warmup", e.stage)
+        assertEquals(null, e.pct)
+        // The intermediate stages were applied as they arrived:
+        val afterFetch =
+            RunReducer.apply(
+                RunReducer.applyAll(RunReducer.empty("0192r"), s.take(4)),
+                ServerJson.decodeFromString(
+                    RunEvent.serializer(),
+                    """{"type":"message.progress","runId":"0192r","seq":4,"messageId":"0192m","stage":"fetch","pct":37,"etaSeconds":50,"ahead":null}""",
+                ),
+            )
+        assertEquals("fetch", afterFetch.progress["0192m"]!!.stage)
+        assertEquals(37, afterFetch.progress["0192m"]!!.pct)
+        assertEquals(50, afterFetch.progress["0192m"]!!.etaSeconds)
+
+        // The first token clears the progress.
+        val v2 =
+            RunReducer.apply(
+                v,
+                ServerJson.decodeFromString(
+                    RunEvent.serializer(),
+                    """{"type":"message.delta","runId":"0192r","seq":7,"messageId":"0192m","partIndex":0,"text":"Hi"}""",
+                ),
+            )
+        assertEquals("Hi", RunReducer.textOf(v2.replies["0192m"]?.parts ?: emptyList()))
+        assertTrue(v2.progress.isEmpty(), "the first token cleared the progress")
+
+        // The wording covers the wording spec; null pct/eta are omitted.
+        fun ev(stage: String, pct: Int?, eta: Int?, ahead: Int?) =
+            atrium.features.messagerender.Status.progress(
+                atrium.core.server.MessageProgressEvent(runId = "0192r", seq = 1, messageId = "0192m", stage = stage, pct = pct, etaSeconds = eta, ahead = ahead),
+            )
+        assertEquals("Starting a GPU…", ev("start", null, null, null))
+        assertEquals("Downloading the model: 37%, about 50 s", ev("fetch", 37, 50, null))
+        assertEquals("Downloading the model", ev("fetch", null, null, null))
+        assertEquals("Loading it onto the GPU: 80%", ev("load", 80, null, null))
+        assertEquals("Almost ready…", ev("warmup", null, null, null))
+        assertEquals("In line: 2 ahead of you", ev("queue", null, null, 2))
+    }
+
+    @Test
     fun reasoningThenText() {
         val streamed = streamedOnly(RecordedStreams.reasoning).messages.single()
         val final = play(RecordedStreams.reasoning).messages.single()

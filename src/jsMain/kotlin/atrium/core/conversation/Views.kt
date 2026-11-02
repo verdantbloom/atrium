@@ -1,6 +1,7 @@
 package atrium.core.conversation
 
 import atrium.core.server.Message
+import atrium.core.server.MessageProgressEvent
 import atrium.core.server.MessageStatus
 import atrium.core.server.ReasoningPart
 import atrium.core.server.TextPart
@@ -37,6 +38,9 @@ external interface MessageViewProps : Props {
 
     /** Raw argument JSON of its tool calls still being written, by tool call id. */
     var argumentDrafts: Map<String, String>?
+
+    /** The latest cold-start progress event while the reply has nothing to show yet (null otherwise). */
+    var progress: MessageProgressEvent?
 }
 
 /**

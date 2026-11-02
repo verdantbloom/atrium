@@ -1,6 +1,7 @@
 package atrium.features.messagerender
 
 import atrium.core.i18n.t
+import atrium.core.server.MessageProgressEvent
 import atrium.core.server.StatusStep
 
 /** A link a status step visited (web search results, fetched pages). */
@@ -192,4 +193,34 @@ object Status {
         text: String,
         count: Int?,
     ) = if (count == null) text else text.replace("{{count}}", count.toString())
+
+    /**
+     * The wording of one cold-start progress event (`message.progress`, wait-progress.md §5): stages before the
+     * first token. Percent / time are omitted when the upstream did not report them.
+     */
+    fun progress(event: MessageProgressEvent): String {
+        val pct = event.pct?.let { "$it%" }
+        val eta = event.etaSeconds?.let { eta -> t("message-render.progress.eta", "about {n} s", "n" to eta) }
+        return when (event.stage) {
+            "fetch" -> parts(t("message-render.progress.fetch", "Downloading the model"), pct, eta)
+            "load" -> parts(t("message-render.progress.load", "Loading it onto the GPU"), pct, eta)
+            "warmup" -> t("message-render.progress.warmup", "Almost ready…")
+            "queue" ->
+                event.ahead
+                    ?.let { ahead -> t("message-render.progress.queue", "In line: {n} ahead of you", "n" to ahead) }
+                    ?: t("message-render.progress.queued", "Waiting in line")
+            else -> t("message-render.progress.start", "Starting a GPU…")
+        }
+    }
+
+    private fun parts(
+        vararg bits: String?,
+    ): String {
+        val list = bits.filterNotNull()
+        return when (list.size) {
+            0 -> ""
+            1 -> list[0]
+            else -> list[0] + list.drop(1).joinToString(prefix = ": ", separator = ", ")
+        }
+    }
 }

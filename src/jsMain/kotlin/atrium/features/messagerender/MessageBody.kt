@@ -67,6 +67,28 @@ val MessageBody: MessageView =
                 lines = Status.lines(m.statusSteps)
                 active = streaming
             }
+            props.progress
+                ?.takeIf {
+                    streaming && m.parts.isEmpty() && m.statusSteps.isEmpty() && m.error == null
+                }?.let { e ->
+                    // One cold-start progress line in place of the typing indicator (wait-progress.md §5);
+                    // it disappears at the first token and is never stored.
+                    StatusLines {
+                        lines =
+                            listOf(
+                                StatusLine(
+                                    id = "vb-progress",
+                                    kind = "progress",
+                                    text = Status.progress(e),
+                                    done = false,
+                                    error = false,
+                                    links = emptyList(),
+                                    queries = emptyList(),
+                                ),
+                            )
+                        active = true
+                    }
+                }
             blocks.forEachIndexed { i, block ->
                 when (block) {
                     is Block.Reasoning -> {

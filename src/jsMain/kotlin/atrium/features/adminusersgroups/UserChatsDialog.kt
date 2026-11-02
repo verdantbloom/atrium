@@ -382,6 +382,7 @@ private val ChatTranscript =
                                     streaming = false
                                     chatId = null
                                     argumentDrafts = null
+                                    progress = null
                                 }
                                 m.modelName?.takeIf { it.isNotBlank() }?.let { name ->
                                     p {

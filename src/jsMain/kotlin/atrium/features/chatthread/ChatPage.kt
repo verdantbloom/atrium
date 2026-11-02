@@ -12,6 +12,8 @@ import atrium.core.nav.Nav
 import atrium.core.runs.CodeConsent
 import atrium.core.server.ApiProblem
 import atrium.core.server.ChatFeatures
+import atrium.core.server.Message
+import atrium.core.server.MessageProgressEvent
 import atrium.core.server.MessageRole
 import atrium.core.server.RunInputRequest
 import atrium.core.session.Auth
@@ -458,6 +460,7 @@ private val Thread =
                     r.warnings.entries
                 }.groupBy({ it.key }, { it.value })
                 .mapValues { it.value.flatten() }
+        val progressEvents = state.runs.values.fold(emptyMap<String, MessageProgressEvent>()) { acc, r -> acc + r.progress }
 
         val contextState = useStore(ContextStore)
         val mark = summaryMark(state, contextState, busy)
@@ -535,6 +538,7 @@ private val Thread =
                                 temporary = state.temporary
                                 interrupted = ThreadLogic.interrupted(m, state)
                                 argumentDrafts = if (streaming || compare.isNotEmpty()) drafts else null
+                                this.progress = progressEvents[m.id]
                                 this.inputs =
                                     inputs.filter { r -> r.messageId == m.id || compare.any { it.id == r.messageId } }.ifEmpty { NO_INPUTS }
                                 this.warnings = (warnings[m.id] ?: NO_WARNINGS)
