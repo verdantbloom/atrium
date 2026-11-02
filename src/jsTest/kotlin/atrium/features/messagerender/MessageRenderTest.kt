@@ -253,6 +253,30 @@ class ErrorTextTest {
         val other = m.error.copy(code = "upstream_error", detail = "HTTP 500 from the model")
         assertEquals("HTTP 500 from the model", errorText(other))
     }
+
+    @Test
+    fun noCapacityHasItsOwnWordingOtherCodesStayGeneric() {
+        val base = reply(
+            REPLY.replace(
+                "\"error\": null",
+                "\"error\": {\"type\": \"x\", \"title\": \"No GPU capacity is available for this model right now.\", \"status\": 503, \"code\": \"no_capacity\", \"detail\": null, \"requestId\": \"r\", \"errors\": []}",
+            ),
+        )
+        assertNotNull(base.error)
+        assertEquals(
+            "No GPUs are free for this model right now. Try again in a few minutes, or pick another model.",
+            errorText(base.error),
+            "both arrival forms carry the same code, so one wording covers a 503 problem and a stream error event",
+        )
+        // The detail (the upstream's own message) never overrides the friendly wording for no_capacity.
+        assertEquals(
+            "No GPUs are free for this model right now. Try again in a few minutes, or pick another model.",
+            errorText(base.error.copy(detail = "No card could be started for this tap: runpod/A40 [SUPPLY_CONSTRAINT]")),
+        )
+        // Any other code keeps the generic error text.
+        val generic = base.error.copy(code = "upstream_error", title = "A service this server depends on failed.", detail = "boom")
+        assertEquals("boom", errorText(generic))
+    }
 }
 
 class InlineMathTest {

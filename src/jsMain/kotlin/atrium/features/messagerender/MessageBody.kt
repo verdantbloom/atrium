@@ -238,6 +238,10 @@ fun errorText(error: Problem?): String {
             t("message-render.error.run-timeout", "The reply took too long and was stopped.")
         }
 
+        "no_capacity" -> {
+            t("message-render.error.no-capacity", "No GPUs are free for this model right now. Try again in a few minutes, or pick another model.")
+        }
+
         "rate_limited" -> {
             detail ?: t("message-render.error.rate", "The model's service is busy. Try again in a moment.")
         }

@@ -19128,7 +19128,7 @@ components:
           description: With `payload_too_large`.
         upstream:
           type: string
-          description: "With `upstream_error` / `upstream_timeout`: e.g. `connection:<id>`, `tool_server:<id>`, `web_search`."
+          description: "With `upstream_error` / `upstream_timeout` / `no_capacity`: e.g. `connection:<id>`, `tool_server:<id>`, `web_search`."
         current:
           type: object
           description: "With `version_mismatch`: the stored resource."
