@@ -103,11 +103,22 @@ class RunReducerTest {
                 """.trimIndent() + "\n\n",
             ).map { ServerJson.decodeFromString(RunEvent.serializer(), it.data) }
         val v = RunReducer.applyAll(RunReducer.empty("0192r"), s)
-        assertEquals(4, v.progress.size, "the latest progress of each message is kept")
+        assertEquals(1, v.progress.size, "the latest progress of the message is kept")
         val e = v.progress["0192m"]!!
         assertEquals("warmup", e.stage)
         assertEquals(null, e.pct)
-        assertEquals(2, v.progress.values.count { it.pct != null })
+        // The intermediate stages were applied as they arrived:
+        val afterFetch =
+            RunReducer.apply(
+                RunReducer.applyAll(RunReducer.empty("0192r"), s.take(4)),
+                ServerJson.decodeFromString(
+                    RunEvent.serializer(),
+                    """{"type":"message.progress","runId":"0192r","seq":4,"messageId":"0192m","stage":"fetch","pct":37,"etaSeconds":50,"ahead":null}""",
+                ),
+            )
+        assertEquals("fetch", afterFetch.progress["0192m"]!!.stage)
+        assertEquals(37, afterFetch.progress["0192m"]!!.pct)
+        assertEquals(50, afterFetch.progress["0192m"]!!.etaSeconds)
 
         // The first token clears the progress.
         val v2 =
@@ -118,7 +129,7 @@ class RunReducerTest {
                     """{"type":"message.delta","runId":"0192r","seq":7,"messageId":"0192m","partIndex":0,"text":"Hi"}""",
                 ),
             )
-        assertEquals("", RunReducer.textOf(v2.replies["0192m"]?.parts ?: emptyList()))
+        assertEquals("Hi", RunReducer.textOf(v2.replies["0192m"]?.parts ?: emptyList()))
         assertTrue(v2.progress.isEmpty(), "the first token cleared the progress")
 
         // The wording covers the wording spec; null pct/eta are omitted.

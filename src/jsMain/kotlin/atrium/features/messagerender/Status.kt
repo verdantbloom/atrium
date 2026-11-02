@@ -217,10 +217,10 @@ object Status {
         vararg bits: String?,
     ): String {
         val list = bits.filterNotNull()
-        return if (list.isEmpty()) {
-            ""
-        } else {
-            list[0] + list.drop(1).joinToString("", prefix = ": ", separator = ", ")
+        return when (list.size) {
+            0 -> ""
+            1 -> list[0]
+            else -> list[0] + list.drop(1).joinToString(prefix = ": ", separator = ", ")
         }
     }
 }
