@@ -316,6 +316,13 @@ private val ModelPanel =
                                             +it
                                         }
                                     }
+                                    m.price?.let {
+                                        span {
+                                            className = cx("composer-models-price", "truncate")
+                                            asDynamic()["data-testid"] = "model-price"
+                                            +PriceLabel.text(it)
+                                        }
+                                    }
                                 }
                                 if (m.id in defaults) {
                                     span {
