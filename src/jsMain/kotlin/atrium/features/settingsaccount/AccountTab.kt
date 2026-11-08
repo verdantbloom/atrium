@@ -50,6 +50,7 @@ val AccountTab =
             if (me.canChangePassword) PasswordSection()
             SessionsSection()
             ApiKeysSection()
+            GatewayKeysSection()
         }
     }
 

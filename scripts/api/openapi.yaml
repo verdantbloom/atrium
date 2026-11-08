@@ -2425,6 +2425,120 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
       x-source: auth
+  /api/v1/me/gateway-keys:
+    get:
+      operationId: listMyGatewayKeys
+      summary: My verdantbloom API keys
+      description: |
+        The signed-in user's verdantbloom gateway keys (the same keys the verdantbloom.bar account page shows),
+        never the secrets. `enabled` is false when the server has no `ATRIUM_VB_GATEWAY_URL`; `linked` is false
+        when the user has not signed in with verdantbloom single sign-on (then `items` is empty). Bounded by the
+        gateway's per-account key cap.
+      tags:
+        - auth
+      x-module: auth-federation
+      x-permission:
+        - auth
+        - no-api-key
+      responses:
+        "200":
+          description: The keys.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GatewayKeyList"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "502":
+          description: The gateway did not answer (`upstream_error`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+      x-source: auth
+    post:
+      operationId: createMyGatewayKey
+      summary: Create a verdantbloom API key (the secret is shown once)
+      description: |
+        Mints an ordinary gateway key on the user's verdantbloom account (same ledger, level and cap as the site's
+        account page). `409 conflict` when the user has not signed in with verdantbloom or is at the key cap;
+        `404 not_found` when the server has no gateway configured.
+      tags:
+        - auth
+      x-module: auth-federation
+      x-permission:
+        - auth
+        - no-api-key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GatewayKeyCreate"
+      responses:
+        "201":
+          description: Created; `secret` is present only here.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GatewayKeyCreated"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Not signed in with verdantbloom, or at the key cap (`conflict`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+        "502":
+          description: The gateway did not answer (`upstream_error`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+      x-source: auth
+  /api/v1/me/gateway-keys/{gatewayKeyId}:
+    parameters:
+      - name: gatewayKeyId
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: "^key_[0-9a-z]{10,40}$"
+    delete:
+      operationId: deleteMyGatewayKey
+      summary: Revoke one of my verdantbloom API keys
+      description: The key stops working at the gateway at once (also on the verdantbloom.bar account page).
+      tags:
+        - auth
+      x-module: auth-federation
+      x-permission:
+        - auth
+        - no-api-key
+      responses:
+        "204":
+          $ref: "#/components/responses/NoContent"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "502":
+          description: The gateway did not answer (`upstream_error`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+      x-source: auth
   /api/v1/me/api-keys/{apiKeyId}/rotate:
     parameters:
       - $ref: "#/components/parameters/ApiKeyIdPath"
@@ -30461,6 +30575,69 @@ components:
           oneOf:
             - $ref: "#/components/schemas/ModelPrice"
             - type: "null"
+    GatewayKey:
+      type: object
+      required:
+        - id
+        - label
+        - prefix
+        - createdAt
+      properties:
+        id:
+          type: string
+        label:
+          type: string
+        prefix:
+          type: string
+        createdAt:
+          type: string
+        lastUsedAt:
+          type:
+            - string
+            - "null"
+    GatewayKeyList:
+      type: object
+      required:
+        - enabled
+        - linked
+        - items
+      properties:
+        enabled:
+          type: boolean
+        linked:
+          type: boolean
+        items:
+          type: array
+          maxItems: 50
+          items:
+            $ref: "#/components/schemas/GatewayKey"
+    GatewayKeyCreate:
+      type: object
+      required:
+        - label
+      additionalProperties: false
+      properties:
+        label:
+          type: string
+          minLength: 1
+          maxLength: 40
+    GatewayKeyCreated:
+      type: object
+      required:
+        - id
+        - label
+        - prefix
+        - secret
+      properties:
+        id:
+          type: string
+        label:
+          type: string
+        prefix:
+          type: string
+        secret:
+          type: string
+          description: The key itself, shown only in this response.
     ModelPrice:
       type: object
       required:
