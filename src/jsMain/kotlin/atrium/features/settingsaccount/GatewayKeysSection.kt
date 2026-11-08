@@ -59,7 +59,7 @@ val GatewayKeysSection =
         val (data, setData) = useState<GatewayKeyList?>(null)
         val (error, setError) = useState<String?>(null)
         val (tick, setTick) = useState(0)
-        val (label, setLabel) = useState("")
+        val (newLabel, setNewLabel) = useState("")
         val (secret, setSecret) = useState<GatewayKeyCreated?>(null)
         val (remove, setRemove) = useState<GatewayKey?>(null)
         val (busy, setBusy) = useState(false)
@@ -80,8 +80,8 @@ val GatewayKeysSection =
             setBusy(true)
             AppScope.launch {
                 try {
-                    setSecret(Server.auth.createMyGatewayKey(GatewayKeyCreate(label = label.trim())))
-                    setLabel("")
+                    setSecret(Server.auth.createMyGatewayKey(GatewayKeyCreate(label = newLabel.trim())))
+                    setNewLabel("")
                     setTick { it + 1 }
                 } catch (e: ApiProblem) {
                     toast(e.text, ToastKind.Error)
@@ -140,7 +140,7 @@ val GatewayKeysSection =
                 d != null -> {
                     secret?.let { s ->
                         Notice {
-                            kind = NoticeKind.Ok
+                            kind = NoticeKind.Info
                             div {
                                 asDynamic()["data-testid"] = "gateway-key-secret"
                                 p { +t("settings-account.vbkey.once", "Copy this key now. It won't be shown again.") }
@@ -215,9 +215,9 @@ val GatewayKeysSection =
                     div {
                         className = cx("settings-account-item")
                         TextField {
-                            this.label = t("settings-account.vbkey.label", "Name for a new key")
-                            value = label
-                            onChange = { setLabel(it) }
+                            label = t("settings-account.vbkey.label", "Name for a new key")
+                            value = newLabel
+                            onChange = { setNewLabel(it) }
                             placeholder = t("settings-account.vbkey.label-hint", "e.g. laptop")
                             inputId = "gateway-key-label"
                         }
@@ -227,7 +227,7 @@ val GatewayKeysSection =
                             variant = ButtonVariant.Primary
                             size = ButtonSize.Sm
                             icon = IconName.Plus
-                            disabled = busy || !GatewayKeys.validLabel(label)
+                            disabled = busy || !GatewayKeys.validLabel(newLabel)
                             testId = "gateway-key-create"
                             onClick = { create() }
                             +t("settings-account.vbkey.create", "Create key")
