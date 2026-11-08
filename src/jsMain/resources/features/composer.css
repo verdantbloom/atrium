@@ -132,12 +132,13 @@
 }
 .composer-models-row--active { background: var(--hover); color: var(--ink); }
 .composer-models-row--selected .composer-models-name { color: var(--ink); }
-.composer-models-row--active .composer-models-meta, .composer-models-row--active .composer-models-desc { color: var(--ink-2); }
+.composer-models-row--active .composer-models-meta, .composer-models-row--active .composer-models-desc, .composer-models-row--active .composer-models-price { color: var(--ink-2); }
 .composer-models-check { width: 16px; flex: none; display: grid; place-items: center; color: var(--accent); }
 .composer-models-check .ui-icon { width: 14px; height: 14px; }
 .composer-models-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
 .composer-models-name { font-weight: 500; }
 .composer-models-desc { font-size: 11px; color: var(--muted); }
+.composer-models-price { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .composer-models-meta { font-size: 11px; color: var(--muted); flex: none; }
 .composer-models-row .ui-tag { flex: none; }
 .composer-models-empty { padding: 14px 16px; font-size: var(--fs-md); color: var(--muted); display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

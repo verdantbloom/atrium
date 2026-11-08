@@ -30453,6 +30453,44 @@ components:
           $ref: "#/components/schemas/Timestamp"
         updatedAt:
           $ref: "#/components/schemas/Timestamp"
+        price:
+          description: |
+            What the model costs per minute (and hour) of GPU time, from the verdantbloom catalogue feed
+            (`ATRIUM_VB_CATALOGUE_URL`) for this model's upstream id. Absent or null when the feed is off,
+            down, or does not list the model.
+          oneOf:
+            - $ref: "#/components/schemas/ModelPrice"
+            - type: "null"
+    ModelPrice:
+      type: object
+      required:
+        - fromUsdPerMinute
+        - atMostUsdPerMinute
+      properties:
+        fromUsdPerMinute:
+          type: number
+          minimum: 0
+        atMostUsdPerMinute:
+          type: number
+          minimum: 0
+        fromUsdPerHour:
+          type:
+            - number
+            - "null"
+        atMostUsdPerHour:
+          type:
+            - number
+            - "null"
+        card:
+          type:
+            - string
+            - "null"
+          description: The GPU the model runs on, e.g. "1 x 24 GB GPU".
+        coldStartSeconds:
+          type:
+            - integer
+            - "null"
+          description: Typical seconds to the first token when no GPU is running the model.
     ModelVoice:
       type: object
       required:
