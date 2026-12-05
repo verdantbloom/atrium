@@ -73,3 +73,7 @@ the JetBrains Mono typeface (SIL Open Font License 1.1); Pyodide (MPL-2.0), load
 No CSS framework and no UI kit from npm: the components, icons and styles are Atrium's own. Every bundled library and
 its licence is listed on the in-app `/licences` page and in `/licences/third-party.txt`, which every build generates
 (`scripts/licences.mjs`).
+
+## License
+
+Atrium's own code is released under [0BSD](LICENSE). Bundled third-party libraries keep their own licences (see above and [NOTICES.md](NOTICES.md)).
